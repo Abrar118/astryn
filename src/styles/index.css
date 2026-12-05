@@ -1654,7 +1654,7 @@
 .dark .brand-clickup { color: #a396f5; }
 
 /* ── Icon tints ───────────────────────────────────────────────────────────
-   The owner wants every dock and Settings icon in color: one hue per screen,
+   The owner wants every Settings icon in color: one hue per screen,
    with a light-finish / dark-finish pair that holds 3:1 on body and faceplate. */
 .tint-blue { color: #2563eb; }
 .tint-violet { color: #7c3aed; }
@@ -1678,6 +1678,10 @@
 .dark .tint-slate { color: #94a3b8; }
 .dark .tint-indigo { color: #818cf8; }
 .dark .tint-cyan { color: #22d3ee; }
+
+/* Dock icons, brand marks included, follow the theme: white on dark, black on light. */
+.dock-icon,
+.dark .dock-icon { color: var(--foreground); }
 
 /* ── This Week board ──
    The week as a planner on the faceplate: Overdue, then a column per day
