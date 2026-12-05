@@ -43,7 +43,7 @@ describe("view registry", () => {
   });
   it("derives the missing-capability hint from the providers", () => {
     expect(CAPABILITY_PROVIDERS.tracker).toBe("a task tracker — turn on Linear or Local tasks");
-    expect(CAPABILITY_PROVIDERS["code-host"]).toBe("a code host — turn on GitHub or Bitbucket");
+    expect(CAPABILITY_PROVIDERS["code-host"]).toBe("a code host — turn on GitHub, Bitbucket or GitLab");
   });
   it("issue tabs follow their own tracker", () => {
     expect(viewActive("issue", () => false)).toBe(false);
@@ -76,6 +76,7 @@ describe("MODULES", () => {
       linear: { kind: "provider", provides: ["tracker", "notifications"], requires: [], optional: [] },
       github: { kind: "provider", provides: ["code-host", "docs-source"], requires: [], optional: [] },
       bitbucket: { kind: "provider", provides: ["code-host"], requires: [], optional: [] },
+      gitlab: { kind: "provider", provides: ["code-host"], requires: [], optional: [] },
       slack: { kind: "provider", provides: ["chat"], requires: [], optional: [] },
       llm: { kind: "provider", provides: ["llm"], requires: [], optional: [] },
       // Local folders need no provider, so a docs source is optional.

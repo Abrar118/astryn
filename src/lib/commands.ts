@@ -607,6 +607,29 @@ export const getBitbucketPrDetail = (repo: string, number: number): Promise<Gith
 export const getBitbucketPrDiff = (repo: string, number: number): Promise<GithubPrDiff> =>
   invoke("get_bitbucket_pr_diff", { repo, number });
 
+// ── GitLab merge requests via the glab CLI ──────────────────────────────────
+// Same payload shapes as the GitHub PR workspace. Astryn stores no GitLab
+// credential: `glab auth login` owns auth. Status says what glab reports.
+
+export type GitlabStatus =
+  | { state: "not_configured"; problem: "glab_missing" | "not_logged_in"; host: string | null; hosts: string[] }
+  | { state: "unverified"; host: string | null; hosts: string[] }
+  | { state: "connected"; login: string; host: string | null; hosts: string[] };
+
+export const getGitlabStatus = (): Promise<GitlabStatus> => invoke("get_gitlab_status");
+/** Pick the glab host to use (null = glab's default). Resets the GitLab cache. */
+export const setGitlabHost = (host: string | null): Promise<void> => invoke("set_gitlab_host", { host });
+export const syncGitlabMrs = (): Promise<BucketSyncResult[]> => invoke("sync_gitlab_mrs");
+export const listGitlabMrs = (): Promise<PrDashboard> => invoke("list_gitlab_mrs");
+export const listGitlabRepositories = (): Promise<GithubRepositoryCatalog> =>
+  invoke("list_gitlab_repositories");
+export const setGitlabRepoFavorite = (repo: string, favorite: boolean): Promise<string[]> =>
+  invoke("set_gitlab_repo_favorite", { repo, favorite });
+export const getGitlabMrDetail = (repo: string, number: number): Promise<GithubPrDetail> =>
+  invoke("get_gitlab_mr_detail", { repo, number });
+export const getGitlabMrDiff = (repo: string, number: number): Promise<GithubPrDiff> =>
+  invoke("get_gitlab_mr_diff", { repo, number });
+
 // ── Docs viewer (F-Docs) ─────────────────────────────────────────────────────
 
 export type DocNode = {
@@ -958,7 +981,8 @@ export type ModuleId =
   | "local-tasks"
   | "bitbucket"
   | "clickup"
-  | "teams";
+  | "teams"
+  | "gitlab";
 
 export type Capability =
   | "tracker"

@@ -29,6 +29,7 @@ import { AgendaView } from "@/features/agenda/AgendaView";
 import { DependencyGraphPage } from "@/features/agenda/DependencyGraphPage";
 import { PrsPage } from "@/features/prs/PrsPage";
 import { BITBUCKET_HOST } from "@/features/prs/bitbucketHost";
+import { GITLAB_HOST } from "@/features/prs/gitlabHost";
 import { DocsPage } from "@/features/docs/DocsPage";
 import { ReportsPage } from "@/features/reports/ReportsPage";
 import { DashboardPage } from "@/features/dashboard/DashboardPage";
@@ -57,6 +58,8 @@ function PaneContent({ tab }: { tab: Tab }) {
       return <PrsPage />;
     case "bitbucket-prs":
       return <PrsPage host={BITBUCKET_HOST} />;
+    case "gitlab-mrs":
+      return <PrsPage host={GITLAB_HOST} />;
     case "docs":
       return <DocsPage docPath={tab.docPath} docSourceId={tab.docSourceId} />;
     case "reports":

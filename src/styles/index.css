@@ -1646,10 +1646,12 @@
 .brand-linear { color: #5e6ad2; }
 .brand-github { color: var(--foreground); }
 .brand-bitbucket { color: #0052cc; }
+.brand-gitlab { color: #fc6d26; }
 .brand-teams { color: #5059c9; }
 .brand-clickup { color: #7b68ee; }
 .dark .brand-linear { color: #8f98f3; }
 .dark .brand-bitbucket { color: #4c9aff; }
+.dark .brand-gitlab { color: #ff8a4c; }
 .dark .brand-teams { color: #8d93f0; }
 .dark .brand-clickup { color: #a396f5; }
 

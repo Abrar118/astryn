@@ -26,6 +26,7 @@ const cmd = vi.hoisted(() => ({
   setGithubToken: vi.fn().mockResolvedValue(undefined),
   getClickupStatus: vi.fn().mockResolvedValue({ state: "not_configured" }),
   getBitbucketStatus: vi.fn().mockResolvedValue({ state: "not_configured" }),
+  getGitlabStatus: vi.fn().mockResolvedValue({ state: "not_configured", problem: "glab_missing", host: null, hosts: [] }),
   setClickupToken: vi.fn().mockResolvedValue(undefined),
   clearClickupToken: vi.fn(),
   testClickupConnection: vi.fn(),

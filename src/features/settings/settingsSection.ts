@@ -1,5 +1,5 @@
 import type { IconComponent } from "@/lib/modules";
-import { BitbucketIcon, ClickUpIcon, GitHubIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
+import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
 import {
   Blocks,
   BookText,
@@ -16,6 +16,7 @@ export type SettingsSection =
   | "linear"
   | "github"
   | "bitbucket"
+  | "gitlab"
   | "slack"
   | "teams"
   | "clickup"
@@ -47,6 +48,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       { id: "linear", label: "Linear", icon: LinearIcon, module: "linear" },
       { id: "github", label: "GitHub", icon: GitHubIcon, module: "github" },
       { id: "bitbucket", label: "Bitbucket", icon: BitbucketIcon, module: "bitbucket" },
+      { id: "gitlab", label: "GitLab", icon: GitLabIcon, module: "gitlab" },
       { id: "slack", label: "Slack", icon: MessageSquare, module: "slack", tint: "tint-pink" },
       { id: "teams", label: "Teams", icon: TeamsIcon, module: "teams" },
       { id: "clickup", label: "ClickUp", icon: ClickUpIcon, module: "clickup" },

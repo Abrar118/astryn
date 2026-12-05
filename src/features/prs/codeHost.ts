@@ -23,12 +23,14 @@ import { GITHUB_HOST } from "./githubHost";
  * changes (`key={host.id}`); within one mount the host never changes.
  */
 export type CodeHostApi = {
-  id: "github" | "bitbucket";
+  id: "github" | "bitbucket" | "gitlab";
   /** Provider name in copy: "Open on GitHub", "Connect Bitbucket". */
   name: string;
   /** Page heading. */
   title: string;
   settingsSection: SettingsSection;
+  /** Replaces the default "Link your <name> account…" setup prompt. */
+  setupMessage?: string;
   /** Viewer queues in siderail order. */
   primaryScopes: PrimaryPrScope[];
   /** The provider's web page for a pull request's full diff. */
