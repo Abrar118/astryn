@@ -43,9 +43,8 @@ pub struct ModulesView {
 }
 
 pub fn list_modules_logic(state: &ModuleState) -> ModulesView {
-    let modules = ModuleId::ALL
-        .iter()
-        .map(|&id| {
+    let modules = modules::all_ids()
+        .map(|id| {
             let missing = modules::missing_capabilities(id, &state.enabled);
             ModuleInfo {
                 id,

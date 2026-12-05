@@ -27,20 +27,6 @@ pub enum ModuleId {
 }
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 11] = [
-        ModuleId::Linear,
-        ModuleId::Github,
-        ModuleId::Slack,
-        ModuleId::Llm,
-        ModuleId::Docs,
-        ModuleId::Reports,
-        ModuleId::LinkPreviews,
-        ModuleId::Bitbucket,
-        ModuleId::Clickup,
-        ModuleId::Teams,
-        ModuleId::LocalTasks,
-    ];
-
     /// Modules that existed before the module system; an upgraded install that
     /// predates it gets exactly these turned on (never a later, unconfigured one).
     const LEGACY: [ModuleId; 7] = [
@@ -142,13 +128,6 @@ static MANIFEST: [ModuleSpec; 11] = [
         optional: &[],
     },
     ModuleSpec {
-        id: ModuleId::LocalTasks,
-        kind: K::Provider,
-        provides: &[C::Tracker],
-        requires: &[],
-        optional: &[],
-    },
-    ModuleSpec {
         id: ModuleId::Bitbucket,
         kind: K::Provider,
         provides: &[C::CodeHost],
@@ -169,7 +148,19 @@ static MANIFEST: [ModuleSpec; 11] = [
         requires: &[],
         optional: &[],
     },
+    ModuleSpec {
+        id: ModuleId::LocalTasks,
+        kind: K::Provider,
+        provides: &[C::Tracker],
+        requires: &[],
+        optional: &[],
+    },
 ];
+
+/// Every module, in display order (the manifest's order).
+pub fn all_ids() -> impl Iterator<Item = ModuleId> {
+    MANIFEST.iter().map(|s| s.id)
+}
 
 pub fn spec(id: ModuleId) -> &'static ModuleSpec {
     MANIFEST
@@ -714,7 +705,7 @@ mod tests {
 
     #[test]
     fn every_id_has_a_spec() {
-        for id in ModuleId::ALL {
+        for id in all_ids() {
             assert_eq!(spec(id).id, id);
         }
     }

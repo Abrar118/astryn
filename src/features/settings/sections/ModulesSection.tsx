@@ -8,8 +8,7 @@ import { removeModuleData, setDisabledScreens, setEnabledModules, type ModuleId,
 import {
   CAPABILITY_PROVIDERS,
   MODULES_KEY,
-  MODULE_COPY,
-  MODULE_MANIFEST,
+  MODULES,
   SWITCHABLE_SCREENS,
   VIEW_META,
   screenListedUnder,
@@ -63,16 +62,16 @@ export function ModulesSection() {
     try {
       await removeModuleData(id);
       void qc.invalidateQueries({ queryKey: MODULES_KEY });
-      gooeyToast.success(`${MODULE_COPY[id].name} data removed`);
+      gooeyToast.success(`${MODULES[id].name} data removed`);
     } catch {
-      gooeyToast.error(`Couldn't remove ${MODULE_COPY[id].name} data`);
+      gooeyToast.error(`Couldn't remove ${MODULES[id].name} data`);
     } finally {
       setBusy(false);
     }
   };
 
   const row = (m: ModuleInfo) => {
-    const copy = MODULE_COPY[m.id];
+    const copy = MODULES[m.id];
     const screens = m.enabled ? SWITCHABLE_SCREENS.filter((s) => screenListedUnder(s, m.id)) : [];
     return (
       <li key={m.id} className="dash-zone px-4 py-3.5">
@@ -163,7 +162,7 @@ export function ModulesSection() {
         </SettingsPanel>
       ) : (
         GROUPS.map((g) => {
-          const items = modules.filter((m) => MODULE_MANIFEST[m.id].kind === g.kind);
+          const items = modules.filter((m) => MODULES[m.id].kind === g.kind);
           if (items.length === 0) return null;
           return (
             <section key={g.kind} aria-label={g.title} className="flex flex-col gap-2">

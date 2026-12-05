@@ -1,4 +1,4 @@
-export type ViewKind = "dashboard" | "calendar" | "list" | "this-week" | "graph" | "inbox" | "tasks" | "prs" | "bitbucket-prs" | "slack" | "teams" | "docs" | "reports" | "settings" | "issue";
+export type ViewKind = "dashboard" | "calendar" | "list" | "this-week" | "graph" | "inbox" | "tasks" | "prs" | "bitbucket-prs" | "docs" | "reports" | "settings" | "issue";
 /**
  * A doc tab carries `docSourceId` alongside `docPath` because a path alone stops
  * identifying a document once several docs repos are configured — two of them
@@ -19,7 +19,7 @@ export type WorkspaceState = {
   seq: number; // monotonic tab-id counter
 };
 
-export const VIEWS: ViewKind[] = ["dashboard", "calendar", "list", "this-week", "graph", "inbox", "tasks", "prs", "bitbucket-prs", "slack", "teams", "docs", "reports", "settings", "issue"];
+export const VIEWS: ViewKind[] = ["dashboard", "calendar", "list", "this-week", "graph", "inbox", "tasks", "prs", "bitbucket-prs", "docs", "reports", "settings", "issue"];
 export const MIN_PANE_PX = 320;
 
 export const FALLBACK: WorkspaceState = {
@@ -42,8 +42,11 @@ export function nextPaneId(panes: Pane[]): string {
   }
 }
 
+/** Views that merged into Inbox: stored tabs that still name them load as `inbox`. */
+const RETIRED_VIEWS = ["slack", "teams"];
+
 function isViewKind(v: unknown): v is ViewKind {
-  return typeof v === "string" && (VIEWS as string[]).includes(v);
+  return typeof v === "string" && ((VIEWS as string[]).includes(v) || RETIRED_VIEWS.includes(v));
 }
 
 function validTab(t: unknown): t is Tab {
@@ -83,7 +86,8 @@ function repair(input: Partial<WorkspaceState>): WorkspaceState {
     for (const t of Array.isArray(raw.tabs) ? raw.tabs : []) {
       if (!validTab(t) || seenTabIds.has(t.id)) continue;
       seenTabIds.add(t.id);
-      tabs.push({ id: t.id, view: t.view, ...tabPayload(t) });
+      const view = RETIRED_VIEWS.includes(t.view) ? "inbox" : t.view;
+      tabs.push({ id: t.id, view, ...tabPayload(t) });
     }
     if (tabs.length === 0) continue; // drop empty pane
     const activeTabId = tabs.some((t) => t.id === raw.activeTabId) ? raw.activeTabId : tabs[0].id;
