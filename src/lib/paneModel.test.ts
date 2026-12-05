@@ -8,8 +8,9 @@ import {
 import type { Pane, WorkspaceState } from "./paneModel";
 
 describe("VIEWS", () => {
-  it("includes the slack view", () => {
-    expect(VIEWS).toContain("slack");
+  it("no longer has slack or teams views (they live in the inbox)", () => {
+    expect(VIEWS).not.toContain("slack");
+    expect(VIEWS).not.toContain("teams");
   });
 
   it("includes the dashboard view", () => {
@@ -58,6 +59,15 @@ describe("parsePersisted", () => {
       seq: 1,
     }));
     expect(state.panes[0].tabs[0].view).toBe("dashboard");
+  });
+
+  it("loads retired slack and teams tabs as the inbox", () => {
+    const layout = { id: "pane-0", tabs: [{ id: "tab-0", view: "slack" }, { id: "tab-1", view: "teams" }], activeTabId: "tab-1" };
+    const state = parsePersisted(JSON.stringify({ panes: [layout], focusedPaneId: "pane-0", ratio: 0.5, seq: 2 }));
+    expect(state.panes[0].tabs.map((t) => t.view)).toEqual(["inbox", "inbox"]);
+    expect(state.panes[0].activeTabId).toBe("tab-1");
+    const old = parsePersisted(JSON.stringify({ tabs: layout.tabs, activeId: "tab-0", seq: 2 }));
+    expect(old.panes[0].tabs.map((t) => t.view)).toEqual(["inbox", "inbox"]);
   });
 
   it("migrates the old {tabs,activeId,seq} shape to a single pane", () => {
@@ -430,12 +440,12 @@ describe("closeTabsWhere", () => {
   const split = (): WorkspaceState => ({
     panes: [
       { id: "pane-0", tabs: [{ id: "tab-0", view: "calendar" }, { id: "tab-1", view: "prs" }], activeTabId: "tab-0" },
-      { id: "pane-1", tabs: [{ id: "tab-2", view: "slack" }], activeTabId: "tab-2" },
+      { id: "pane-1", tabs: [{ id: "tab-2", view: "settings" }], activeTabId: "tab-2" },
     ],
     focusedPaneId: "pane-1", ratio: 0.5, seq: 3,
   });
   it("drops matching tabs, collapses an emptied pane and repairs the active tab", () => {
-    const s = closeTabsWhere(split(), (t) => t.view === "slack" || t.view === "calendar");
+    const s = closeTabsWhere(split(), (t) => t.view === "settings" || t.view === "calendar");
     expect(s.panes).toHaveLength(1);
     expect(s.panes[0].tabs.map((t) => t.view)).toEqual(["prs"]);
     expect(s.panes[0].activeTabId).toBe("tab-1");

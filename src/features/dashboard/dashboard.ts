@@ -45,7 +45,7 @@ export type DashboardMetrics = {
 export type AttentionItem = {
   key: string;
   source: "task" | "github" | "slack" | "inbox";
-  target: "issue" | "prs" | "slack" | "inbox";
+  target: "issue" | "prs" | "inbox";
   entityId: string | null;
   context: string;
   title: string;
@@ -170,7 +170,7 @@ export function attentionItems(raw: DashboardInput, limit = 8): AttentionItem[] 
     items.push({
       key: `slack:${mention.conversationId}:${mention.ts}`,
       source: "slack",
-      target: "slack",
+      target: "inbox",
       entityId: mention.conversationId,
       context: mention.userName ?? "Slack",
       title: mention.text?.trim() || "You were mentioned",

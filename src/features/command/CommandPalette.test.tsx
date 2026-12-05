@@ -135,11 +135,11 @@ describe("CommandPalette navigation + shortcuts", () => {
 });
 
 describe("CommandPalette module gating", () => {
-  it("lists only core and slack entries when only slack is active", () => {
+  it("lists only core and inbox entries when only slack is active", () => {
     modulesActive.current = (id) => id === "slack";
     openPalette();
     expect(screen.getByText("Go to Dashboard")).toBeTruthy();
-    expect(screen.getByText("Go to Slack")).toBeTruthy();
+    expect(screen.getByText("Go to Inbox")).toBeTruthy();
     expect(screen.getByText("Go to Settings")).toBeTruthy();
     expect(screen.queryByText("Go to Calendar")).toBeNull();
     expect(screen.queryByText("Go to Pull Requests")).toBeNull();
@@ -172,9 +172,9 @@ describe("CommandPalette module gating", () => {
     expect(screen.getByText("Go to Calendar")).toBeTruthy();
   });
 
-  it("offers Slack, Docs and Reports when their modules are active", () => {
+  it("offers Inbox, Docs and Reports when their modules are active", () => {
     openPalette();
-    for (const l of ["Go to Slack", "Go to Docs", "Go to Reports"]) expect(screen.getByText(l)).toBeTruthy();
+    for (const l of ["Go to Inbox", "Go to Docs", "Go to Reports"]) expect(screen.getByText(l)).toBeTruthy();
   });
 });
 

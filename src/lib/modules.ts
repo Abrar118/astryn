@@ -13,10 +13,10 @@ import {
   List,
   ListTodo,
   MessageSquare,
-  MessagesSquare,
   Network,
   NotebookPen,
   Settings as SettingsIcon,
+  SquareCheck,
 } from "lucide-react";
 import { listModules, type Capability, type ModuleId, type ModulesView, type ScreenId } from "@/lib/commands";
 import type { Tab, ViewKind } from "@/lib/paneModel";
@@ -27,22 +27,26 @@ type NavView = Exclude<ViewKind, "issue">;
 /** Any icon a view or module shows: a Lucide glyph or a brand mark. */
 export type IconComponent = ComponentType<{ className?: string }>;
 
-/** A view's owner: a module, the app core, or "tracker" (shown while any tracker module is on). */
-export type ViewOwner = ModuleId | "core" | "tracker";
+/**
+ * A view's owner: one module, the app core, or `{ anyOf }` — shown while any
+ * active module provides one of those capabilities. Adding a provider of a
+ * capability needs no change here; a new capability joins an `anyOf` list.
+ */
+export type ViewOwner = ModuleId | "core" | { anyOf: Capability[] };
+
+const TRACKER: ViewOwner = { anyOf: ["tracker"] };
 
 /** The one view registry: label, icon and owner for every navigable view. */
 export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; module: ViewOwner }> = {
   dashboard: { label: "Dashboard", icon: LayoutDashboard, module: "core" },
-  calendar: { label: "Calendar", icon: Calendar, module: "tracker" },
-  list: { label: "Issues", icon: List, module: "linear" },
-  "this-week": { label: "This Week", icon: CalendarRange, module: "tracker" },
-  graph: { label: "Dependencies", icon: Network, module: "tracker" },
-  inbox: { label: "Inbox", icon: Inbox, module: "linear" },
+  calendar: { label: "Calendar", icon: Calendar, module: TRACKER },
+  list: { label: "Issues", icon: List, module: TRACKER },
+  "this-week": { label: "This Week", icon: CalendarRange, module: TRACKER },
+  graph: { label: "Dependencies", icon: Network, module: TRACKER },
+  inbox: { label: "Inbox", icon: Inbox, module: { anyOf: ["notifications", "chat"] } },
   tasks: { label: "Tasks", icon: ListTodo, module: "local-tasks" },
   prs: { label: "GitHub PRs", icon: GitHubIcon, module: "github" },
   "bitbucket-prs": { label: "Bitbucket PRs", icon: BitbucketIcon, module: "bitbucket" },
-  slack: { label: "Slack", icon: MessageSquare, module: "slack" },
-  teams: { label: "Teams", icon: TeamsIcon, module: "teams" },
   docs: { label: "Docs", icon: BookText, module: "docs" },
   reports: { label: "Reports", icon: NotebookPen, module: "reports" },
   settings: { label: "Settings", icon: SettingsIcon, module: "core" },
@@ -57,8 +61,8 @@ export type IsActive = (id: ModuleId) => boolean;
 
 export function ownerActive(owner: ViewOwner, isActive: IsActive): boolean {
   if (owner === "core") return true;
-  if (owner === "tracker") return trackerModulesActive(isActive);
-  return isActive(owner);
+  if (typeof owner === "string") return isActive(owner);
+  return MODULE_IDS.some((id) => isActive(id) && MODULES[id].provides.some((c) => owner.anyOf.includes(c)));
 }
 
 /** Related screens share one dock button: its icon opens the first shown
@@ -66,10 +70,9 @@ export function ownerActive(owner: ViewOwner, isActive: IsActive): boolean {
 export type DockGroup = { id: string; label: string; icon: IconComponent; views: NavView[] };
 
 export const DOCK_GROUPS: DockGroup[] = [
-  { id: "linear", label: "Linear", icon: LinearIcon, views: ["list", "inbox"] },
+  { id: "issues", label: "Issues", icon: SquareCheck, views: ["list", "tasks"] },
   { id: "planning", label: "Planning", icon: CalendarRange, views: ["this-week", "graph"] },
   { id: "code", label: "Pull requests", icon: GitPullRequest, views: ["prs", "bitbucket-prs"] },
-  { id: "chat", label: "Chat", icon: MessagesSquare, views: ["slack", "teams"] },
 ];
 
 /** Dock entries in nav order: a lone view, or a group with its shown members.
@@ -102,7 +105,7 @@ export function visibleViews(isActive: IsActive, disabledScreens: readonly Scree
  * Issue views need a tracker; use `tabActive` when the tab (and so its task) is known.
  */
 export function viewActive(view: ViewKind, isActive: IsActive, disabledScreens: readonly ScreenId[] = []): boolean {
-  if (view === "issue") return ownerActive("tracker", isActive);
+  if (view === "issue") return ownerActive(TRACKER, isActive);
   return ownerActive(VIEW_META[view].module, isActive) && !(disabledScreens as readonly string[]).includes(view);
 }
 
@@ -112,32 +115,62 @@ export function tabActive(tab: Tab, isActive: IsActive, disabledScreens: readonl
   return viewActive(tab.view, isActive, disabledScreens);
 }
 
-type ManifestEntry = { kind: "provider" | "feature"; provides: Capability[]; requires: Capability[]; optional: Capability[] };
-
-/** TS mirror of the Rust module manifest. */
-export const MODULE_MANIFEST: Record<ModuleId, ManifestEntry> = {
-  linear: { kind: "provider", provides: ["tracker", "notifications"], requires: [], optional: [] },
-  github: { kind: "provider", provides: ["code-host", "docs-source"], requires: [], optional: [] },
-  bitbucket: { kind: "provider", provides: ["code-host"], requires: [], optional: [] },
-  slack: { kind: "provider", provides: ["chat"], requires: [], optional: [] },
-  llm: { kind: "provider", provides: ["llm"], requires: [], optional: [] },
-  docs: { kind: "feature", provides: [], requires: [], optional: ["docs-source"] },
-  reports: { kind: "feature", provides: [], requires: ["tracker"], optional: ["code-host", "llm"] },
-  "link-previews": { kind: "feature", provides: [], requires: [], optional: [] },
-  "local-tasks": { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
-  teams: { kind: "provider", provides: ["chat"], requires: [], optional: [] },
-  clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
+type ModuleDef = {
+  kind: "provider" | "feature";
+  provides: Capability[];
+  requires: Capability[];
+  optional: Capability[];
+  name: string;
+  icon: IconComponent;
+  description: string;
+  /** What "Remove data" deletes. */
+  removes: string[];
+  /** Shown in the remove-data confirmation when the data exists nowhere else. */
+  warning?: string;
 };
 
-/** The modules that provide the `tracker` capability — the one list of trackers. */
-export const TRACKER_MODULES = (Object.keys(MODULE_MANIFEST) as ModuleId[]).filter((id) =>
-  MODULE_MANIFEST[id].provides.includes("tracker"),
-) as TrackerId[];
+/**
+ * The one definition per module: the TS mirror of the Rust manifest (kind,
+ * capabilities) plus its user-facing name, icon and copy. Order is display order.
+ */
+export const MODULES: Record<ModuleId, ModuleDef> = {
+  linear: { kind: "provider", provides: ["tracker", "notifications"], requires: [], optional: [], name: "Linear", icon: LinearIcon, description: "Issues, calendar, dependencies and inbox.", removes: ["Linear API key", "cached issues"] },
+  github: { kind: "provider", provides: ["code-host", "docs-source"], requires: [], optional: [], name: "GitHub", icon: GitHubIcon, description: "Pull requests and repository documentation.", removes: ["GitHub token", "favorite repositories", "cached pull requests", "cached docs files"] },
+  slack: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Slack", icon: MessageSquare, description: "Messages and mentions from your workspace.", removes: ["Slack token and cookie", "cached Slack messages"] },
+  llm: { kind: "provider", provides: ["llm"], requires: [], optional: [], name: "AI", icon: BrainCircuit, description: "Summaries and polish for reports.", removes: ["AI endpoint URL", "model name", "API key"] },
+  docs: { kind: "feature", provides: [], requires: [], optional: ["docs-source"], name: "Docs", icon: BookText, description: "Docs from GitHub repositories, ClickUp Docs and local folders, and doc links on tasks.", removes: ["documentation sources (your local files are kept)", "cached docs", "doc links on tasks"] },
+  reports: { kind: "feature", provides: [], requires: ["tracker"], optional: ["code-host", "llm"], name: "Reports", icon: NotebookPen, description: "Daily scrum and weekly review.", removes: [] },
+  "link-previews": { kind: "feature", provides: [], requires: [], optional: [], name: "Link previews", icon: Link2, description: "Rich previews for pasted links.", removes: [] },
+  "local-tasks": {
+    kind: "provider",
+    provides: ["tracker"],
+    requires: [],
+    optional: [],
+    name: "Local tasks",
+    icon: ListTodo,
+    description: "Spaces, lists and sprints kept on this computer — no account needed.",
+    removes: ["all local spaces, lists and tasks", "their workflows, sprints and labels"],
+    warning: "These tasks exist only on this computer. A final backup is saved to the backups folder first.",
+  },
+  bitbucket: { kind: "provider", provides: ["code-host"], requires: [], optional: [], name: "Bitbucket", icon: BitbucketIcon, description: "Pull requests from Bitbucket Cloud.", removes: ["Bitbucket email and API token", "favorite repositories", "cached pull requests"] },
+  clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "ClickUp", icon: ClickUpIcon, description: "ClickUp Docs as a documentation source.", removes: ["ClickUp token", "cached ClickUp Doc pages"] },
+  teams: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Microsoft Teams", icon: TeamsIcon, description: "Unread chats and mentions from Teams.", removes: ["Teams sign-in", "app registration settings", "cached Teams messages"] },
+};
 
-/** Whether a switchable screen is offered under module `id` (tracker screens sit under every tracker). */
+export const MODULE_IDS = Object.keys(MODULES) as ModuleId[];
+
+/** The modules that provide `cap`, in display order. */
+export const providersOf = (cap: Capability): ModuleId[] => MODULE_IDS.filter((id) => MODULES[id].provides.includes(cap));
+
+/** The modules that provide the `tracker` capability — the one list of trackers. */
+export const TRACKER_MODULES = providersOf("tracker") as TrackerId[];
+
+/** Whether a switchable screen is offered under module `id` (a capability-owned screen sits under every provider). */
 export function screenListedUnder(screen: ScreenId, id: ModuleId): boolean {
   const owner = VIEW_META[screen].module;
-  return owner === id || (owner === "tracker" && (TRACKER_MODULES as ModuleId[]).includes(id));
+  if (owner === "core") return false;
+  if (typeof owner === "string") return owner === id;
+  return MODULES[id].provides.some((c) => owner.anyOf.includes(c));
 }
 
 /** True while at least one tracker module is active (the `tracker` capability). */
@@ -148,8 +181,8 @@ export function trackerModulesActive(isActive: IsActive): boolean {
 /** Capabilities `id` requires that no module in `selected` provides. */
 export function previewMissing(id: ModuleId, selected: Set<ModuleId>): Capability[] {
   const provided = new Set<Capability>();
-  for (const m of selected) MODULE_MANIFEST[m].provides.forEach((c) => provided.add(c));
-  return MODULE_MANIFEST[id].requires.filter((c) => !provided.has(c));
+  for (const m of selected) MODULES[m].provides.forEach((c) => provided.add(c));
+  return MODULES[id].requires.filter((c) => !provided.has(c));
 }
 
 export const MODULES_KEY = ["modules"] as const;
@@ -170,45 +203,25 @@ export function useModules(): {
   // Until the first load resolves nothing is active, so only core entries render.
   const isActive: IsActive = (id) => !!data?.modules.find((m) => m.id === id && m.enabled && m.available);
   const hasCapability = (cap: Capability) =>
-    !!data?.modules.some((m) => m.enabled && m.available && MODULE_MANIFEST[m.id].provides.includes(cap));
+    !!data?.modules.some((m) => m.enabled && m.available && MODULES[m.id].provides.includes(cap));
   const disabledScreens = data?.disabledScreens ?? NO_SCREENS_OFF;
   const isViewActive = (view: ViewKind) => viewActive(view, isActive, disabledScreens);
   return { data, isActive, hasCapability, disabledScreens, isViewActive, ready: !!data, isError, refetch };
 }
 
-/**
- * User-facing name, icon and one-line purpose for each module. Icons match Settings nav.
- * `warning` is shown in the remove-data confirmation when the data exists nowhere else.
- */
-export const MODULE_COPY: Record<
-  ModuleId,
-  { name: string; icon: IconComponent; description: string; removes: string[]; warning?: string }
-> = {
-  linear: { name: "Linear", icon: LinearIcon, description: "Issues, calendar, dependencies and inbox.", removes: ["Linear API key", "cached issues"] },
-  github: { name: "GitHub", icon: GitHubIcon, description: "Pull requests and repository documentation.", removes: ["GitHub token", "favorite repositories", "cached pull requests", "cached docs files"] },
-  slack: { name: "Slack", icon: MessageSquare, description: "Messages and mentions from your workspace.", removes: ["Slack token and cookie", "cached Slack messages"] },
-  llm: { name: "AI", icon: BrainCircuit, description: "Summaries and polish for reports.", removes: ["AI endpoint URL", "model name", "API key"] },
-  docs: { name: "Docs", icon: BookText, description: "Docs from GitHub repositories, ClickUp Docs and local folders, and doc links on tasks.", removes: ["documentation sources (your local files are kept)", "cached docs", "doc links on tasks"] },
-  reports: { name: "Reports", icon: NotebookPen, description: "Daily scrum and weekly review.", removes: [] },
-  "link-previews": { name: "Link previews", icon: Link2, description: "Rich previews for pasted links.", removes: [] },
-  "local-tasks": {
-    name: "Local tasks",
-    icon: ListTodo,
-    description: "Spaces, lists and sprints kept on this computer — no account needed.",
-    removes: ["all local spaces, lists and tasks", "their workflows, sprints and labels"],
-    warning: "These tasks exist only on this computer. A final backup is saved to the backups folder first.",
-  },
-  bitbucket: { name: "Bitbucket", icon: BitbucketIcon, description: "Pull requests from Bitbucket Cloud.", removes: ["Bitbucket email and API token", "favorite repositories", "cached pull requests"] },
-  clickup: { name: "ClickUp", icon: ClickUpIcon, description: "ClickUp Docs as a documentation source.", removes: ["ClickUp token", "cached ClickUp Doc pages"] },
-  teams: { name: "Microsoft Teams", icon: TeamsIcon, description: "Unread chats and mentions from Teams.", removes: ["Teams sign-in", "app registration settings", "cached Teams messages"] },
+const CAPABILITY_NOUN: Record<Capability, string> = {
+  tracker: "a task tracker",
+  notifications: "a notification source",
+  "code-host": "a code host",
+  "docs-source": "a docs source",
+  chat: "a chat provider",
+  llm: "an AI provider",
 };
 
-/** What turns a missing capability on, phrased to follow "Needs ". */
-export const CAPABILITY_PROVIDERS: Record<Capability, string> = {
-  tracker: "a task tracker — turn on Linear or Local tasks",
-  notifications: "a notification source — turn on Linear",
-  "code-host": "a code host — turn on GitHub or Bitbucket",
-  "docs-source": "a docs source — turn on GitHub or ClickUp",
-  chat: "a chat provider — turn on Slack or Teams",
-  llm: "an AI provider — turn on AI",
-};
+/** What turns a missing capability on, phrased to follow "Needs " and built from the modules that provide it. */
+export const CAPABILITY_PROVIDERS = Object.fromEntries(
+  (Object.keys(CAPABILITY_NOUN) as Capability[]).map((cap) => [
+    cap,
+    `${CAPABILITY_NOUN[cap]} — turn on ${providersOf(cap).map((id) => MODULES[id].name).join(" or ")}`,
+  ]),
+) as Record<Capability, string>;
