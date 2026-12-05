@@ -6,6 +6,7 @@ mod db;
 mod doc_search;
 mod generators;
 mod github;
+mod gitlab;
 mod issue_ref;
 mod linear;
 mod link_preview;
@@ -137,6 +138,7 @@ pub fn run() {
                 )),
                 bitbucket::BitbucketClient::new().expect("failed to build Bitbucket HTTP client"),
             );
+            let gitlab = gitlab::GitlabState::new(gitlab::GlabCli::system());
             let clickup_credentials: Arc<dyn clickup::ClickUpCredentialProvider> =
                 Arc::new(clickup::PersonalTokenProvider::new(
                     store.clone(),
@@ -184,6 +186,7 @@ pub fn run() {
                 clickup_generation: std::sync::atomic::AtomicU64::new(0),
                 llm_generation: std::sync::atomic::AtomicU64::new(0),
                 bitbucket,
+                gitlab,
             });
 
             // macOS: replace the default app menu with one that OMITS "Close
@@ -338,7 +341,15 @@ pub fn run() {
             commands::bitbucket::set_bitbucket_repo_favorite,
             commands::bitbucket::list_bitbucket_repositories,
             commands::bitbucket::get_bitbucket_pr_detail,
-            commands::bitbucket::get_bitbucket_pr_diff
+            commands::bitbucket::get_bitbucket_pr_diff,
+            commands::gitlab::get_gitlab_status,
+            commands::gitlab::set_gitlab_host,
+            commands::gitlab::sync_gitlab_mrs,
+            commands::gitlab::list_gitlab_mrs,
+            commands::gitlab::set_gitlab_repo_favorite,
+            commands::gitlab::list_gitlab_repositories,
+            commands::gitlab::get_gitlab_mr_detail,
+            commands::gitlab::get_gitlab_mr_diff
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

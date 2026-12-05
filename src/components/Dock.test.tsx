@@ -57,7 +57,7 @@ describe("Dock groups", () => {
     const menu = screen.getByRole("menu", { name: "Pull requests" });
     expect(chevron.getAttribute("aria-expanded")).toBe("true");
     const items = Array.from(menu.querySelectorAll("[role=menuitem]")).map((el) => el.textContent);
-    expect(items).toEqual(["GitHub PRsdefault", "Bitbucket PRs"]);
+    expect(items).toEqual(["GitHub PRsdefault", "Bitbucket PRs", "GitLab MRs"]);
     fireEvent.click(screen.getByRole("menuitem", { name: /Bitbucket PRs/ }));
     expect(setActiveView).toHaveBeenCalledWith("bitbucket-prs");
     expect(screen.queryByRole("menu")).toBeNull();

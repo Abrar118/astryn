@@ -37,6 +37,7 @@ export function ModulesSection() {
       void qc.invalidateQueries({ queryKey: ["slack-catchup"] });
       void qc.invalidateQueries({ queryKey: ["teams-catchup"] });
       void qc.invalidateQueries({ queryKey: ["bitbucket-prs"] });
+      void qc.invalidateQueries({ queryKey: ["gitlab-mrs"] });
     } catch {
       gooeyToast.error("Couldn't update modules");
     } finally {

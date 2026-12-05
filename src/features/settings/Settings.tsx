@@ -9,6 +9,7 @@ import { CalendarSection } from "./sections/CalendarSection";
 import { ClickupSection } from "./sections/ClickupSection";
 import { DocsSection } from "./sections/DocsSection";
 import { GithubSection } from "./sections/GithubSection";
+import { GitlabSection } from "./sections/GitlabSection";
 import { LinearSection } from "./sections/LinearSection";
 import { LocalTasksSection } from "./sections/LocalTasksSection";
 import { ModulesSection } from "./sections/ModulesSection";
@@ -25,6 +26,8 @@ function SectionBody({ section }: { section: SettingsSection }) {
       return <GithubSection />;
     case "bitbucket":
       return <BitbucketSection />;
+    case "gitlab":
+      return <GitlabSection />;
     case "slack":
       return <SlackSection />;
     case "local-tasks":

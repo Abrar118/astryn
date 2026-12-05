@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { BitbucketIcon, ClickUpIcon, GitHubIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
+import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
 import { useQuery } from "@tanstack/react-query";
 import {
   BookText,
@@ -46,6 +46,7 @@ export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; mo
   inbox: { label: "Inbox", icon: Inbox, module: { anyOf: ["notifications", "chat"] } },
   prs: { label: "GitHub PRs", icon: GitHubIcon, module: "github" },
   "bitbucket-prs": { label: "Bitbucket PRs", icon: BitbucketIcon, module: "bitbucket" },
+  "gitlab-mrs": { label: "GitLab MRs", icon: GitLabIcon, module: "gitlab" },
   docs: { label: "Docs", icon: BookText, module: "docs" },
   reports: { label: "Reports", icon: NotebookPen, module: "reports" },
   settings: { label: "Settings", icon: SettingsIcon, module: "core" },
@@ -71,7 +72,7 @@ export type DockGroup = { id: string; label: string; icon: IconComponent; views:
 export const DOCK_GROUPS: DockGroup[] = [
   { id: "issues", label: "Issues", icon: SquareCheck, views: ["list"] },
   { id: "planning", label: "Planning", icon: CalendarRange, views: ["this-week", "graph"] },
-  { id: "code", label: "Pull requests", icon: GitPullRequest, views: ["prs", "bitbucket-prs"] },
+  { id: "code", label: "Pull requests", icon: GitPullRequest, views: ["prs", "bitbucket-prs", "gitlab-mrs"] },
 ];
 
 /** Dock entries in nav order: a lone view, or a group with its shown members.
@@ -152,6 +153,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     warning: "These tasks exist only on this computer. A final backup is saved to the backups folder first.",
   },
   bitbucket: { kind: "provider", provides: ["code-host"], requires: [], optional: [], name: "Bitbucket", icon: BitbucketIcon, description: "Pull requests from Bitbucket Cloud.", removes: ["Bitbucket email and API token", "favorite repositories", "cached pull requests"] },
+  gitlab: { kind: "provider", provides: ["code-host"], requires: [], optional: [], name: "GitLab", icon: GitLabIcon, description: "Merge requests from GitLab, read through the glab CLI.", removes: ["favorite repositories", "cached merge requests", "the chosen GitLab host (glab keeps its own login)"] },
   clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "ClickUp", icon: ClickUpIcon, description: "ClickUp Docs as a documentation source.", removes: ["ClickUp token", "cached ClickUp Doc pages"] },
   teams: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Microsoft Teams", icon: TeamsIcon, description: "Unread chats and mentions from Teams.", removes: ["Teams sign-in", "app registration settings", "cached Teams messages"] },
 };
@@ -217,10 +219,13 @@ const CAPABILITY_NOUN: Record<Capability, string> = {
   llm: "an AI provider",
 };
 
+/** "A or B", "A, B or C". */
+const orList = (names: string[]) => (names.length > 2 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names.join(" or "));
+
 /** What turns a missing capability on, phrased to follow "Needs " and built from the modules that provide it. */
 export const CAPABILITY_PROVIDERS = Object.fromEntries(
   (Object.keys(CAPABILITY_NOUN) as Capability[]).map((cap) => [
     cap,
-    `${CAPABILITY_NOUN[cap]} — turn on ${providersOf(cap).map((id) => MODULES[id].name).join(" or ")}`,
+    `${CAPABILITY_NOUN[cap]} — turn on ${orList(providersOf(cap).map((id) => MODULES[id].name))}`,
   ]),
 ) as Record<Capability, string>;
