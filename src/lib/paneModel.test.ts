@@ -70,6 +70,13 @@ describe("parsePersisted", () => {
     expect(old.panes[0].tabs.map((t) => t.view)).toEqual(["inbox", "inbox"]);
   });
 
+  it("loads the retired tasks tab as the issues list", () => {
+    const layout = { id: "pane-0", tabs: [{ id: "tab-0", view: "tasks" }], activeTabId: "tab-0" };
+    const state = parsePersisted(JSON.stringify({ panes: [layout], focusedPaneId: "pane-0", ratio: 0.5, seq: 1 }));
+    expect(state.panes[0].tabs.map((t) => t.view)).toEqual(["list"]);
+    expect(VIEWS).not.toContain("tasks");
+  });
+
   it("migrates the old {tabs,activeId,seq} shape to a single pane", () => {
     const raw = JSON.stringify({ tabs: [{ id: "tab-0", view: "calendar" }, { id: "tab-1", view: "issue", issueId: "iss-1" }], activeId: "tab-1", seq: 2 });
     const s = parsePersisted(raw);

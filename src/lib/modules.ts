@@ -44,7 +44,6 @@ export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; mo
   "this-week": { label: "This Week", icon: CalendarRange, module: TRACKER },
   graph: { label: "Dependencies", icon: Network, module: TRACKER },
   inbox: { label: "Inbox", icon: Inbox, module: { anyOf: ["notifications", "chat"] } },
-  tasks: { label: "Tasks", icon: ListTodo, module: "local-tasks" },
   prs: { label: "GitHub PRs", icon: GitHubIcon, module: "github" },
   "bitbucket-prs": { label: "Bitbucket PRs", icon: BitbucketIcon, module: "bitbucket" },
   docs: { label: "Docs", icon: BookText, module: "docs" },
@@ -70,7 +69,7 @@ export function ownerActive(owner: ViewOwner, isActive: IsActive): boolean {
 export type DockGroup = { id: string; label: string; icon: IconComponent; views: NavView[] };
 
 export const DOCK_GROUPS: DockGroup[] = [
-  { id: "issues", label: "Issues", icon: SquareCheck, views: ["list", "tasks"] },
+  { id: "issues", label: "Issues", icon: SquareCheck, views: ["list"] },
   { id: "planning", label: "Planning", icon: CalendarRange, views: ["this-week", "graph"] },
   { id: "code", label: "Pull requests", icon: GitPullRequest, views: ["prs", "bitbucket-prs"] },
 ];

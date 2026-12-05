@@ -1,7 +1,12 @@
 import type { IssueFilters } from "@/lib/commands";
+import { TRACKER_MODULES } from "@/lib/modules";
+import type { TrackerId } from "@/lib/tracker";
 
 export type GroupBy = "status" | "assignee" | "priority" | "project" | "none";
-export type ViewMode = "list" | "board";
+export const VIEW_MODES = ["list", "board", "table", "calendar", "timeline"] as const;
+export type ViewMode = (typeof VIEW_MODES)[number];
+/** Which tracker's tasks the page shows: all of them, or one. */
+export type Source = "all" | TrackerId;
 export type Ordering = "status" | "priority" | "dueDate" | "title" | "created" | "updated";
 export type Completed = "all" | "active";
 export type DisplayKey =
@@ -12,6 +17,7 @@ export type ViewConfig = {
   filters: IssueFilters;
   groupBy: GroupBy;
   viewMode: ViewMode;
+  source: Source;
   ordering: Ordering;
   completed: Completed;
   showSubIssues: boolean;
@@ -25,7 +31,7 @@ export const DEFAULT_DISPLAY: DisplayProps = {
   links: false, pullRequests: false, created: false, updated: false,
 };
 export const DEFAULT_CONFIG: ViewConfig = {
-  filters: {}, groupBy: "status", viewMode: "list", ordering: "status",
+  filters: {}, groupBy: "status", viewMode: "list", source: "all", ordering: "status",
   completed: "all", showSubIssues: true, display: DEFAULT_DISPLAY,
 };
 
@@ -81,7 +87,8 @@ export function parseViewConfig(raw: string | null): ViewConfig {
   return {
     filters,
     groupBy: oneOf(input.groupBy, ["status", "assignee", "priority", "project", "none"], DEFAULT_CONFIG.groupBy),
-    viewMode: oneOf(input.viewMode, ["list", "board"], DEFAULT_CONFIG.viewMode),
+    viewMode: oneOf(input.viewMode, VIEW_MODES, DEFAULT_CONFIG.viewMode),
+    source: oneOf(input.source, ["all", ...TRACKER_MODULES], DEFAULT_CONFIG.source),
     ordering: oneOf(input.ordering, ["status", "priority", "dueDate", "title", "created", "updated"], DEFAULT_CONFIG.ordering),
     completed: oneOf(input.completed, ["all", "active"], DEFAULT_CONFIG.completed),
     showSubIssues: typeof input.showSubIssues === "boolean" ? input.showSubIssues : DEFAULT_CONFIG.showSubIssues,

@@ -55,6 +55,8 @@ export const LOCAL_ME = "lt_me";
 
 /** A task row. Field meanings are tracker-neutral (team = workflow scope, cycle = iteration, …). */
 export type Task = IssueListItem;
+/** A task's start date; only trackers that have one (local tasks) set it. */
+export const startDateOf = (t: Task): string | null => (t as Task & { startDate?: string | null }).startDate ?? null;
 /** The light row the calendar and unscheduled rail render. */
 export type TaskSummary = CalendarIssue;
 export type TaskRelation = Relation;

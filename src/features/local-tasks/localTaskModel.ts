@@ -1,7 +1,7 @@
-/** Pure helpers behind the local-tasks views (grouping, filtering, sorting, timeline geometry). */
+/** Pure helpers behind the Issues table and timeline (sorting, timeline geometry) and the local sidebar. */
 import type { LocalStatus, LocalTask, LocalTree } from "@/lib/commands";
 import { addDays } from "@/lib/dates";
-import { LOCAL_ME } from "@/lib/tracker";
+import { startDateOf, type Task } from "@/lib/tracker";
 
 /** A list's workflow: its own statuses when it overrides the space's, else the space's. */
 export function statusesForList(tree: LocalTree | undefined, listId: string): LocalStatus[] {
@@ -17,42 +17,6 @@ export function isClosed(t: Pick<LocalTask, "stateType">): boolean {
   return t.stateType === "completed" || t.stateType === "canceled";
 }
 
-const byPosition = (a: LocalTask, b: LocalTask) => a.position - b.position || a.identifier.localeCompare(b.identifier);
-
-/** Tasks shown at the top level: no parent, or a parent outside `tasks`. */
-export function topLevel(tasks: LocalTask[]): LocalTask[] {
-  const ids = new Set(tasks.map((t) => t.id));
-  return tasks.filter((t) => !t.parentId || !ids.has(t.parentId));
-}
-
-export function subtasksOf(tasks: LocalTask[], parentId: string): LocalTask[] {
-  return tasks.filter((t) => t.parentId === parentId).sort(byPosition);
-}
-
-export type StatusGroup = { status: LocalStatus; tasks: LocalTask[] };
-
-/** Top-level tasks per status, in workflow order; a task with an unknown status joins the first group. */
-export function groupByStatus(tasks: LocalTask[], statuses: LocalStatus[]): StatusGroup[] {
-  if (statuses.length === 0) return [];
-  const groups = statuses.map((status) => ({ status, tasks: [] as LocalTask[] }));
-  for (const t of topLevel(tasks)) {
-    (groups.find((g) => g.status.id === t.stateId) ?? groups[0]).tasks.push(t);
-  }
-  for (const g of groups) g.tasks.sort(byPosition);
-  return groups;
-}
-
-export type ViewFilters = { showClosed: boolean; mineOnly?: boolean; sprintId?: string | null };
-
-export function visibleTasks(tasks: LocalTask[], f: ViewFilters): LocalTask[] {
-  return tasks.filter(
-    (t) =>
-      (f.showClosed || !isClosed(t)) &&
-      (!f.mineOnly || t.assigneeId === LOCAL_ME) &&
-      (!f.sprintId || t.sprintId === f.sprintId),
-  );
-}
-
 export type SortKey = "identifier" | "title" | "status" | "priority" | "due" | "start" | "estimate" | "sprint";
 export type SortDir = "asc" | "desc";
 
@@ -60,15 +24,15 @@ const PRIORITY_RANK = (p: number) => (p === 0 ? 5 : p);
 const CATEGORY_RANK: Record<string, number> = { backlog: 0, unstarted: 1, started: 2, completed: 3, canceled: 4 };
 
 /** Sort for the table view; empty values always sort last. */
-export function sortTasks(tasks: LocalTask[], key: SortKey, dir: SortDir): LocalTask[] {
-  const value = (t: LocalTask): string | number | null => {
+export function sortTasks(tasks: Task[], key: SortKey, dir: SortDir): Task[] {
+  const value = (t: Task): string | number | null => {
     switch (key) {
       case "identifier": return t.identifier;
       case "title": return t.title.toLowerCase();
       case "status": return (CATEGORY_RANK[t.stateType] ?? 9) * 1000 + (t.stateName ? t.stateName.charCodeAt(0) : 0);
       case "priority": return PRIORITY_RANK(t.priority);
       case "due": return t.dueDate;
-      case "start": return t.startDate;
+      case "start": return startDateOf(t);
       case "estimate": return t.estimate;
       case "sprint": return t.cycleNumber;
     }
@@ -98,14 +62,6 @@ export function suggestKey(name: string, taken: string[]): string {
   return base;
 }
 
-/** A sort position before `next` (and after `prev`, when given). */
-export function positionBefore(prev: number | undefined, next: number | undefined): number {
-  if (prev === undefined && next === undefined) return 1;
-  if (prev === undefined) return (next as number) - 1;
-  if (next === undefined) return prev + 1;
-  return (prev + next) / 2;
-}
-
 const DAY_MS = 86_400_000;
 const utc = (d: string) => Date.parse(`${d}T00:00:00Z`);
 
@@ -125,10 +81,10 @@ const TIMELINE_REACH = 365;
  * Whole weeks covering every dated task and today, with a week before and two
  * after — but no further than a year from today, so a far-off date stays cheap.
  */
-export function timelineRange(tasks: LocalTask[], today: string): { start: string; days: number } {
+export function timelineRange(tasks: Task[], today: string): { start: string; days: number } {
   const earliest = addDays(today, -TIMELINE_REACH);
   const latest = addDays(today, TIMELINE_REACH);
-  const dates = [today, ...tasks.flatMap((t) => [t.startDate, t.dueDate].filter((d): d is string => !!d))]
+  const dates = [today, ...tasks.flatMap((t) => [startDateOf(t), t.dueDate].filter((d): d is string => !!d))]
     .map((d) => (d < earliest ? earliest : d > latest ? latest : d))
     .sort();
   const start = sundayOnOrBefore(addDays(dates[0], -7));
@@ -145,9 +101,10 @@ export function clipBar(bar: { offset: number; span: number }, days: number): { 
 }
 
 /** Bar geometry in days from `rangeStart`; a single date (or a start after the due date) is a one-day bar. */
-export function barFor(t: LocalTask, rangeStart: string): { offset: number; span: number } | null {
-  const end = t.dueDate ?? t.startDate;
+export function barFor(t: Task, rangeStart: string): { offset: number; span: number } | null {
+  const from = startDateOf(t);
+  const end = t.dueDate ?? from;
   if (!end) return null;
-  const start = t.startDate && t.dueDate && t.startDate <= t.dueDate ? t.startDate : end;
+  const start = from && t.dueDate && from <= t.dueDate ? from : end;
   return { offset: daysBetween(rangeStart, start), span: daysBetween(start, end) + 1 };
 }
