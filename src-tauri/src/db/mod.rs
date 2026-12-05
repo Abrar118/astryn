@@ -9,6 +9,7 @@ pub mod docs;
 pub mod github;
 pub mod gitlab;
 pub mod issues;
+pub mod jira;
 pub mod slack;
 pub mod teams;
 

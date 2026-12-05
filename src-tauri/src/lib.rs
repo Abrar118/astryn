@@ -8,6 +8,7 @@ mod generators;
 mod github;
 mod gitlab;
 mod issue_ref;
+mod jira;
 mod linear;
 mod link_preview;
 mod local_docs;
@@ -139,6 +140,13 @@ pub fn run() {
                 bitbucket::BitbucketClient::new().expect("failed to build Bitbucket HTTP client"),
             );
             let gitlab = gitlab::GitlabState::new(gitlab::GlabCli::system());
+            let jira = jira::JiraState::new(
+                Arc::new(jira::KeychainTokenProvider::new(
+                    store.clone(),
+                    commands::jira::JIRA_TOKEN_ACCOUNT,
+                )),
+                jira::JiraClient::new().expect("failed to build Jira HTTP client"),
+            );
             let clickup_credentials: Arc<dyn clickup::ClickUpCredentialProvider> =
                 Arc::new(clickup::PersonalTokenProvider::new(
                     store.clone(),
@@ -187,6 +195,7 @@ pub fn run() {
                 llm_generation: std::sync::atomic::AtomicU64::new(0),
                 bitbucket,
                 gitlab,
+                jira,
             });
 
             // macOS: replace the default app menu with one that OMITS "Close
@@ -349,7 +358,23 @@ pub fn run() {
             commands::gitlab::set_gitlab_repo_favorite,
             commands::gitlab::list_gitlab_repositories,
             commands::gitlab::get_gitlab_mr_detail,
-            commands::gitlab::get_gitlab_mr_diff
+            commands::gitlab::get_gitlab_mr_diff,
+            commands::jira::get_jira_status,
+            commands::jira::set_jira_credentials,
+            commands::jira::clear_jira_credentials,
+            commands::jira::test_jira_connection,
+            commands::jira::list_jira_projects,
+            commands::jira::set_jira_projects,
+            commands::jira::sync_jira,
+            commands::jira::list_jira_tasks,
+            commands::jira::list_jira_calendar,
+            commands::jira::list_jira_unscheduled,
+            commands::jira::list_jira_relations,
+            commands::jira::list_jira_filter_options,
+            commands::jira::list_jira_statuses,
+            commands::jira::list_jira_users,
+            commands::jira::get_jira_me,
+            commands::jira::get_jira_issue_detail
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

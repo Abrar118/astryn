@@ -28,6 +28,7 @@ pub mod doc_search;
 pub mod docs;
 pub mod github;
 pub mod gitlab;
+pub mod jira;
 pub mod local_tasks;
 pub mod modules;
 pub mod reports;
@@ -193,6 +194,14 @@ pub enum CmdError {
     GlabNotLoggedIn,
     #[error("GitLab rejected the request.")]
     GitlabApi,
+    #[error("No Jira API token is configured.")]
+    JiraNotConfigured,
+    #[error("Jira rejected the credentials. Check the email and API token.")]
+    JiraAuth,
+    #[error("Jira denied access. Check the token's permissions.")]
+    JiraForbidden,
+    #[error("Jira rejected the request.")]
+    JiraApi,
 }
 
 impl serde::Serialize for CmdError {
@@ -302,6 +311,7 @@ pub struct AppState {
     pub llm_generation: AtomicU64,
     pub bitbucket: crate::bitbucket::BitbucketState,
     pub gitlab: crate::gitlab::GitlabState,
+    pub jira: crate::jira::JiraState,
 }
 
 impl AppState {

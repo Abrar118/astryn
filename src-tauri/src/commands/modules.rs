@@ -224,6 +224,10 @@ pub async fn remove_module_data_logic(
         ModuleId::Gitlab => {
             db::gitlab::wipe_gitlab_cache(pool).await.map_err(db_err)?;
         }
+        ModuleId::Jira => {
+            db::jira::wipe_all(pool).await.map_err(db_err)?;
+            keychain(&store, |s| s.delete(super::jira::JIRA_TOKEN_ACCOUNT)).await?;
+        }
         ModuleId::Clickup => {
             db::docs::wipe_clickup_cache(pool).await.map_err(db_err)?;
             keychain(&store, |s| s.delete(super::clickup::CLICKUP_TOKEN_ACCOUNT)).await?;
@@ -319,6 +323,9 @@ pub async fn set_enabled_modules(
     if disabled.contains(&ModuleId::Gitlab) {
         state.gitlab.generation.fetch_add(1, Ordering::SeqCst);
     }
+    if disabled.contains(&ModuleId::Jira) {
+        state.jira.generation.fetch_add(1, Ordering::SeqCst);
+    }
     bump_clickup_generation(&disabled, &state.clickup_generation);
     modules_view(&state)
 }
@@ -337,6 +344,7 @@ pub async fn remove_module_data(
         ModuleId::Teams => Some(state.teams_lock.lock().await),
         ModuleId::Bitbucket => Some(state.bitbucket.lock.lock().await),
         ModuleId::Gitlab => Some(state.gitlab.lock.lock().await),
+        ModuleId::Jira => Some(state.jira.lock.lock().await),
         ModuleId::Clickup => Some(state.clickup_lock.lock().await),
         _ => None,
     };
