@@ -24,6 +24,7 @@ pub enum ModuleId {
     Bitbucket,
     Clickup,
     Teams,
+    Gitlab,
 }
 
 impl ModuleId {
@@ -76,7 +77,7 @@ pub struct ModuleState {
 use Capability as C;
 use ModuleKind as K;
 
-static MANIFEST: [ModuleSpec; 11] = [
+static MANIFEST: [ModuleSpec; 12] = [
     ModuleSpec {
         id: ModuleId::Linear,
         kind: K::Provider,
@@ -145,6 +146,13 @@ static MANIFEST: [ModuleSpec; 11] = [
         id: ModuleId::Teams,
         kind: K::Provider,
         provides: &[C::Chat],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::Gitlab,
+        kind: K::Provider,
+        provides: &[C::CodeHost],
         requires: &[],
         optional: &[],
     },
@@ -424,6 +432,14 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "list_bitbucket_repositories"
         | "get_bitbucket_pr_detail"
         | "get_bitbucket_pr_diff" => Some(ModuleId::Bitbucket),
+        "get_gitlab_status"
+        | "set_gitlab_host"
+        | "sync_gitlab_mrs"
+        | "list_gitlab_mrs"
+        | "set_gitlab_repo_favorite"
+        | "list_gitlab_repositories"
+        | "get_gitlab_mr_detail"
+        | "get_gitlab_mr_diff" => Some(ModuleId::Gitlab),
         _ => None,
     }
 }
@@ -474,6 +490,7 @@ mod tests {
             ("reports.rs", include_str!("../commands/reports.rs")),
             ("local_tasks.rs", include_str!("../commands/local_tasks.rs")),
             ("bitbucket.rs", include_str!("../commands/bitbucket.rs")),
+            ("gitlab.rs", include_str!("../commands/gitlab.rs")),
         ] {
             let src = src.replace("\r\n", "\n");
             for chunk in src.split("#[tauri::command]").skip(1) {
@@ -565,6 +582,18 @@ mod tests {
         assert!(has_capability(Capability::CodeHost, &on));
         assert!(!has_capability(Capability::DocsSource, &on));
         assert!(is_active(ModuleId::Bitbucket, &on));
+    }
+
+    #[test]
+    fn gitlab_is_a_code_host_provider_and_not_a_legacy_default() {
+        assert_eq!(
+            serde_json::to_string(&ModuleId::Gitlab).unwrap(),
+            "\"gitlab\""
+        );
+        let on = set(&[ModuleId::Gitlab]);
+        assert!(has_capability(Capability::CodeHost, &on));
+        assert!(is_active(ModuleId::Gitlab, &on));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::Gitlab));
     }
 
     #[tokio::test]

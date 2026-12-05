@@ -220,6 +220,10 @@ pub async fn remove_module_data_logic(
             })
             .await?;
         }
+        // glab owns the login; only Astryn's cache and chosen host are ours.
+        ModuleId::Gitlab => {
+            db::gitlab::wipe_gitlab_cache(pool).await.map_err(db_err)?;
+        }
         ModuleId::Clickup => {
             db::docs::wipe_clickup_cache(pool).await.map_err(db_err)?;
             keychain(&store, |s| s.delete(super::clickup::CLICKUP_TOKEN_ACCOUNT)).await?;
@@ -312,6 +316,9 @@ pub async fn set_enabled_modules(
     if disabled.contains(&ModuleId::Bitbucket) {
         state.bitbucket.generation.fetch_add(1, Ordering::SeqCst);
     }
+    if disabled.contains(&ModuleId::Gitlab) {
+        state.gitlab.generation.fetch_add(1, Ordering::SeqCst);
+    }
     bump_clickup_generation(&disabled, &state.clickup_generation);
     modules_view(&state)
 }
@@ -329,6 +336,7 @@ pub async fn remove_module_data(
         ModuleId::Slack => Some(state.slack_lock.lock().await),
         ModuleId::Teams => Some(state.teams_lock.lock().await),
         ModuleId::Bitbucket => Some(state.bitbucket.lock.lock().await),
+        ModuleId::Gitlab => Some(state.gitlab.lock.lock().await),
         ModuleId::Clickup => Some(state.clickup_lock.lock().await),
         _ => None,
     };
@@ -672,6 +680,21 @@ mod tests {
         assert_eq!(store.get("bitbucket_email").unwrap(), None);
         assert!(store.get("github_token").unwrap().is_some());
         assert_eq!(db::bitbucket::load_login(&pool).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn remove_gitlab_wipes_cache_and_host_and_touches_no_secrets() {
+        let (_d, pool) = pool().await;
+        let store = std::sync::Arc::new(FakeSecretStore::default());
+        store.set("github_token", "x").unwrap();
+        db::save_setting(&pool, "gitlab_host", "git.example.com")
+            .await
+            .unwrap();
+        remove_module_data_logic(&pool, store.clone(), &state(&[]), ModuleId::Gitlab)
+            .await
+            .unwrap();
+        assert_eq!(db::gitlab::load_host(&pool).await.unwrap(), None);
+        assert!(store.get("github_token").unwrap().is_some());
     }
 
     #[tokio::test]

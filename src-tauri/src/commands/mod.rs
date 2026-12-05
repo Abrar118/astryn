@@ -27,6 +27,7 @@ pub mod doc_links;
 pub mod doc_search;
 pub mod docs;
 pub mod github;
+pub mod gitlab;
 pub mod local_tasks;
 pub mod modules;
 pub mod reports;
@@ -186,6 +187,12 @@ pub enum CmdError {
     BitbucketNotConfigured,
     #[error("Bitbucket rejected the request.")]
     BitbucketApi,
+    #[error("The glab CLI isn't installed. Install it (brew install glab) and try again.")]
+    GlabNotInstalled,
+    #[error("glab isn't logged in. Run `glab auth login`.")]
+    GlabNotLoggedIn,
+    #[error("GitLab rejected the request.")]
+    GitlabApi,
 }
 
 impl serde::Serialize for CmdError {
@@ -294,6 +301,7 @@ pub struct AppState {
     /// stops as soon as a newer generation claims this slot.
     pub llm_generation: AtomicU64,
     pub bitbucket: crate::bitbucket::BitbucketState,
+    pub gitlab: crate::gitlab::GitlabState,
 }
 
 impl AppState {
