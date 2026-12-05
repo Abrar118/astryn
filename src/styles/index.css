@@ -1348,55 +1348,6 @@
   background: var(--foreground);
 }
 
-/* List rows: one grid, so due dates, priority lamps and assignee line up. */
-/* Rows and cards are positioned so their screen-reader-only text stays inside
-   the scroll container instead of widening the page. */
-.lt-row {
-  position: relative;
-  display: grid;
-  grid-template-columns: 16px 18px minmax(0, 4.75rem) minmax(0, 1fr) auto 5.5rem 8px 1.25rem;
-  align-items: center;
-  column-gap: 10px;
-  min-height: 36px;
-  padding-right: 16px;
-  border-bottom: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
-}
-
-.lt-row:hover {
-  background: var(--accent);
-}
-
-@container lt-pane (max-width: 820px) {
-  .lt-row-meta {
-    display: none;
-  }
-}
-
-@container lt-pane (max-width: 560px) {
-  .lt-row {
-    grid-template-columns: 16px 18px minmax(0, 1fr) auto 8px;
-  }
-
-  .lt-row-id,
-  .lt-row-who,
-  .lt-row-meta {
-    display: none;
-  }
-}
-
-/* Board: columns are zones of one faceplate, divided by hairlines. */
-.lt-column {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  width: 17.5rem;
-  border-right: 1px solid var(--border);
-}
-
-.lt-column[data-over="true"] {
-  background: var(--accent);
-}
-
 .lt-card {
   position: relative;
   border: 1px solid var(--border);

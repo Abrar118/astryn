@@ -8,6 +8,15 @@ describe("parseViewConfig", () => {
     expect(config.filters).toEqual({ teamId: "t1" });
   });
 
+  it("accepts every layout and a tracker source, and falls back safely", () => {
+    for (const viewMode of ["table", "calendar", "timeline"]) {
+      expect(parseViewConfig(JSON.stringify({ viewMode })).viewMode).toBe(viewMode);
+    }
+    expect(parseViewConfig(JSON.stringify({ source: "local-tasks" })).source).toBe("local-tasks");
+    expect(parseViewConfig(JSON.stringify({ source: "jira" })).source).toBe("all");
+    expect(parseViewConfig(null).source).toBe("all");
+  });
+
   it("rejects invalid enum and field types", () => {
     const config = parseViewConfig(JSON.stringify({
       viewMode: "javascript:", showSubIssues: "yes", filters: { teamId: 7 },

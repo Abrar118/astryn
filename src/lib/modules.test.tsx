@@ -31,7 +31,7 @@ describe("view registry", () => {
   });
   it("shows tracker screens for any tracker, including local tasks", () => {
     const local = (id: ModuleId) => id === "local-tasks";
-    expect(visibleViews(local)).toEqual(["dashboard", "calendar", "list", "this-week", "graph", "tasks", "settings"]);
+    expect(visibleViews(local)).toEqual(["dashboard", "calendar", "list", "this-week", "graph", "settings"]);
     expect(viewActive("inbox", local)).toBe(false);
   });
   it("lists a capability-owned screen under every module that provides one of its capabilities", () => {

@@ -161,7 +161,8 @@ export function useTaskUsers(): Merged<TaskUser> {
 }
 
 function combineFilterOptions(results: UseQueryResult<FilterOptions>[]): { data: FilterOptions | undefined } {
-  if (!results.some((r) => r.data)) return { data: undefined };
+  // Like `mergeResults`: wait for every tracker to settle, so a persisted filter is never pruned against half the options.
+  if (!results.some((r) => r.data) || !results.every((r) => r.data || r.isError)) return { data: undefined };
   return {
     data: {
       teams: results.flatMap((r) => r.data?.teams ?? []),

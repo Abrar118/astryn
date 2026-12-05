@@ -7,7 +7,7 @@ import { useUpdateTask } from "@/lib/taskQueries";
 import { toDateStr } from "@/lib/dates";
 import { hiddenDaysFor, useWorkdays } from "@/lib/workweek";
 import { eventAccent } from "@/features/calendar/eventStyle";
-import type { ViewProps } from "./ListView";
+import type { ViewProps } from "./ViewProps";
 
 /** The list's dated tasks on a month grid; drag a chip to reschedule. Dateless tasks stay in the other views. */
 export function CalendarView(props: ViewProps) {

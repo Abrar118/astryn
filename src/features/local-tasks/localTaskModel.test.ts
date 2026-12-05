@@ -4,13 +4,10 @@ import {
   barFor,
   clipBar,
   MAX_TIMELINE_DAYS,
-  groupByStatus,
-  positionBefore,
   sortTasks,
   statusesForList,
   suggestKey,
   timelineRange,
-  visibleTasks,
 } from "./localTaskModel";
 
 function status(id: string, category: LocalStatus["category"], position: number, scopeId = "sp"): LocalStatus {
@@ -52,40 +49,6 @@ describe("statusesForList", () => {
   });
 });
 
-describe("groupByStatus", () => {
-  it("groups top-level tasks by status in workflow order, sorted by position", () => {
-    const groups = groupByStatus(
-      [task("a", { position: 2 }), task("b", { position: 1 }), task("c", { stateId: "done" }), task("sub", { parentId: "a" })],
-      statusesForList(tree, "list"),
-    );
-    expect(groups.map((g) => [g.status.id, g.tasks.map((t) => t.id)])).toEqual([
-      ["todo", ["b", "a"]],
-      ["done", ["c"]],
-    ]);
-  });
-
-  it("keeps a subtask whose parent is not in the list as top-level", () => {
-    const groups = groupByStatus([task("orphan", { parentId: "elsewhere" })], statusesForList(tree, "list"));
-    expect(groups[0].tasks.map((t) => t.id)).toEqual(["orphan"]);
-  });
-});
-
-describe("visibleTasks", () => {
-  const rows = [
-    task("open", { assigneeId: "lt_me", sprintId: "s1" }),
-    task("closed", { stateType: "completed" }),
-    task("canceled", { stateType: "canceled", assigneeId: "lt_me" }),
-  ];
-  it("hides closed tasks unless asked", () => {
-    expect(visibleTasks(rows, { showClosed: false }).map((t) => t.id)).toEqual(["open"]);
-    expect(visibleTasks(rows, { showClosed: true })).toHaveLength(3);
-  });
-  it("filters to my tasks and a sprint", () => {
-    expect(visibleTasks(rows, { showClosed: true, mineOnly: true }).map((t) => t.id)).toEqual(["open", "canceled"]);
-    expect(visibleTasks(rows, { showClosed: true, sprintId: "s1" }).map((t) => t.id)).toEqual(["open"]);
-  });
-});
-
 describe("sortTasks", () => {
   it("sorts by due date with empty dates last, both directions", () => {
     const rows = [task("x"), task("y", { dueDate: "2026-11-02" }), task("z", { dueDate: "2026-11-01" })];
@@ -104,14 +67,6 @@ describe("suggestKey", () => {
     expect(suggestKey("Operations", [])).toBe("OPER");
     expect(suggestKey("Operations", ["OPER"])).toBe("OPER2");
     expect(suggestKey("123", [])).toBe("L");
-  });
-});
-
-describe("positionBefore", () => {
-  it("places between neighbours, or before the first", () => {
-    expect(positionBefore(undefined, 4)).toBe(3);
-    expect(positionBefore(2, 4)).toBe(3);
-    expect(positionBefore(5, undefined)).toBe(6);
   });
 });
 
