@@ -3,6 +3,7 @@ import { useWorkspace } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
 import { SetupState } from "@/components/SetupState";
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -15,7 +16,7 @@ import {
   DragOverlay,
   KeyboardSensor,
   PointerSensor,
-  closestCorners,
+  pointerWithin,
   useDraggable,
   useDroppable,
   useSensor,
@@ -49,11 +50,12 @@ import {
   useUpdateTask,
   useViewer,
 } from "@/lib/taskQueries";
-import { ME, trackerOf } from "@/lib/tracker";
+import { ME, TRACKER_ADAPTERS, positionOf, trackerOf, type TaskPatch } from "@/lib/tracker";
 import { useLocalTree } from "@/lib/localTaskQueries";
 import { dhakaDateFromTimestamp, dhakaToday, isOverdue } from "@/lib/dates";
 import type { IssueListItem, IssueFilters, LocalSpace, LocalTask, UpdateIssuePatch, WorkflowState } from "@/lib/commands";
 import { assigneeChoices } from "@/features/calendar/FilterBar";
+import { dropPosition, nestTasks } from "./rowOrder";
 import { isClosed } from "@/features/local-tasks/localTaskModel";
 import { QuickAdd } from "@/features/local-tasks/QuickAdd";
 import { SprintDialog } from "@/features/local-tasks/SprintDialog";
@@ -290,11 +292,24 @@ function BoardCard({
   onContextMenu: (e: ReactMouseEvent) => void;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: issue.id, disabled });
+  const drop = useDroppable({ id: `card:${issue.id}`, disabled });
   return (
     <div
-      ref={setNodeRef}
+      ref={(el) => {
+        setNodeRef(el);
+        drop.setNodeRef(el);
+      }}
       {...attributes}
       {...listeners}
+      // Enter opens the card; Space (the sensor's key) picks it up to move.
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onOpen(issue.id);
+          return;
+        }
+        listeners?.onKeyDown?.(e);
+      }}
       onClick={() => onOpen(issue.id)}
       onContextMenu={onContextMenu}
       style={{ touchAction: "none" }}
@@ -305,6 +320,52 @@ function BoardCard({
       <BoardCardView issue={issue} display={display} avatar={avatar} today={today} />
     </div>
   );
+}
+
+/** A list row that can be dragged to reorder (and dropped on to be placed before). Static when `disabled`. */
+function ReorderRow({
+  id,
+  disabled,
+  onOpen,
+  children,
+}: {
+  id: string;
+  disabled: boolean;
+  onOpen: (id: string) => void;
+  children: ReactNode;
+}) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id, disabled });
+  const drop = useDroppable({ id: `card:${id}`, disabled });
+  if (disabled) return <>{children}</>;
+  return (
+    <div
+      ref={(el) => {
+        setNodeRef(el);
+        drop.setNodeRef(el);
+      }}
+      {...attributes}
+      {...listeners}
+      // Enter opens the row; Space (the sensor's key) picks it up to move.
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onOpen(id);
+          return;
+        }
+        listeners?.onKeyDown?.(e);
+      }}
+      data-drop={(drop.isOver && !isDragging) || undefined}
+      className={`${isDragging ? "opacity-40" : ""} data-[drop]:shadow-[inset_0_2px_0_var(--ring)]`}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** A list group is a drop target too, so a row can be dropped at the end of a group. */
+function ListGroup({ id, children }: { id: string; children: ReactNode }) {
+  const { setNodeRef } = useDroppable({ id });
+  return <div ref={setNodeRef}>{children}</div>;
 }
 
 /** A droppable board column. */
@@ -407,6 +468,8 @@ export function IssuesView() {
   const [showSubIssues, setShowSubIssues] = useState(cfg.current.showSubIssues);
   const [display, setDisplay] = useState<DisplayProps>(cfg.current.display);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // Folded parents in the list: keyed by task id, so sub-tasks start shown.
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
   const [sprintId, setSprintId] = useState<string | null>(null);
   const [addSignal, setAddSignal] = useState(0);
@@ -415,7 +478,8 @@ export function IssuesView() {
   // distance:5 so a plain click opens the drawer instead of starting a drag.
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor),
+    // Space picks up and drops a card or row; Enter stays free to open it.
+    useSensor(KeyboardSensor, { keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space"] } }),
   );
 
   // The trackers whose tasks show: one when the saved source is still active, else all of them.
@@ -468,6 +532,8 @@ export function IssuesView() {
   const sprints = tree?.sprints.filter((s) => s.spaceId === scopeList?.spaceId) ?? [];
   const activeSprint = sprints.some((s) => s.id === sprintId) ? sprintId : null;
   const addListId = scopeListId ?? tree?.lists[0]?.id ?? null;
+  // Adding is offered only where the tracker that owns the target list can create.
+  const canAdd = localSelected && !!addListId && TRACKER_ADAPTERS[trackerOf(addListId)].capabilities.create;
   const openCounts = useMemo(() => {
     const m = new Map<string, number>();
     for (const t of issues ?? []) {
@@ -478,7 +544,7 @@ export function IssuesView() {
 
   // N adds a local task, like the inline "Add task" row.
   useEffect(() => {
-    if (!localSelected || !addListId) return;
+    if (!canAdd) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "n" || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
       if (document.querySelector("[data-command-shortcut-blocker], [data-popover-open]")) return;
@@ -487,7 +553,7 @@ export function IssuesView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [localSelected, addListId]);
+  }, [canAdd]);
 
   const usersById = useMemo(() => new Map(users.map((u) => [u.id, u.name])), [users]);
   const avatarOf = (id: string | null): AvatarInfo => {
@@ -516,7 +582,8 @@ export function IssuesView() {
   const groups = useMemo(() => {
     const applicableStates = workflowStates.filter((state) => !filters.teamId || state.teamId === filters.teamId);
     const gs = groupIssues(visible, groupBy, usersById, applicableStates);
-    for (const g of gs) g.issues.sort((a, b) => compareIssues(a, b, ordering));
+    // Hand-ordered trackers break ties by `position`; the sort is stable for the rest.
+    for (const g of gs) g.issues.sort((a, b) => compareIssues(a, b, ordering) || (positionOf(a) ?? 0) - (positionOf(b) ?? 0));
     return gs;
   }, [visible, groupBy, ordering, usersById, workflowStates, filters.teamId]);
 
@@ -534,6 +601,11 @@ export function IssuesView() {
     return m;
   }, [workflowStates]);
   const dndEnabled = groupBy === "status" || groupBy === "assignee" || groupBy === "priority";
+  const canReorder = (id: string) => TRACKER_ADAPTERS[trackerOf(id)].capabilities.reorder;
+  const canNest = (t: { id: string }) => TRACKER_ADAPTERS[trackerOf(t.id)].capabilities.nestSubtasks;
+  // A status group's inline add: the status of that name in the list tasks are added to.
+  const addStatusId = (g: Group) =>
+    canAdd && groupBy === "status" ? statesByTeamName.get(`${addListId}::${g.label}`) : undefined;
 
   const patchForDrop = (issue: IssueListItem, g: Group): UpdateIssuePatch | null => {
     if (groupBy === "assignee") {
@@ -558,16 +630,29 @@ export function IssuesView() {
 
   const onBoardDragStart = (e: DragStartEvent) => setActiveCardId(e.active.id as string);
 
+  // Dropping on a column (or group) moves the task there; dropping on a card also places it
+  // before that card, for trackers that order by hand. Others only ever change group.
   const onBoardDragEnd = (e: DragEndEvent) => {
     setActiveCardId(null);
     const { active, over } = e;
     if (!over) return;
-    const target = groups.find((g) => g.key === over.id);
-    if (!target) return;
-    const issue = (issues ?? []).find((i) => i.id === active.id);
-    if (!issue) return;
-    const patch = patchForDrop(issue, target);
-    if (patch) update.mutate({ id: active.id as string, patch });
+    const id = String(active.id);
+    const overId = String(over.id);
+    const onCard = overId.startsWith("card:");
+    const targetId = onCard ? overId.slice(5) : null;
+    if (targetId === id) return;
+    const target = groups.find((g) => (onCard ? g.issues.some((i) => i.id === targetId) : g.key === overId));
+    const issue = (issues ?? []).find((i) => i.id === id);
+    if (!target || !issue) return;
+    const move = patchForDrop(issue, target);
+    const reorder = canReorder(id) && (!!move || (onCard && target.issues.some((i) => i.id === id)) || !onCard);
+    if (!move && !reorder) return;
+    const patch: TaskPatch = { ...move };
+    if (reorder) {
+      const peers = target.issues.filter((i) => i.id !== id && trackerOf(i.id) === trackerOf(id));
+      patch.position = dropPosition(peers, targetId);
+    }
+    update.mutate({ id, patch });
   };
 
   const reset = () => {
@@ -607,6 +692,7 @@ export function IssuesView() {
         <TaskSidebar
           tree={tree}
           selectedListId={scopeListId}
+          foreignScope={!!filters.teamId && !scopeListId}
           openCounts={openCounts}
           onSelect={(id) => {
             setFilters((f) => ({ ...f, teamId: id ?? undefined }));
@@ -751,9 +837,9 @@ export function IssuesView() {
           </div>
         </div>
 
-        {localSelected && addListId && (
+        {canAdd && (
           <div className="border-b border-border px-1">
-            <QuickAdd base={{ listId: addListId }} label="Add local task (N)" autoOpen={addSignal} />
+            <QuickAdd base={{ listId: addListId as string }} label="Add local task (N)" autoOpen={addSignal} />
           </div>
         )}
 
@@ -767,70 +853,92 @@ export function IssuesView() {
                 <p className="mt-0.5 text-[13px] text-muted-foreground">Sync to populate, or relax the filters.</p>
               </div>
             </div>
-          ) : viewMode === "list" ? (
-            // Vertical scroll only; each IssueRow scrolls horizontally on its own
-            // (so a narrow split pane never shifts the whole list / clips the left).
-            <div className="drawer-scrollbar h-full overflow-y-auto pb-28">
-              {groups.map((g) => (
-                <div key={g.key}>
-                  <button
-                    type="button"
-                    aria-expanded={!collapsed[g.key]}
-                    onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !c[g.key] }))}
-                    className="issues-group dash-control sticky top-0 z-10 flex w-full items-center gap-2 border-b border-border bg-card px-4 py-2 text-[13px] font-semibold text-foreground"
-                  >
-                    <ChevronDown className={`size-3.5 text-muted-foreground transition-transform ${collapsed[g.key] ? "-rotate-90" : ""}`} />
-                    <GroupHeading group={g} />
-                  </button>
-                  {!collapsed[g.key] &&
-                    g.issues.map((i) => (
-                      <IssueRow
-                        key={i.id}
-                        issue={i}
-                        display={display}
-                        avatar={avatarOf(i.assigneeId)}
-                        onOpen={open}
-                        onContextMenu={(e) => openMenu(e, i.id)}
-                        today={today}
-                      />
-                    ))}
-                </div>
-              ))}
-            </div>
-          ) : viewMode === "table" ? (
-            <TableView {...viewProps} />
-          ) : viewMode === "calendar" ? (
-            <CalendarView {...viewProps} />
-          ) : viewMode === "timeline" ? (
-            <TimelineView {...viewProps} />
-          ) : (
-            // Cards sit one lightness step above the faceplate; columns are
-            // separated by a single hairline rather than a gap.
+          ) : viewMode === "list" || viewMode === "board" ? (
             <DndContext
               sensors={sensors}
-              collisionDetection={closestCorners}
+              collisionDetection={pointerWithin}
               onDragStart={onBoardDragStart}
               onDragEnd={onBoardDragEnd}
               onDragCancel={() => setActiveCardId(null)}
             >
-              <div className="drawer-scrollbar flex h-full overflow-x-auto bg-background">
-                {groups.map((g) => (
-                  <BoardColumn key={g.key} group={g}>
-                    {g.issues.map((i) => (
-                      <BoardCard
-                        key={i.id}
-                        issue={i}
-                        display={display}
-                        avatar={avatarOf(i.assigneeId)}
-                        today={today}
-                        disabled={!dndEnabled}
-                        onOpen={open}
-                        onContextMenu={(e) => openMenu(e, i.id)}
-                      />
-                    ))}
-                  </BoardColumn>
-                ))}
-              </div>
+              {viewMode === "list" ? (
+                // Vertical scroll only; each IssueRow scrolls horizontally on its own
+                // (so a narrow split pane never shifts the whole list / clips the left).
+                <div className="drawer-scrollbar h-full overflow-y-auto pb-28">
+                  {groups.map((g) => {
+                    const { roots, kids } = nestTasks(g.issues, canNest);
+                    const nests = g.issues.some(canNest);
+                    const statusId = addStatusId(g);
+                    const renderRow = (i: IssueListItem, depth: number) => {
+                      const sub = kids.get(i.id) ?? [];
+                      return (
+                        <Fragment key={i.id}>
+                          <ReorderRow id={i.id} disabled={!canReorder(i.id)} onOpen={open}>
+                            <IssueRow
+                              issue={i}
+                              display={display}
+                              avatar={avatarOf(i.assigneeId)}
+                              onOpen={open}
+                              onContextMenu={(e) => openMenu(e, i.id)}
+                              today={today}
+                              nest={
+                                nests
+                                  ? { depth, childCount: sub.length, expanded: !folded[i.id], onToggle: () => setFolded((f) => ({ ...f, [i.id]: !f[i.id] })) }
+                                  : undefined
+                              }
+                            />
+                          </ReorderRow>
+                          {!folded[i.id] && sub.map((k) => renderRow(k, depth + 1))}
+                        </Fragment>
+                      );
+                    };
+                    return (
+                      <ListGroup key={g.key} id={g.key}>
+                        <button
+                          type="button"
+                          aria-expanded={!collapsed[g.key]}
+                          onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !c[g.key] }))}
+                          className="issues-group dash-control sticky top-0 z-10 flex w-full items-center gap-2 border-b border-border bg-card px-4 py-2 text-[13px] font-semibold text-foreground"
+                        >
+                          <ChevronDown className={`size-3.5 text-muted-foreground transition-transform ${collapsed[g.key] ? "-rotate-90" : ""}`} />
+                          <GroupHeading group={g} />
+                        </button>
+                        {!collapsed[g.key] && (
+                          <>
+                            {roots.map((i) => renderRow(i, 0))}
+                            {statusId && <QuickAdd base={{ listId: addListId as string, statusId }} className="rounded-none pl-[42px]" />}
+                          </>
+                        )}
+                      </ListGroup>
+                    );
+                  })}
+                </div>
+              ) : (
+                // Cards sit one lightness step above the faceplate; columns are
+                // separated by a single hairline rather than a gap.
+                <div className="drawer-scrollbar flex h-full overflow-x-auto bg-background">
+                  {groups.map((g) => {
+                    const statusId = addStatusId(g);
+                    return (
+                      <BoardColumn key={g.key} group={g}>
+                        {g.issues.map((i) => (
+                          <BoardCard
+                            key={i.id}
+                            issue={i}
+                            display={display}
+                            avatar={avatarOf(i.assigneeId)}
+                            today={today}
+                            disabled={!dndEnabled && !canReorder(i.id)}
+                            onOpen={open}
+                            onContextMenu={(e) => openMenu(e, i.id)}
+                          />
+                        ))}
+                        {statusId && <QuickAdd base={{ listId: addListId as string, statusId }} />}
+                      </BoardColumn>
+                    );
+                  })}
+                </div>
+              )}
               <DragOverlay dropAnimation={null}>
                 {activeCard ? (
                   <div className={`${CARD_CLASS} issues-overlay w-72 cursor-grabbing`}>
@@ -839,6 +947,12 @@ export function IssuesView() {
                 ) : null}
               </DragOverlay>
             </DndContext>
+          ) : viewMode === "table" ? (
+            <TableView {...viewProps} />
+          ) : viewMode === "calendar" ? (
+            <CalendarView {...viewProps} />
+          ) : (
+            <TimelineView {...viewProps} />
           )}
         </div>
       </div>

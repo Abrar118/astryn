@@ -147,12 +147,15 @@ function ListItem({
 export function TaskSidebar({
   tree,
   selectedListId,
+  foreignScope = false,
   openCounts,
   onSelect,
   actions,
 }: {
   tree: LocalTree;
   selectedListId: string | null;
+  /** Another tracker's team narrows the page, so no entry here (not even "All tasks") is the scope. */
+  foreignScope?: boolean;
   /** Open (not done/closed) tasks per list id. */
   openCounts: Map<string, number>;
   /** A list id, or null for every local task. */
@@ -185,7 +188,7 @@ export function TaskSidebar({
       <div className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-28">
         <button
           type="button"
-          aria-current={selectedListId === null ? "page" : undefined}
+          aria-current={selectedListId === null && !foreignScope ? "page" : undefined}
           onClick={() => onSelect(null)}
           className="lt-nav-list lt-focus h-8 w-full cursor-pointer rounded-md pl-[26px] pr-2 text-left text-[13px] transition-colors"
         >
