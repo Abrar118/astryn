@@ -25,6 +25,7 @@ pub enum ModuleId {
     Clickup,
     Teams,
     Gitlab,
+    GoogleCalendar,
 }
 
 impl ModuleId {
@@ -50,6 +51,7 @@ pub enum Capability {
     DocsSource,
     Chat,
     Llm,
+    Calendar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -77,7 +79,7 @@ pub struct ModuleState {
 use Capability as C;
 use ModuleKind as K;
 
-static MANIFEST: [ModuleSpec; 12] = [
+static MANIFEST: [ModuleSpec; 13] = [
     ModuleSpec {
         id: ModuleId::Linear,
         kind: K::Provider,
@@ -153,6 +155,13 @@ static MANIFEST: [ModuleSpec; 12] = [
         id: ModuleId::Gitlab,
         kind: K::Provider,
         provides: &[C::CodeHost],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::GoogleCalendar,
+        kind: K::Provider,
+        provides: &[C::Calendar],
         requires: &[],
         optional: &[],
     },
@@ -296,6 +305,13 @@ pub const CORE_COMMANDS: &[&str] = &[
     "get_docs_status",
     "get_bitbucket_status",
     "get_clickup_status",
+    // Shared Google account: guarded by `google::require_google` (any enabled
+    // Google module), since no single module owns the sign-in.
+    "get_google_status",
+    "set_google_client",
+    "google_sign_in",
+    "cancel_google_sign_in",
+    "google_sign_out",
 ];
 
 /// The module that owns a registered Tauri command, if it is not core.
@@ -440,6 +456,10 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "list_gitlab_repositories"
         | "get_gitlab_mr_detail"
         | "get_gitlab_mr_diff" => Some(ModuleId::Gitlab),
+        "list_google_calendars"
+        | "set_google_calendars"
+        | "sync_google_calendar"
+        | "list_google_events" => Some(ModuleId::GoogleCalendar),
         _ => None,
     }
 }
@@ -491,6 +511,7 @@ mod tests {
             ("local_tasks.rs", include_str!("../commands/local_tasks.rs")),
             ("bitbucket.rs", include_str!("../commands/bitbucket.rs")),
             ("gitlab.rs", include_str!("../commands/gitlab.rs")),
+            ("google.rs", include_str!("../commands/google.rs")),
         ] {
             let src = src.replace("\r\n", "\n");
             for chunk in src.split("#[tauri::command]").skip(1) {
@@ -594,6 +615,23 @@ mod tests {
         assert!(has_capability(Capability::CodeHost, &on));
         assert!(is_active(ModuleId::Gitlab, &on));
         assert!(!ModuleId::LEGACY.contains(&ModuleId::Gitlab));
+    }
+
+    #[test]
+    fn google_calendar_provides_the_calendar_capability_only() {
+        assert_eq!(
+            serde_json::to_string(&ModuleId::GoogleCalendar).unwrap(),
+            "\"google-calendar\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Capability::Calendar).unwrap(),
+            "\"calendar\""
+        );
+        let on = set(&[ModuleId::GoogleCalendar]);
+        assert!(has_capability(Capability::Calendar, &on));
+        assert!(!has_capability(Capability::Tracker, &on));
+        assert!(is_active(ModuleId::GoogleCalendar, &on));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleCalendar));
     }
 
     #[tokio::test]

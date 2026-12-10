@@ -28,6 +28,7 @@ pub mod doc_search;
 pub mod docs;
 pub mod github;
 pub mod gitlab;
+pub mod google;
 pub mod local_tasks;
 pub mod modules;
 pub mod reports;
@@ -193,6 +194,20 @@ pub enum CmdError {
     GlabNotLoggedIn,
     #[error("GitLab rejected the request.")]
     GitlabApi,
+    #[error("Google isn't connected. Add your OAuth client and sign in.")]
+    GoogleNotConfigured,
+    #[error("Google sign-in expired. Sign in again.")]
+    GoogleAuth,
+    #[error("Google rejected the request.")]
+    GoogleApi,
+    #[error("Google denied access. Reconnect Google in Settings to grant the missing permission.")]
+    GoogleForbidden,
+    #[error("Could not reach Google.")]
+    GoogleUnreachable,
+    #[error("That client ID or secret isn't valid.")]
+    GoogleInvalidConfig,
+    #[error("Google sign-in didn't complete. Start again.")]
+    GoogleSignInFailed,
 }
 
 impl serde::Serialize for CmdError {
@@ -302,6 +317,7 @@ pub struct AppState {
     pub llm_generation: AtomicU64,
     pub bitbucket: crate::bitbucket::BitbucketState,
     pub gitlab: crate::gitlab::GitlabState,
+    pub google: crate::google::GoogleState,
 }
 
 impl AppState {

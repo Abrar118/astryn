@@ -224,6 +224,13 @@ pub async fn remove_module_data_logic(
         ModuleId::Gitlab => {
             db::gitlab::wipe_gitlab_cache(pool).await.map_err(db_err)?;
         }
+        // The Google account is shared by every Google module, so only this
+        // module's cache goes; signing out is its own action in Settings.
+        ModuleId::GoogleCalendar => {
+            db::google::wipe_calendar_cache(pool)
+                .await
+                .map_err(db_err)?;
+        }
         ModuleId::Clickup => {
             db::docs::wipe_clickup_cache(pool).await.map_err(db_err)?;
             keychain(&store, |s| s.delete(super::clickup::CLICKUP_TOKEN_ACCOUNT)).await?;
@@ -319,6 +326,12 @@ pub async fn set_enabled_modules(
     if disabled.contains(&ModuleId::Gitlab) {
         state.gitlab.generation.fetch_add(1, Ordering::SeqCst);
     }
+    if disabled.contains(&ModuleId::GoogleCalendar) {
+        state
+            .google
+            .calendar_generation
+            .fetch_add(1, Ordering::SeqCst);
+    }
     bump_clickup_generation(&disabled, &state.clickup_generation);
     modules_view(&state)
 }
@@ -338,6 +351,7 @@ pub async fn remove_module_data(
         ModuleId::Bitbucket => Some(state.bitbucket.lock.lock().await),
         ModuleId::Gitlab => Some(state.gitlab.lock.lock().await),
         ModuleId::Clickup => Some(state.clickup_lock.lock().await),
+        ModuleId::GoogleCalendar => Some(state.google.calendar_lock.lock().await),
         _ => None,
     };
     // Local tasks exist nowhere else: keep a final snapshot in the backups folder.
