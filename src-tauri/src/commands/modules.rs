@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 use tauri::State;
 
 use super::bitbucket::{BITBUCKET_EMAIL_ACCOUNT, BITBUCKET_TOKEN_ACCOUNT};
-use super::reports::{LLM_BASE_URL_KEY, LLM_MODEL_KEY};
+use super::reports::{LLM_BASE_URL_KEY, LLM_MODEL_KEY, LLM_PROVIDER_KEY};
 use super::{AppState, CmdError, GITHUB_TOKEN_ACCOUNT, LINEAR_KEY_ACCOUNT, LLM_API_KEY_ACCOUNT};
 use crate::db;
 use crate::modules::screens::{self, ScreenId};
@@ -172,9 +172,10 @@ pub async fn remove_module_data_logic(
             .await?;
         }
         ModuleId::Llm => {
-            sqlx::query("DELETE FROM settings WHERE key IN (?1, ?2)")
+            sqlx::query("DELETE FROM settings WHERE key IN (?1, ?2, ?3)")
                 .bind(LLM_BASE_URL_KEY)
                 .bind(LLM_MODEL_KEY)
+                .bind(LLM_PROVIDER_KEY)
                 .execute(pool)
                 .await
                 .map_err(db_err)?;

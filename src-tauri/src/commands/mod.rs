@@ -28,6 +28,7 @@ pub mod doc_search;
 pub mod docs;
 pub mod github;
 pub mod gitlab;
+pub mod local_llm;
 pub mod local_tasks;
 pub mod modules;
 pub mod reports;

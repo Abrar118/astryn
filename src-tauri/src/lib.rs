@@ -11,6 +11,7 @@ mod issue_ref;
 mod linear;
 mod link_preview;
 mod local_docs;
+mod local_llm;
 mod local_tasks;
 mod modules;
 mod secrets;
@@ -150,6 +151,7 @@ pub fn run() {
             app.manage(doc_search::engine::Engine::bge(
                 doc_search::engine::resolve_model_dir(app.path().resource_dir().ok()),
             ));
+            app.manage(local_llm::LocalLlm::qwen(&data_dir.join("models")));
             app.manage(AppState {
                 pool,
                 modules: std::sync::RwLock::new(module_state),
@@ -295,6 +297,14 @@ pub fn run() {
             commands::reports::clear_llm_config,
             commands::reports::test_llm_connection,
             commands::reports::generate_report,
+            commands::reports::cancel_report,
+            commands::reports::get_llm_presets,
+            commands::reports::get_report_sections,
+            commands::reports::set_report_sections,
+            commands::local_llm::get_local_model_status,
+            commands::local_llm::download_local_model,
+            commands::local_llm::cancel_local_model_download,
+            commands::local_llm::remove_local_model,
             commands::local_tasks::list_local_tree,
             commands::local_tasks::create_local_space,
             commands::local_tasks::rename_local_space,
