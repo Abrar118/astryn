@@ -929,7 +929,45 @@ export const teamsOpenLink = (conversationId: string, messageId?: string | null)
 
 // ---- Report generators (daily scrum / weekly review) ----
 
-export type LlmConfig = { baseUrl: string; model: string; hasApiKey: boolean };
+export type LlmConfig = {
+  /** A preset id (see `LlmPreset`), `custom`, or `local`. */
+  provider: string;
+  /** Empty for the on-device model. */
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+};
+
+/** One row of the AI provider picker; the URLs live in Rust, not here. */
+export type LlmPreset = {
+  id: string;
+  label: string;
+  baseUrl: string;
+  defaultModel: string;
+  needsKey: boolean;
+  /** Runs on this machine with no URL or key ("Local (downloaded)"). */
+  onDevice: boolean;
+};
+
+/** A section a report can include; only those whose modules are active are listed. */
+export type ReportSection = { id: string; label: string; group: string; selected: boolean };
+
+export type LocalModelStatus = {
+  model: string;
+  present: boolean;
+  downloading: boolean;
+  totalBytes: number;
+  /** Bytes of an interrupted download a retry resumes from. */
+  partialBytes: number;
+};
+
+/** Payload of the `local-model:progress` event. */
+export type LocalModelProgress = {
+  state: "downloading" | "done" | "canceled" | "failed";
+  done: number;
+  total: number;
+  error: string | null;
+};
 
 export type ReportKind = "daily" | "weekly";
 
@@ -961,10 +999,21 @@ export type ReportTokenEvent = { genId: number; token: string };
 
 export const getLlmConfig = (): Promise<LlmConfig | null> => invoke("get_llm_config");
 export const setLlmConfig = (
+  provider: string,
   baseUrl: string,
   model: string,
   apiKey?: string | null,
-): Promise<LlmConfig> => invoke("set_llm_config", { baseUrl, model, apiKey: apiKey ?? null });
+): Promise<LlmConfig> => invoke("set_llm_config", { provider, baseUrl, model, apiKey: apiKey ?? null });
+export const getLlmPresets = (): Promise<LlmPreset[]> => invoke("get_llm_presets");
+export const getReportSections = (kind: ReportKind): Promise<ReportSection[]> =>
+  invoke("get_report_sections", { kind });
+export const setReportSections = (kind: ReportKind, ids: string[]): Promise<ReportSection[]> =>
+  invoke("set_report_sections", { kind, ids });
+export const cancelReport = (genId: number): Promise<void> => invoke("cancel_report", { genId });
+export const getLocalModelStatus = (): Promise<LocalModelStatus> => invoke("get_local_model_status");
+export const downloadLocalModel = (): Promise<LocalModelStatus> => invoke("download_local_model");
+export const cancelLocalModelDownload = (): Promise<void> => invoke("cancel_local_model_download");
+export const removeLocalModel = (): Promise<LocalModelStatus> => invoke("remove_local_model");
 export const clearLlmConfig = (): Promise<void> => invoke("clear_llm_config");
 export const testLlmConnection = (): Promise<string[]> => invoke("test_llm_connection");
 export const generateReport = (args: ReportWindowArgs, genId: number): Promise<ReportResult> =>
