@@ -96,6 +96,7 @@ fn active(state: &AppState) -> ActiveProviders {
     ActiveProviders {
         github: state.module_active(ModuleId::Github),
         clickup: state.module_active(ModuleId::Clickup),
+        gdrive: state.module_active(ModuleId::GoogleDrive),
     }
 }
 

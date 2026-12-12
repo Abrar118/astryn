@@ -88,6 +88,7 @@ describe("MODULES", () => {
       clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
       "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [] },
       jira: { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
+      "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
     });
   });
 });

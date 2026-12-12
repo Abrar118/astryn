@@ -643,10 +643,12 @@ export type DocsStatus = {
   tokenPresent: boolean;
   /** Whether a ClickUp token is stored (ClickUp Doc sources need it to sync). */
   clickupTokenPresent: boolean;
+  /** Whether a Google account is signed in (Google Drive sources need it to sync). */
+  googleSignedIn: boolean;
   sourceCount: number;
 };
 
-export type DocsSourceKind = "github" | "local" | "clickup";
+export type DocsSourceKind = "github" | "local" | "clickup" | "gdrive";
 
 /** One configured documentation source, joined with its cache freshness. */
 export type DocsSource = {
@@ -1079,6 +1081,24 @@ export const syncGoogleCalendar = (): Promise<{ calendars: number; events: numbe
 export const listGoogleEvents = (start: string, end: string): Promise<GoogleEvent[]> =>
   invoke("list_google_events", { start, end });
 
+/** A Drive folder or shared drive the user can pick as a docs source. `location` is `folder/<id>` or `drive/<id>`. */
+export type GoogleDriveFolder = { location: string; name: string };
+
+/**
+ * Folders to pick from: no arguments lists shared drives and top-level folders; `parent` (a `location`)
+ * lists its sub-folders; `search` finds folders by name. Bounded in Rust.
+ */
+export const listGoogleDriveFolders = (parent?: string | null, search?: string | null): Promise<GoogleDriveFolder[]> =>
+  invoke("list_google_drive_folders", { parent: parent ?? null, search: search ?? null });
+
+/** Add a picked Drive folder as a docs source; Rust checks it with the signed-in account. */
+export const addGdriveDocsSource = (location: string, name?: string): Promise<DocsSource> =>
+  invoke("add_gdrive_docs_source", { location, name: name ?? null });
+
+/** Where a cached Drive document opens in Google (`null` for a folder). */
+export const getGdriveDocLink = (sourceId: string, path: string): Promise<string | null> =>
+  invoke("get_gdrive_doc_link", { sourceId, path });
+
 export type ModuleId =
   | "linear"
   | "github"
@@ -1093,7 +1113,8 @@ export type ModuleId =
   | "teams"
   | "gitlab"
   | "google-calendar"
-  | "jira";
+  | "jira"
+  | "google-drive";
 
 export type Capability =
   | "tracker"

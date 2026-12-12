@@ -27,6 +27,8 @@ pub struct DocsStatus {
     pub token_present: bool,
     /// Whether a ClickUp token is stored (ClickUp Doc sources need it to sync).
     pub clickup_token_present: bool,
+    /// Whether a Google account is signed in (Google Drive sources need it to sync).
+    pub google_signed_in: bool,
     pub source_count: i64,
 }
 
@@ -139,6 +141,7 @@ pub async fn get_docs_status_logic(
     };
     let token_present = has(GITHUB_TOKEN_ACCOUNT).await?;
     let clickup_token_present = has(CLICKUP_TOKEN_ACCOUNT).await?;
+    let google_signed_in = has(crate::google::REFRESH_TOKEN_ACCOUNT).await?;
     let source_count = ddb::list_docs_sources(pool)
         .await
         .map_err(|_| CmdError::Internal)?
@@ -146,6 +149,7 @@ pub async fn get_docs_status_logic(
     Ok(DocsStatus {
         token_present,
         clickup_token_present,
+        google_signed_in,
         source_count,
     })
 }
@@ -155,6 +159,7 @@ pub async fn get_docs_status_logic(
 pub struct ActiveProviders {
     pub github: bool,
     pub clickup: bool,
+    pub gdrive: bool,
 }
 
 impl ActiveProviders {
@@ -162,6 +167,7 @@ impl ActiveProviders {
     pub const ALL: Self = Self {
         github: true,
         clickup: true,
+        gdrive: true,
     };
 }
 
@@ -170,6 +176,7 @@ pub fn source_available(kind: DocsSourceKind, active: ActiveProviders) -> bool {
     match kind {
         DocsSourceKind::Github => active.github,
         DocsSourceKind::Clickup => active.clickup,
+        DocsSourceKind::Gdrive => active.gdrive,
         DocsSourceKind::Local => true,
     }
 }
@@ -348,7 +355,7 @@ pub async fn list_source_tree_logic(
     source: &ddb::DocsSource,
 ) -> Result<Vec<ddb::DocNode>, CmdError> {
     match source.kind {
-        DocsSourceKind::Github | DocsSourceKind::Clickup => {
+        DocsSourceKind::Github | DocsSourceKind::Clickup | DocsSourceKind::Gdrive => {
             list_docs_logic(pool, source.id.clone()).await
         }
         DocsSourceKind::Local => {
@@ -391,7 +398,7 @@ pub async fn get_source_content_logic(
     path: String,
 ) -> Result<Option<String>, CmdError> {
     match source.kind {
-        DocsSourceKind::Github | DocsSourceKind::Clickup => {
+        DocsSourceKind::Github | DocsSourceKind::Clickup | DocsSourceKind::Gdrive => {
             get_doc_content_logic(pool, source.id.clone(), path).await
         }
         DocsSourceKind::Local => {
@@ -522,6 +529,11 @@ async fn sync_source(state: &AppState, source_id: &str) -> Result<DocsSyncResult
             )
             .await;
         }
+        DocsSourceKind::Gdrive => {
+            state.require(crate::modules::ModuleId::GoogleDrive)?;
+            let _g = state.google.drive_lock.lock().await;
+            return super::google_drive::sync_live(&state.google, &state.pool, &source).await;
+        }
         DocsSourceKind::Github => {}
     }
     state.require(crate::modules::ModuleId::Github)?;
@@ -573,6 +585,7 @@ pub async fn list_docs_sources(
     let active = ActiveProviders {
         github: state.module_active(crate::modules::ModuleId::Github),
         clickup: state.module_active(crate::modules::ModuleId::Clickup),
+        gdrive: state.module_active(crate::modules::ModuleId::GoogleDrive),
     };
     list_docs_sources_logic(&state.pool, active).await
 }
@@ -638,6 +651,7 @@ pub(super) async fn usable_source(
     match source.kind {
         DocsSourceKind::Github => state.require(crate::modules::ModuleId::Github)?,
         DocsSourceKind::Clickup => state.require(crate::modules::ModuleId::Clickup)?,
+        DocsSourceKind::Gdrive => state.require(crate::modules::ModuleId::GoogleDrive)?,
         DocsSourceKind::Local => {}
     }
     Ok(source)
@@ -1128,6 +1142,7 @@ mod tests {
             ActiveProviders {
                 github: false,
                 clickup: true,
+                gdrive: true,
             },
         )
         .await
@@ -1154,6 +1169,7 @@ mod tests {
             ActiveProviders {
                 github: false,
                 clickup: true,
+                gdrive: true,
             },
         )
         .await
@@ -1429,6 +1445,7 @@ mod tests {
             ActiveProviders {
                 github: true,
                 clickup: false,
+                gdrive: true,
             },
         )
         .await

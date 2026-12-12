@@ -144,6 +144,7 @@ pub async fn clear_account_logic(g: &GoogleState) -> Result<(), CmdError> {
     let _w = g.lock.lock().await;
     g.generation.fetch_add(1, Ordering::SeqCst);
     g.calendar_generation.fetch_add(1, Ordering::SeqCst);
+    g.drive_generation.fetch_add(1, Ordering::SeqCst);
     *g.token.lock().await = None;
     let creds = g.creds.clone();
     blocking(move || creds.clear_account()).await?;
@@ -151,6 +152,9 @@ pub async fn clear_account_logic(g: &GoogleState) -> Result<(), CmdError> {
         .await
         .map_err(|_| CmdError::Internal)?;
     gdb::wipe_calendar_cache(&g.pool)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    crate::db::docs::wipe_gdrive_cache(&g.pool)
         .await
         .map_err(|_| CmdError::Internal)
 }
@@ -209,8 +213,12 @@ pub async fn finish_sign_in_logic(
     gdb::wipe_calendar_cache(&g.pool)
         .await
         .map_err(|_| CmdError::Internal)?;
+    crate::db::docs::wipe_gdrive_cache(&g.pool)
+        .await
+        .map_err(|_| CmdError::Internal)?;
     g.generation.fetch_add(1, Ordering::SeqCst);
     g.calendar_generation.fetch_add(1, Ordering::SeqCst);
+    g.drive_generation.fetch_add(1, Ordering::SeqCst);
     let creds = g.creds.clone();
     blocking(move || creds.save_refresh_token(&refresh)).await?;
     gdb::save_signed_in(&g.pool, grant.email.as_deref(), &grant.scopes)
@@ -713,8 +721,10 @@ mod tests {
             finish_sign_in_logic(&g, grant(None)).await,
             Err(CmdError::GoogleSignInFailed)
         ));
+        let drive_gen0 = g.drive_generation.load(Ordering::SeqCst);
         let gen0 = g.calendar_generation.load(Ordering::SeqCst);
         finish_sign_in_logic(&g, grant(Some("rt"))).await.unwrap();
+        assert!(g.drive_generation.load(Ordering::SeqCst) > drive_gen0);
         assert_eq!(g.creds.refresh_token().unwrap().as_deref(), Some("rt"));
         assert!(g.token.lock().await.is_some());
         assert!(g.calendar_generation.load(Ordering::SeqCst) > gen0);

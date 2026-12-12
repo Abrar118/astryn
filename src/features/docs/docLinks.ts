@@ -91,8 +91,8 @@ export function linkDetail(link: DocLink, sources: readonly DocsSource[] | undef
   if (!sources) return { text: path };
   const source = sources.find((s) => s.id === link.sourceId);
   if (!source) return { text: path, blocked: "Source removed" };
-  // ClickUp paths are chains of page ids, meaningless to read.
-  const text = source.kind === "clickup" ? source.name : `${source.name} · ${path}`;
+  // ClickUp and Drive paths are chains of ids, meaningless to read.
+  const text = source.kind === "clickup" || source.kind === "gdrive" ? source.name : `${source.name} · ${path}`;
   return source.available ? { text } : { text, blocked: unavailableReason(source.kind) };
 }
 
@@ -100,7 +100,7 @@ export type DocChoice = { path: string; label: string; trail: string };
 
 /**
  * The documents of a source's flat tree that match `query`, each with its
- * ancestors' names (`trail`) so ClickUp pages read by name, not id.
+ * ancestors' names (`trail`) so ClickUp pages and Drive files read by name, not id.
  */
 export function docChoices(nodes: readonly DocNode[], query: string): DocChoice[] {
   const names = new Map(nodes.map((n) => [n.path, n.name]));

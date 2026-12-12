@@ -400,7 +400,10 @@ pub fn run() {
             commands::jira::list_jira_statuses,
             commands::jira::list_jira_users,
             commands::jira::get_jira_me,
-            commands::jira::get_jira_issue_detail
+            commands::jira::get_jira_issue_detail,
+            commands::google_drive::list_google_drive_folders,
+            commands::google_drive::add_gdrive_docs_source,
+            commands::google_drive::get_gdrive_doc_link
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -18,6 +18,7 @@ import { MODULES, useModules } from "@/lib/modules";
 import { useGoogleCalendars, useGoogleStatus } from "@/lib/googleQueries";
 import { ConnectionReadout, SettingsPanel, SettingsZone } from "../SettingsPanel";
 import { SectionHeader } from "../SectionHeader";
+import { GoogleDrivePanel } from "./GoogleDrivePanel";
 
 /** A scope URL as a short readable name ("calendar.readonly"). */
 const scopeName = (s: string) => s.replace("https://www.googleapis.com/auth/", "");
@@ -131,6 +132,10 @@ export function GoogleSection() {
     void qc.invalidateQueries({ queryKey: ["google-calendars"] });
     void qc.invalidateQueries({ queryKey: ["google-events"] });
     void qc.invalidateQueries({ queryKey: ["google-calendar-sync"] });
+    // Signing out or switching account wipes cached Drive documents.
+    for (const key of ["docs-sources", "docs-tree", "doc-content", "docs-sync", "docs-search", "docs-index-status", "gdrive-doc-link"]) {
+      void qc.invalidateQueries({ queryKey: [key] });
+    }
   };
 
   const signedIn = status?.state === "connected" || status?.state === "unverified";
@@ -243,6 +248,7 @@ export function GoogleSection() {
         )}
 
         {isActive("google-calendar") && signedIn && <CalendarPicker />}
+        {isActive("google-drive") && signedIn && <GoogleDrivePanel />}
 
         <form className="dash-zone grid gap-x-3 gap-y-3 px-4 py-4 sm:grid-cols-2" onSubmit={save}>
           <div className="flex flex-col gap-2">
@@ -299,7 +305,7 @@ export function GoogleSection() {
         <SettingsZone title="Set up your Google client">
           <ol className="list-decimal space-y-1 pl-5 text-[13px] text-muted-foreground">
             <li>In Google Cloud console, create or pick a project in your Workspace organization.</li>
-            <li>APIs &amp; Services, Library: enable the Google Calendar API (and the API of each Google module you turn on).</li>
+            <li>APIs &amp; Services, Library: enable the Google Calendar API, the Google Drive API for Drive (and the API of each other Google module you turn on).</li>
             <li>OAuth consent screen: choose the Internal user type and add the scopes your modules use.</li>
             <li>Credentials, Create credentials, OAuth client ID: application type Desktop app. Paste its client ID and secret above.</li>
             <li>

@@ -29,6 +29,7 @@ pub mod docs;
 pub mod github;
 pub mod gitlab;
 pub mod google;
+pub mod google_drive;
 pub mod jira;
 pub mod local_llm;
 pub mod local_tasks;

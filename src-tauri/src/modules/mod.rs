@@ -27,6 +27,7 @@ pub enum ModuleId {
     Gitlab,
     GoogleCalendar,
     Jira,
+    GoogleDrive,
 }
 
 impl ModuleId {
@@ -80,7 +81,7 @@ pub struct ModuleState {
 use Capability as C;
 use ModuleKind as K;
 
-static MANIFEST: [ModuleSpec; 14] = [
+static MANIFEST: [ModuleSpec; 15] = [
     ModuleSpec {
         id: ModuleId::Linear,
         kind: K::Provider,
@@ -170,6 +171,13 @@ static MANIFEST: [ModuleSpec; 14] = [
         id: ModuleId::Jira,
         kind: K::Provider,
         provides: &[C::Tracker],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::GoogleDrive,
+        kind: K::Provider,
+        provides: &[C::DocsSource],
         requires: &[],
         optional: &[],
     },
@@ -398,6 +406,8 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "add_local_docs_source"
         | "get_doc_pdf"
         | "add_clickup_docs_source"
+        | "add_gdrive_docs_source"
+        | "get_gdrive_doc_link"
         | "search_docs"
         | "reindex_docs"
         | "docs_index_status"
@@ -493,6 +503,7 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "list_jira_users"
         | "get_jira_me"
         | "get_jira_issue_detail" => Some(ModuleId::Jira),
+        "list_google_drive_folders" => Some(ModuleId::GoogleDrive),
         _ => None,
     }
 }
@@ -547,6 +558,10 @@ mod tests {
             ("gitlab.rs", include_str!("../commands/gitlab.rs")),
             ("google.rs", include_str!("../commands/google.rs")),
             ("jira.rs", include_str!("../commands/jira.rs")),
+            (
+                "google_drive.rs",
+                include_str!("../commands/google_drive.rs"),
+            ),
         ] {
             let src = src.replace("\r\n", "\n");
             for chunk in src.split("#[tauri::command]").skip(1) {
@@ -676,6 +691,18 @@ mod tests {
         assert!(has_capability(Capability::Tracker, &on));
         assert!(is_active(ModuleId::Reports, &on));
         assert!(!ModuleId::LEGACY.contains(&ModuleId::Jira));
+    }
+
+    #[test]
+    fn google_drive_provides_a_docs_source() {
+        assert_eq!(
+            serde_json::to_string(&ModuleId::GoogleDrive).unwrap(),
+            "\"google-drive\""
+        );
+        let on = set(&[ModuleId::GoogleDrive]);
+        assert!(has_capability(Capability::DocsSource, &on));
+        assert!(!has_capability(Capability::Calendar, &on));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleDrive));
     }
 
     #[tokio::test]
