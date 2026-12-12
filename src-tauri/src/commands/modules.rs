@@ -196,6 +196,7 @@ pub async fn remove_module_data_logic(
                 "doc_links",
                 "doc_chunks",
                 "doc_indexed_files",
+                "google_drive_files",
             ] {
                 sqlx::query(&format!("DELETE FROM {t}"))
                     .execute(&mut *tx)
@@ -231,6 +232,10 @@ pub async fn remove_module_data_logic(
             db::google::wipe_calendar_cache(pool)
                 .await
                 .map_err(db_err)?;
+        }
+        // The picked folders stay (Docs configuration); only what was fetched goes.
+        ModuleId::GoogleDrive => {
+            db::docs::wipe_gdrive_cache(pool).await.map_err(db_err)?;
         }
         ModuleId::Clickup => {
             db::docs::wipe_clickup_cache(pool).await.map_err(db_err)?;
@@ -333,6 +338,9 @@ pub async fn set_enabled_modules(
             .calendar_generation
             .fetch_add(1, Ordering::SeqCst);
     }
+    if disabled.contains(&ModuleId::GoogleDrive) {
+        state.google.drive_generation.fetch_add(1, Ordering::SeqCst);
+    }
     bump_clickup_generation(&disabled, &state.clickup_generation);
     modules_view(&state)
 }
@@ -353,6 +361,7 @@ pub async fn remove_module_data(
         ModuleId::Gitlab => Some(state.gitlab.lock.lock().await),
         ModuleId::Clickup => Some(state.clickup_lock.lock().await),
         ModuleId::GoogleCalendar => Some(state.google.calendar_lock.lock().await),
+        ModuleId::GoogleDrive => Some(state.google.drive_lock.lock().await),
         _ => None,
     };
     // Local tasks exist nowhere else: keep a final snapshot in the backups folder.
@@ -678,6 +687,67 @@ mod tests {
         assert!(store.get("github_token").unwrap().is_some());
         assert!(db::docs::list_docs(&pool, &id).await.unwrap().is_empty());
         assert_eq!(db::docs::list_docs_sources(&pool).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn remove_google_drive_wipes_exports_and_search_index_but_keeps_folders_and_sign_in() {
+        let (_d, pool) = pool().await;
+        let store = std::sync::Arc::new(FakeSecretStore::default());
+        store.set("google_refresh_token", "rt").unwrap();
+        db::docs::insert_gdrive_docs_source(&pool, "Handbook", "folder/abc", "now")
+            .await
+            .unwrap();
+        let id = db::docs::gdrive_source_id("folder/abc");
+        db::docs::replace_docs(
+            &pool,
+            &id,
+            &[db::docs::DocFile {
+                path: "d1".into(),
+                name: "Doc".into(),
+                kind: "blob".into(),
+                parent_path: "".into(),
+                sha: "t".into(),
+                content: Some("# Hi".into()),
+            }],
+            "now",
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO doc_chunks (source_id, path, title, heading_path, start_line, content) VALUES (?1, 'd1', 't', '', 1, 'c')")
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        db::google_drive::replace_stamps(
+            &pool,
+            &id,
+            &[db::google_drive::DriveStamp {
+                file_id: "d1".into(),
+                path: "d1".into(),
+                modified_time: "t".into(),
+                version: "1".into(),
+                web_view_link: None,
+            }],
+        )
+        .await
+        .unwrap();
+        remove_module_data_logic(&pool, store.clone(), &state(&[]), ModuleId::GoogleDrive)
+            .await
+            .unwrap();
+        assert!(db::docs::list_docs(&pool, &id).await.unwrap().is_empty());
+        assert!(db::google_drive::load_stamps(&pool, &id)
+            .await
+            .unwrap()
+            .is_empty());
+        let chunks: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM doc_chunks")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(chunks.0, 0);
+        assert_eq!(db::docs::list_docs_sources(&pool).await.unwrap().len(), 1);
+        assert!(store.get("google_refresh_token").unwrap().is_some());
     }
 
     #[tokio::test]

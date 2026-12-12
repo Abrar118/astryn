@@ -11,12 +11,16 @@ use std::collections::BTreeSet;
 use crate::modules::ModuleId;
 
 pub const CALENDAR_READONLY: &str = "https://www.googleapis.com/auth/calendar.readonly";
+pub const DRIVE_READONLY: &str = "https://www.googleapis.com/auth/drive.readonly";
 
 /// Requested with every sign-in so the account email can be shown.
 pub const IDENTITY_SCOPES: [&str; 2] = ["openid", "email"];
 
 /// module -> scopes. Only modules that exist belong here.
-const MODULE_SCOPES: &[(ModuleId, &[&str])] = &[(ModuleId::GoogleCalendar, &[CALENDAR_READONLY])];
+const MODULE_SCOPES: &[(ModuleId, &[&str])] = &[
+    (ModuleId::GoogleCalendar, &[CALENDAR_READONLY]),
+    (ModuleId::GoogleDrive, &[DRIVE_READONLY]),
+];
 
 pub fn module_scopes(id: ModuleId) -> &'static [&'static str] {
     MODULE_SCOPES
@@ -95,6 +99,7 @@ mod tests {
     #[test]
     fn only_table_modules_have_scopes() {
         assert_eq!(module_scopes(ModuleId::GoogleCalendar), [CALENDAR_READONLY]);
+        assert_eq!(module_scopes(ModuleId::GoogleDrive), [DRIVE_READONLY]);
         assert!(module_scopes(ModuleId::Teams).is_empty());
     }
 }

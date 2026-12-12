@@ -14,6 +14,7 @@
 
 pub mod calendar;
 pub mod client;
+pub mod drive;
 pub mod oauth;
 pub mod scopes;
 
@@ -145,6 +146,10 @@ pub struct GoogleState {
     pub calendar_lock: Mutex<()>,
     /// Bumped by every calendar cache wipe or module disable; guards late writes.
     pub calendar_generation: AtomicU64,
+    /// Serializes Google Drive source checks and syncs.
+    pub drive_lock: Mutex<()>,
+    /// Bumped by every Drive cache wipe or module disable; guards late writes.
+    pub drive_generation: AtomicU64,
 }
 
 impl GoogleState {
@@ -163,6 +168,8 @@ impl GoogleState {
             sign_in: Mutex::new(None),
             calendar_lock: Mutex::new(()),
             calendar_generation: AtomicU64::new(0),
+            drive_lock: Mutex::new(()),
+            drive_generation: AtomicU64::new(0),
         }
     }
 }

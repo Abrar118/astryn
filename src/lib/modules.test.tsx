@@ -87,6 +87,7 @@ describe("MODULES", () => {
       teams: { kind: "provider", provides: ["chat"], requires: [], optional: [] },
       clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
       "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [] },
+      "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
     });
   });
 });

@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, GoogleCalendarIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
+import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, GoogleCalendarIcon, GoogleDriveIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
 import { useQuery } from "@tanstack/react-query";
 import {
   BookText,
@@ -142,7 +142,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   github: { kind: "provider", provides: ["code-host", "docs-source"], requires: [], optional: [], name: "GitHub", icon: GitHubIcon, description: "Pull requests and repository documentation.", removes: ["GitHub token", "favorite repositories", "cached pull requests", "cached docs files"] },
   slack: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Slack", icon: MessageSquare, description: "Messages and mentions from your workspace.", removes: ["Slack token and cookie", "cached Slack messages"] },
   llm: { kind: "provider", provides: ["llm"], requires: [], optional: [], name: "AI", icon: BrainCircuit, description: "Summaries and polish for reports.", removes: ["AI endpoint URL", "model name", "API key"] },
-  docs: { kind: "feature", provides: [], requires: [], optional: ["docs-source"], name: "Docs", icon: BookText, description: "Docs from GitHub repositories, ClickUp Docs and local folders, and doc links on tasks.", removes: ["documentation sources (your local files are kept)", "cached docs", "doc links on tasks"] },
+  docs: { kind: "feature", provides: [], requires: [], optional: ["docs-source"], name: "Docs", icon: BookText, description: "Docs from GitHub repositories, ClickUp Docs, Google Drive and local folders, and doc links on tasks.", removes: ["documentation sources (your local files are kept)", "cached docs", "doc links on tasks"] },
   reports: { kind: "feature", provides: [], requires: ["tracker"], optional: ["code-host", "llm"], name: "Reports", icon: NotebookPen, description: "Daily scrum and weekly review.", removes: [] },
   "link-previews": { kind: "feature", provides: [], requires: [], optional: [], name: "Link previews", icon: Link2, description: "Rich previews for pasted links.", removes: [] },
   "local-tasks": {
@@ -161,6 +161,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "ClickUp", icon: ClickUpIcon, description: "ClickUp Docs as a documentation source.", removes: ["ClickUp token", "cached ClickUp Doc pages"] },
   teams: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Microsoft Teams", icon: TeamsIcon, description: "Unread chats and mentions from Teams.", removes: ["Teams sign-in", "app registration settings", "cached Teams messages"] },
   "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [], name: "Google Calendar", icon: GoogleCalendarIcon, description: "Your Google Calendar events beside tasks on Calendar and This Week.", removes: ["cached events", "which calendars are shown (your Google sign-in is kept; sign out in Settings, Google)"] },
+  "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "Google Drive", icon: GoogleDriveIcon, description: "Google Docs in the Drive folders you pick, as a documentation source.", removes: ["cached Google Docs and their search index (the folders you picked stay; your Google sign-in is kept)"] },
 };
 
 export const MODULE_IDS = Object.keys(MODULES) as ModuleId[];
@@ -227,7 +228,7 @@ const CAPABILITY_NOUN: Record<Capability, string> = {
 };
 
 /** Modules that share the one Google account (Settings, Google). Add a module here when it joins it. */
-export const GOOGLE_MODULES: ModuleId[] = ["google-calendar"];
+export const GOOGLE_MODULES: ModuleId[] = ["google-calendar", "google-drive"];
 
 /** "A or B", "A, B or C". */
 const orList = (names: string[]) => (names.length > 2 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names.join(" or "));

@@ -41,6 +41,7 @@ import { buildDocTree, defaultDocPath } from "./docTree";
 import { resolveActiveSource, saveActiveSourceId, useStoredSourceId } from "./activeSource";
 import { docFormat, sourceDetail, sourceProvider, unavailableReason } from "./docSource";
 import { SourceKindIcon } from "./SourceKindIcon";
+import { OpenInGoogleDocs } from "./OpenInGoogleDocs";
 import { DocsTree } from "./DocsTree";
 import { DocViewer, PlainTextViewer } from "./DocViewer";
 import { clearDocFocus, requestDocFocus, usePendingDocFocus } from "./docFocus";
@@ -184,7 +185,11 @@ export function DocsPage({
   // token; a local folder needs neither.
   const provider = active ? sourceProvider(active.kind) : null;
   const providerToken =
-    active?.kind === "clickup" ? (status?.clickupTokenPresent ?? false) : tokenPresent;
+    active?.kind === "clickup"
+      ? (status?.clickupTokenPresent ?? false)
+      : active?.kind === "gdrive"
+        ? (status?.googleSignedIn ?? false)
+        : tokenPresent;
   const needsToken = !!provider && !!status && !providerToken;
   const canSync = available && (isLocal || providerToken);
 
@@ -318,7 +323,7 @@ export function DocsPage({
       : needsToken && provider && (flat?.length ?? 0) === 0
         ? {
             tone: "off",
-            message: `Connect your ${provider.name} account to sync this ${active.kind === "clickup" ? "Doc" : "repository"}.`,
+            message: `Connect your ${provider.name} account to sync this ${active.kind === "clickup" ? "Doc" : active.kind === "gdrive" ? "folder" : "repository"}.`,
             action: `Connect ${provider.name}`,
             onAction: () => openSettingsAt(provider.section),
           }
@@ -396,6 +401,7 @@ export function DocsPage({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
+        {active?.kind === "gdrive" && activeId && selected && <OpenInGoogleDocs sourceId={activeId} path={selected} />}
         <Button
           variant="ghost"
           size="icon-sm"

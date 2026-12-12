@@ -18,6 +18,7 @@ export function docFormat(kind: DocsSourceKind, name: string): DocFormat {
 export function unavailableReason(kind: DocsSourceKind): string {
   if (kind === "github") return "GitHub is turned off";
   if (kind === "clickup") return "ClickUp is turned off";
+  if (kind === "gdrive") return "Google Drive is turned off";
   return "Its provider is turned off";
 }
 
@@ -25,12 +26,14 @@ export function unavailableReason(kind: DocsSourceKind): string {
 export function sourceDetail(source: DocsSource): string {
   if (source.kind === "local") return source.location ?? "";
   if (source.kind === "clickup") return "ClickUp Doc";
+  if (source.kind === "gdrive") return "Google Drive folder";
   return `${source.owner}/${source.repo} · ${source.branch}`;
 }
 
 /** The provider a source syncs through, for "Connect …" prompts. */
-export function sourceProvider(kind: DocsSourceKind): { name: string; section: "github" | "clickup" } | null {
+export function sourceProvider(kind: DocsSourceKind): { name: string; section: "github" | "clickup" | "google" } | null {
   if (kind === "github") return { name: "GitHub", section: "github" };
   if (kind === "clickup") return { name: "ClickUp", section: "clickup" };
+  if (kind === "gdrive") return { name: "Google", section: "google" };
   return null;
 }

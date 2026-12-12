@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
   sources: [] as unknown[],
   tokenPresent: true,
   clickupToken: false,
+  googleSignedIn: false,
   /** Per-source trees, so we can prove the page reads the source it says it does. */
   trees: {} as Record<string, unknown[]>,
   content: {} as Record<string, string>,
@@ -52,7 +53,7 @@ const rescan = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/queries", () => ({
   useDocsStatus: () => ({
-    data: { tokenPresent: state.tokenPresent, clickupTokenPresent: state.clickupToken, sourceCount: state.sources.length },
+    data: { tokenPresent: state.tokenPresent, clickupTokenPresent: state.clickupToken, googleSignedIn: state.googleSignedIn, sourceCount: state.sources.length },
   }),
   useDocsSources: () => ({ data: state.sources }),
   useDocsTree: (sourceId: string | null) => {
@@ -86,6 +87,11 @@ vi.mock("./DocViewer", async (orig) => ({
     </div>
   ),
 }));
+vi.mock("./OpenInGoogleDocs", () => ({
+  OpenInGoogleDocs: ({ sourceId, path }: { sourceId: string; path: string }) => (
+    <button type="button">Open in Google Docs ({sourceId} {path})</button>
+  ),
+}));
 vi.mock("./PdfViewer", () => ({
   default: ({ data }: { data: ArrayBuffer }) => <div data-testid="pdf">{data.byteLength} bytes</div>,
 }));
@@ -107,6 +113,7 @@ beforeEach(() => {
   state.sources = [CORE, DESIGN];
   state.tokenPresent = true;
   state.clickupToken = false;
+  state.googleSignedIn = false;
   state.treeCalls = [];
   state.syncEnabled = [];
   state.hits = [];
@@ -223,6 +230,48 @@ describe("DocsPage ClickUp Docs", () => {
     render(<DocsPage />);
     expect(state.syncEnabled.some(Boolean)).toBe(true);
     expect(screen.getByTestId("doc").textContent).toBe("# Overview");
+  });
+});
+
+describe("DocsPage Google Drive folders", () => {
+  const DRIVE: DocsSource = {
+    ...source("x/drive@main", "Team handbook"),
+    id: "gdrive:folder/F1",
+    kind: "gdrive",
+    owner: null,
+    repo: null,
+    branch: null,
+    location: "folder/F1",
+    url: "https://drive.google.com/drive/folders/F1",
+  };
+
+  it("lists a Drive source in the picker with its own detail line", () => {
+    state.sources = [CORE, DRIVE];
+    render(<DocsPage />);
+    fireEvent.click(screen.getByRole("button", { name: /core docs/i }));
+    expect(screen.getByText("Team handbook")).toBeTruthy();
+    expect(screen.getByText("Google Drive folder")).toBeTruthy();
+  });
+
+  it("asks for a Google sign-in before the first sync", () => {
+    state.sources = [DRIVE];
+    state.trees = { [DRIVE.id]: [] };
+    render(<DocsPage />);
+    fireEvent.click(screen.getByRole("button", { name: /connect google/i }));
+    expect(takeRequestedSection()).toBe("google");
+    expect(state.syncEnabled.every((e) => !e)).toBe(true);
+  });
+
+  it("reads exported docs once signed in and offers Open in Google Docs", () => {
+    state.sources = [DRIVE];
+    state.googleSignedIn = true;
+    state.tokenPresent = false;
+    state.trees = { [DRIVE.id]: [{ path: "F2/d1", name: "Onboarding", kind: "blob", parentPath: "F2" }, { path: "F2", name: "Guides", kind: "tree", parentPath: "" }] };
+    state.content = { [`${DRIVE.id}:F2/d1`]: "# Onboarding" };
+    render(<DocsPage docSourceId={DRIVE.id} docPath="F2/d1" />);
+    expect(state.syncEnabled.some(Boolean)).toBe(true);
+    expect(screen.getByTestId("doc").textContent).toBe("# Onboarding");
+    expect(screen.getByRole("button", { name: /open in google docs/i })).toBeTruthy();
   });
 });
 

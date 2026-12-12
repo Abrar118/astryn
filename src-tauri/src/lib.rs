@@ -375,7 +375,10 @@ pub fn run() {
             commands::google::list_google_calendars,
             commands::google::set_google_calendars,
             commands::google::sync_google_calendar,
-            commands::google::list_google_events
+            commands::google::list_google_events,
+            commands::google_drive::list_google_drive_folders,
+            commands::google_drive::add_gdrive_docs_source,
+            commands::google_drive::get_gdrive_doc_link
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
