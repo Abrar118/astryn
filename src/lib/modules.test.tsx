@@ -86,6 +86,7 @@ describe("MODULES", () => {
       "local-tasks": { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
       teams: { kind: "provider", provides: ["chat"], requires: [], optional: [] },
       clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
+      "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [] },
     });
   });
 });

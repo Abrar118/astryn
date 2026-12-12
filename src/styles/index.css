@@ -1600,11 +1600,13 @@
 .brand-gitlab { color: #e24329; }
 .brand-teams { color: #5059c9; }
 .brand-clickup { color: #7b68ee; }
+.brand-google { color: #1a73e8; }
 .dark .brand-linear { color: #8f98f3; }
 .dark .brand-bitbucket { color: #4c9aff; }
 .dark .brand-gitlab { color: #ff8a4c; }
 .dark .brand-teams { color: #8d93f0; }
 .dark .brand-clickup { color: #a396f5; }
+.dark .brand-google { color: #8ab4f8; }
 
 /* ── Icon tints ───────────────────────────────────────────────────────────
    The owner wants every Settings icon in color: one hue per screen,

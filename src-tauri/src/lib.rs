@@ -7,6 +7,7 @@ mod doc_search;
 mod generators;
 mod github;
 mod gitlab;
+mod google;
 mod issue_ref;
 mod linear;
 mod link_preview;
@@ -140,6 +141,11 @@ pub fn run() {
                 bitbucket::BitbucketClient::new().expect("failed to build Bitbucket HTTP client"),
             );
             let gitlab = gitlab::GitlabState::new(gitlab::GlabCli::system());
+            let google = google::GoogleState::new(
+                Arc::new(google::KeychainGoogleCredentials::new(store.clone())),
+                google::client::GoogleApi::new().expect("failed to build Google HTTP client"),
+                pool.clone(),
+            );
             let clickup_credentials: Arc<dyn clickup::ClickUpCredentialProvider> =
                 Arc::new(clickup::PersonalTokenProvider::new(
                     store.clone(),
@@ -189,6 +195,7 @@ pub fn run() {
                 llm_generation: std::sync::atomic::AtomicU64::new(0),
                 bitbucket,
                 gitlab,
+                google,
             });
 
             // macOS: replace the default app menu with one that OMITS "Close
@@ -359,7 +366,16 @@ pub fn run() {
             commands::gitlab::set_gitlab_repo_favorite,
             commands::gitlab::list_gitlab_repositories,
             commands::gitlab::get_gitlab_mr_detail,
-            commands::gitlab::get_gitlab_mr_diff
+            commands::gitlab::get_gitlab_mr_diff,
+            commands::google::get_google_status,
+            commands::google::set_google_client,
+            commands::google::google_sign_in,
+            commands::google::cancel_google_sign_in,
+            commands::google::google_sign_out,
+            commands::google::list_google_calendars,
+            commands::google::set_google_calendars,
+            commands::google::sync_google_calendar,
+            commands::google::list_google_events
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,5 +1,5 @@
-import type { IconComponent } from "@/lib/modules";
-import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
+import { GOOGLE_MODULES, type IconComponent, type ViewOwner } from "@/lib/modules";
+import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, GoogleIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
 import {
   Blocks,
   BookText,
@@ -9,7 +9,6 @@ import {
   MessageSquare,
   Palette,
 } from "lucide-react";
-import type { ModuleId } from "@/lib/commands";
 
 export type SettingsSection =
   | "modules"
@@ -19,6 +18,7 @@ export type SettingsSection =
   | "gitlab"
   | "slack"
   | "teams"
+  | "google"
   | "clickup"
   | "documentation"
   | "local-tasks"
@@ -28,7 +28,7 @@ export type SettingsSection =
 
 export type SettingsGroup = {
   label: string;
-  items: { id: SettingsSection; label: string; icon: IconComponent; module: ModuleId | "core"; tint?: string }[];
+  items: { id: SettingsSection; label: string; icon: IconComponent; module: ViewOwner; tint?: string }[];
 };
 
 /**
@@ -51,6 +51,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       { id: "gitlab", label: "GitLab", icon: GitLabIcon, module: "gitlab" },
       { id: "slack", label: "Slack", icon: MessageSquare, module: "slack", tint: "tint-pink" },
       { id: "teams", label: "Teams", icon: TeamsIcon, module: "teams" },
+      { id: "google", label: "Google", icon: GoogleIcon, module: GOOGLE_MODULES },
       { id: "clickup", label: "ClickUp", icon: ClickUpIcon, module: "clickup" },
     ],
   },

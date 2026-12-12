@@ -8,6 +8,7 @@ pub mod doc_links;
 pub mod docs;
 pub mod github;
 pub mod gitlab;
+pub mod google;
 pub mod issues;
 pub mod slack;
 pub mod teams;

@@ -4,6 +4,7 @@ import type { IconComponent } from "@/lib/modules";
 import { getClickupStatus } from "@/lib/commands";
 import { useBitbucketStatus } from "@/lib/bitbucketQueries";
 import { useGitlabStatus } from "@/lib/gitlabQueries";
+import { useGoogleStatus } from "@/lib/googleQueries";
 import { ownerActive, useModules } from "@/lib/modules";
 import { useConnectionStatus, useGithubStatus, useSlackStatus, useTeamsStatus } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -23,6 +24,7 @@ const STATUS_HOOKS: Partial<Record<SettingsSection, StatusHook>> = {
   gitlab: useGitlabStatus,
   slack: useSlackStatus,
   teams: useTeamsStatus,
+  google: useGoogleStatus,
   clickup: useClickupStatus,
 };
 

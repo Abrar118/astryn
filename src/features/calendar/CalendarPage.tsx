@@ -16,7 +16,11 @@ import { mountIssueMentionHoverCard } from "@/features/drawer/comments/IssueMent
 import type { MentionTarget } from "@/features/drawer/markdownComponents";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useGoogleCalendarSync, useGoogleEvents } from "@/lib/googleQueries";
+import type { GoogleEvent } from "@/lib/commands";
 import { eventAccent } from "./eventStyle";
+import { GoogleEventDetail, type EventAnchor } from "./GoogleEventDetail";
+import { eventStartLabel, toCalendarEvent } from "./googleEvents";
 import { FilterBar } from "./FilterBar";
 import { UnscheduledRail } from "./UnscheduledRail";
 
@@ -94,6 +98,23 @@ function CalendarChip({
   );
 }
 
+/**
+ * A Google Calendar event: plain text on the faceplate with a thin calendar-colour
+ * rule, so it reads as an appointment (time first) rather than a task chip.
+ */
+function GoogleChip({ event }: { event: GoogleEvent }) {
+  const start = eventStartLabel(event);
+  return (
+    <div
+      className="flex items-start gap-1.5 overflow-hidden rounded-sm border-l-2 px-1.5 py-0.5 text-[12px] leading-[1.35] text-foreground"
+      style={{ borderLeftColor: event.calendarColor ?? "var(--muted-foreground)" }}
+    >
+      {start && <span className="shrink-0 tabular-nums text-muted-foreground">{start}</span>}
+      <span className="line-clamp-2 min-w-0">{event.title}</span>
+    </div>
+  );
+}
+
 type CalendarView = "dayGridMonth" | "timeGridWeek";
 
 const VIEWS: { value: CalendarView; label: string }[] = [
@@ -131,6 +152,10 @@ export function CalendarPage() {
   const { data: scheduled } = useCalendarTasks(range, filters);
   const { data: unscheduled } = useUnscheduledTasks(filters);
   const { data: allIssues } = useTasks({});
+  useGoogleCalendarSync();
+  const { data: googleEvents } = useGoogleEvents(range);
+  const [detail, setDetail] = useState<EventAnchor | null>(null);
+  const closeDetail = useCallback(() => setDetail(null), []);
 
   // FullCalendar caches its size and only re-measures on window resize, so it
   // won't reclaim space when the unscheduled rail collapses. Nudge it directly.
@@ -143,9 +168,12 @@ export function CalendarPage() {
   // assignee/project/state names).
   const issuesById = useMemo(() => new Map((allIssues ?? []).map((i) => [i.id, i])), [allIssues]);
 
+  const googleInputs = useMemo(() => (googleEvents ?? []).map(toCalendarEvent), [googleEvents]);
+
   const events = useMemo(
-    () =>
-      (scheduled ?? [])
+    () => [
+      ...googleInputs,
+      ...(scheduled ?? [])
         .filter((i) => i.dueDate)
         .map((i) => {
           const { color, overdue } = eventAccent(i, colorBy, today);
@@ -160,12 +188,15 @@ export function CalendarPage() {
             extendedProps: { identifier: i.identifier, color, overdue },
           };
         }),
-    [scheduled, colorBy, today],
+    ],
+    [googleInputs, scheduled, colorBy, today],
   );
 
   // Matte lamp chip with the shared issue hover-card. (Right-click is wired via
   // eventDidMount below.)
   const renderEvent = (arg: EventContentArg) => {
+    const google = arg.event.extendedProps.google as GoogleEvent | undefined;
+    if (google) return <GoogleChip event={google} />;
     const { color, overdue } = arg.event.extendedProps as { color: string; overdue: boolean };
     const issue = issuesById.get(arg.event.id);
     return (
@@ -181,6 +212,7 @@ export function CalendarPage() {
   // FullCalendar swallows React onContextMenu on custom event content, so attach
   // a native contextmenu listener directly on each rendered event element.
   const onEventDidMount = (arg: EventMountArg) => {
+    if (arg.event.extendedProps.google) return; // read-only: no task menu
     const handler = (e: MouseEvent) => {
       e.preventDefault();
       openMenu(e as unknown as ReactMouseEvent, arg.event.id);
@@ -260,7 +292,11 @@ export function CalendarPage() {
                 showsToday: today >= toDateStr(arg.view.currentStart) && today < toDateStr(arg.view.currentEnd),
               });
             }}
-            eventClick={(arg: EventClickArg) => setParams({ issue: arg.event.id })}
+            eventClick={(arg: EventClickArg) => {
+              const google = arg.event.extendedProps.google as GoogleEvent | undefined;
+              if (google) setDetail({ event: google, rect: arg.el.getBoundingClientRect() });
+              else setParams({ issue: arg.event.id });
+            }}
             eventDrop={(arg: EventDropArg) => {
               if (!arg.event.start) return;
               update.mutate({ id: arg.event.id, patch: { dueDate: toDateStr(arg.event.start) } });
@@ -278,6 +314,7 @@ export function CalendarPage() {
           onCollapseChange={handleRailLayout}
         />
       </div>
+      {detail && <GoogleEventDetail anchor={detail} onClose={closeDetail} />}
     </div>
   );
 }
