@@ -50,8 +50,9 @@ import {
   useUpdateTask,
   useViewer,
 } from "@/lib/taskQueries";
-import { ME, TRACKER_ADAPTERS, positionOf, trackerOf, type TaskPatch } from "@/lib/tracker";
+import { ME, TRACKER_ADAPTERS, positionOf, trackerOf, type TaskPatch, type TrackerId } from "@/lib/tracker";
 import { useLocalTree } from "@/lib/localTaskQueries";
+import { MODULES } from "@/lib/modules";
 import { dhakaDateFromTimestamp, dhakaToday, isOverdue } from "@/lib/dates";
 import type { IssueListItem, IssueFilters, LocalSpace, LocalTask, UpdateIssuePatch, WorkflowState } from "@/lib/commands";
 import { assigneeChoices } from "@/features/calendar/FilterBar";
@@ -118,8 +119,8 @@ function isTyping(target: EventTarget | null): boolean {
 const TOOL_CONTROL =
   "dash-control flex h-7 items-center gap-1.5 rounded-md border border-input bg-transparent px-2 text-[12px] text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60 dark:bg-input/30";
 
-function loadConfig(): ViewConfig {
-  return parseViewConfig(localStorage.getItem(VIEW_KEY));
+function loadConfig(key: string): ViewConfig {
+  return parseViewConfig(localStorage.getItem(key));
 }
 
 // ── Grouping & ordering ──────────────────────────────────────────────────────
@@ -442,7 +443,13 @@ function Popover({
 
 // ── View ─────────────────────────────────────────────────────────────────────
 
-export function IssuesView() {
+/**
+ * The Issues page. With `lockedSource` it shows only that tracker (the dock's
+ * "Google Tasks" view) and keeps its own saved display config, so it never
+ * overwrites the main page's source.
+ */
+export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) {
+  const storeKey = lockedSource ? `${VIEW_KEY}:${lockedSource}` : VIEW_KEY;
   const linearStatus = useConnectionStatus();
   const { setActiveView } = useWorkspace();
   const today = dhakaToday();
@@ -458,7 +465,7 @@ export function IssuesView() {
   const [, setParams] = useSearchParams();
 
   const cfg = useRef<ViewConfig | null>(null);
-  if (!cfg.current) cfg.current = loadConfig();
+  if (!cfg.current) cfg.current = loadConfig(storeKey);
   const [filters, setFilters] = useState<IssueFilters>(cfg.current.filters);
   const [groupBy, setGroupBy] = useState<GroupBy>(cfg.current.groupBy);
   const [viewMode, setViewMode] = useState<ViewMode>(cfg.current.viewMode);
@@ -484,10 +491,15 @@ export function IssuesView() {
 
   // The trackers whose tasks show: one when the saved source is still active, else all of them.
   const trackerKey = trackers.join();
-  const sourceNow: Source = source !== "all" && trackers.includes(source) ? source : "all";
-  const selected = useMemo(() => (sourceNow === "all" ? trackers : [sourceNow]), [sourceNow, trackerKey]);
+  const sourceNow: Source = lockedSource ?? (source !== "all" && trackers.includes(source) ? source : "all");
+  const selected = useMemo(
+    () => (sourceNow === "all" ? trackers : trackers.includes(sourceNow) ? [sourceNow] : []),
+    [sourceNow, trackerKey],
+  );
   const linearOnly = selected.length === 1 && selected[0] === "linear";
   const localSelected = selected.includes("local-tasks");
+  // Google Tasks alone: no assignee, priority or projects, and its lists are the scope.
+  const googleOnly = selected.length === 1 && selected[0] === "google-tasks";
 
   const users = useMemo(() => (allUsers ?? []).filter((u) => selected.includes(u.tracker)), [allUsers, selected]);
   const assigneeOptions = useMemo(
@@ -518,13 +530,13 @@ export function IssuesView() {
   useEffect(() => {
     try {
       localStorage.setItem(
-        VIEW_KEY,
+        storeKey,
         JSON.stringify({ filters, groupBy, viewMode, source, ordering, completed, showSubIssues, display }),
       );
     } catch {
       // Storage unavailable — keep in-memory state only.
     }
-  }, [filters, groupBy, viewMode, source, ordering, completed, showSubIssues, display]);
+  }, [storeKey, filters, groupBy, viewMode, source, ordering, completed, showSubIssues, display]);
 
   // Local tasks: the sidebar's list is the team filter; a sprint narrows it further.
   const scopeListId = tree?.lists.some((l) => l.id === filters.teamId) ? filters.teamId ?? null : null;
@@ -534,6 +546,12 @@ export function IssuesView() {
   const addListId = scopeListId ?? tree?.lists[0]?.id ?? null;
   // Adding is offered only where the tracker that owns the target list can create.
   const canAdd = localSelected && !!addListId && TRACKER_ADAPTERS[trackerOf(addListId)].capabilities.create;
+  // Google Tasks alone: add to the list being filtered to, else the first list.
+  const googleLists = teams?.filter((t) => trackerOf(t.id) === "google-tasks") ?? [];
+  const addGoogleListId = googleOnly ? googleLists.find((l) => l.id === filters.teamId)?.id ?? googleLists[0]?.id ?? null : null;
+  const canAddGoogle = !!addGoogleListId && TRACKER_ADAPTERS["google-tasks"].capabilities.create;
+  // The list new tasks go to, whichever tracker owns it.
+  const addTarget = canAdd ? addListId : canAddGoogle ? addGoogleListId : null;
   const openCounts = useMemo(() => {
     const m = new Map<string, number>();
     for (const t of issues ?? []) {
@@ -542,9 +560,9 @@ export function IssuesView() {
     return m;
   }, [issues]);
 
-  // N adds a local task, like the inline "Add task" row.
+  // N adds a task, like the inline "Add task" row.
   useEffect(() => {
-    if (!canAdd) return;
+    if (!addTarget) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "n" || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
       if (document.querySelector("[data-command-shortcut-blocker], [data-popover-open]")) return;
@@ -553,7 +571,7 @@ export function IssuesView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [canAdd]);
+  }, [addTarget]);
 
   const usersById = useMemo(() => new Map(users.map((u) => [u.id, u.name])), [users]);
   const avatarOf = (id: string | null): AvatarInfo => {
@@ -605,7 +623,7 @@ export function IssuesView() {
   const canNest = (t: { id: string }) => TRACKER_ADAPTERS[trackerOf(t.id)].capabilities.nestSubtasks;
   // A status group's inline add: the status of that name in the list tasks are added to.
   const addStatusId = (g: Group) =>
-    canAdd && groupBy === "status" ? statesByTeamName.get(`${addListId}::${g.label}`) : undefined;
+    addTarget && groupBy === "status" ? statesByTeamName.get(`${addTarget}::${g.label}`) : undefined;
 
   const patchForDrop = (issue: IssueListItem, g: Group): UpdateIssuePatch | null => {
     if (groupBy === "assignee") {
@@ -705,50 +723,54 @@ export function IssuesView() {
         {/* Header: the page heading with its count as a reading, then the filters */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-border px-4 pt-4 pb-3">
           <h1 className="mr-3 flex items-baseline gap-2 text-[20px] font-semibold tracking-tight text-foreground">
-            Issues
+            {lockedSource ? MODULES[lockedSource].name : "Issues"}
             <span className="dash-numeral text-[20px] text-muted-foreground" aria-label={`${visible.length} shown`}>
               {visible.length}
             </span>
           </h1>
-          {trackers.length > 1 && (
+          {trackers.length > 1 && !lockedSource && (
             <SourceSelect value={sourceNow} trackers={trackers} onChange={setSource} triggerClassName={TOOL_CONTROL} />
           )}
-          <AssigneeSelect
-            value={filters.assigneeId ?? null}
-            onChange={(id) => setFilters((f) => ({ ...f, assigneeId: id ?? undefined }))}
-            users={assigneeOptions}
-            meId={ME}
-            emptyLabel="All assignees"
-            triggerClassName={TOOL_CONTROL}
-          />
+          {!googleOnly && (
+            <AssigneeSelect
+              value={filters.assigneeId ?? null}
+              onChange={(id) => setFilters((f) => ({ ...f, assigneeId: id ?? undefined }))}
+              users={assigneeOptions}
+              meId={ME}
+              emptyLabel="All assignees"
+              triggerClassName={TOOL_CONTROL}
+            />
+          )}
           <div className="relative">
             <select
-              aria-label="Team"
+              aria-label={googleOnly ? "List" : "Team"}
               className={sel}
               value={filters.teamId ?? "__all"}
               onChange={(e) => setFilters((f) => ({ ...f, teamId: e.target.value === "__all" ? undefined : e.target.value }))}
             >
-              <option value="__all">All teams</option>
+              <option value="__all">{googleOnly ? "All lists" : "All teams"}</option>
               {teams?.map((t) => (
                 <option key={t.id} value={t.id}>{t.key}</option>
               ))}
             </select>
             <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           </div>
-          <div className="relative">
-            <select
-              aria-label="Project"
-              className={sel}
-              value={filters.projectId ?? "__all"}
-              onChange={(e) => setFilters((f) => ({ ...f, projectId: e.target.value === "__all" ? undefined : e.target.value }))}
-            >
-              <option value="__all">All projects</option>
-              {projects?.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          </div>
+          {!googleOnly && (
+            <div className="relative">
+              <select
+                aria-label="Project"
+                className={sel}
+                value={filters.projectId ?? "__all"}
+                onChange={(e) => setFilters((f) => ({ ...f, projectId: e.target.value === "__all" ? undefined : e.target.value }))}
+              >
+                <option value="__all">All projects</option>
+                {projects?.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            </div>
+          )}
           {sprints.length > 0 && (
             <div className="relative">
               <select
@@ -804,9 +826,13 @@ export function IssuesView() {
                         onChange={(e) => setGroupBy(e.target.value as GroupBy)}
                       >
                         <option value="status">Status</option>
-                        <option value="assignee">Assignee</option>
-                        <option value="priority">Priority</option>
-                        <option value="project">Project</option>
+                        {!googleOnly && (
+                          <>
+                            <option value="assignee">Assignee</option>
+                            <option value="priority">Priority</option>
+                            <option value="project">Project</option>
+                          </>
+                        )}
                         <option value="none">None</option>
                       </select>
                     </OptionRow>
@@ -837,9 +863,13 @@ export function IssuesView() {
           </div>
         </div>
 
-        {canAdd && (
+        {addTarget && (
           <div className="border-b border-border px-1">
-            <QuickAdd base={{ listId: addListId as string }} label="Add local task (N)" autoOpen={addSignal} />
+            <QuickAdd
+              base={{ listId: addTarget }}
+              label={canAdd ? "Add local task (N)" : "Add task (N)"}
+              autoOpen={addSignal}
+            />
           </div>
         )}
 
@@ -906,7 +936,7 @@ export function IssuesView() {
                         {!collapsed[g.key] && (
                           <>
                             {roots.map((i) => renderRow(i, 0))}
-                            {statusId && <QuickAdd base={{ listId: addListId as string, statusId }} className="rounded-none pl-[42px]" />}
+                            {statusId && <QuickAdd base={{ listId: addTarget as string, statusId }} className="rounded-none pl-[42px]" />}
                           </>
                         )}
                       </ListGroup>
@@ -933,7 +963,7 @@ export function IssuesView() {
                             onContextMenu={(e) => openMenu(e, i.id)}
                           />
                         ))}
-                        {statusId && <QuickAdd base={{ listId: addListId as string, statusId }} />}
+                        {statusId && <QuickAdd base={{ listId: addTarget as string, statusId }} />}
                       </BoardColumn>
                     );
                   })}

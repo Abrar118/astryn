@@ -21,6 +21,9 @@ vi.mock("@/features/local-tasks/LocalTaskDetail", () => ({
     </div>
   ),
 }));
+vi.mock("@/features/google-tasks/GoogleTaskDetail", () => ({
+  GoogleTaskDetail: ({ id }: { id: string }) => <p>google:{id}</p>,
+}));
 vi.mock("@/features/docs/DocLinksPanel", () => ({
   DocLinksPanel: ({ tracker, taskId }: { tracker: string; taskId: string }) => (
     <p>
@@ -44,6 +47,9 @@ describe("TaskDetail", () => {
     cleanup();
     render(<TaskDetail id="lt_abc" mode="page" onClose={() => {}} />);
     expect(screen.getByText("local:lt_abc")).toBeTruthy();
+    cleanup();
+    render(<TaskDetail id="gt_abc" mode="drawer" onClose={() => {}} />);
+    expect(screen.getByText("google:gt_abc")).toBeTruthy();
   });
 
   it("gives every tracker's body the doc links of its own task", () => {

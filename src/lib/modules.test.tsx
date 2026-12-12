@@ -37,12 +37,13 @@ describe("view registry", () => {
   it("lists a capability-owned screen under every module that provides one of its capabilities", () => {
     expect(screenListedUnder("list", "linear")).toBe(true);
     expect(screenListedUnder("list", "local-tasks")).toBe(true);
+    expect(screenListedUnder("list", "google-tasks")).toBe(true);
     expect(screenListedUnder("list", "github")).toBe(false);
     for (const id of ["linear", "slack", "teams"] as const) expect(screenListedUnder("inbox", id)).toBe(true);
     expect(screenListedUnder("inbox", "local-tasks")).toBe(false);
   });
   it("derives the missing-capability hint from the providers", () => {
-    expect(CAPABILITY_PROVIDERS.tracker).toBe("a task tracker — turn on Linear or Local tasks");
+    expect(CAPABILITY_PROVIDERS.tracker).toBe("a task tracker — turn on Linear, Local tasks or Google Tasks");
     expect(CAPABILITY_PROVIDERS["code-host"]).toBe("a code host — turn on GitHub, Bitbucket or GitLab");
   });
   it("issue tabs follow their own tracker", () => {
@@ -87,6 +88,7 @@ describe("MODULES", () => {
       teams: { kind: "provider", provides: ["chat"], requires: [], optional: [] },
       clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
       "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [] },
+      "google-tasks": { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
     });
   });
 });

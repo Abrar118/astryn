@@ -141,6 +141,8 @@ export type DetailModel = {
   /** Whether the description editor offers file attachments. */
   allowAttach: boolean;
   actions?: DetailActions;
+  /** The tracker has no priority, assignee, estimate or labels (Google Tasks): leave those controls out. */
+  plain?: boolean;
   /** Tracker-specific pieces that live in the shared layout. */
   slots?: {
     /** More property rows, after Due. */
@@ -891,6 +893,8 @@ export function TaskDetailView({
                 ))
               }
             />
+            {!m.plain && (
+            <>
             <RailField
               title="Priority"
               icon={<PriorityIcon p={m.priority} />}
@@ -924,6 +928,8 @@ export function TaskDetailView({
                 </>
               )}
             />
+            </>
+            )}
             {m.cycle && (
               <RailField
                 title={m.cycle.title}
@@ -945,6 +951,7 @@ export function TaskDetailView({
             {m.slots?.properties}
           </RailSection>
 
+          {!m.plain && (
           <RailSection
             title="labels"
             action={
@@ -985,6 +992,7 @@ export function TaskDetailView({
               {m.labels.length === 0 && <span className="text-[13px] text-muted-foreground">No labels</span>}
             </div>
           </RailSection>
+          )}
 
           {m.project && (
             <RailSection title="project">

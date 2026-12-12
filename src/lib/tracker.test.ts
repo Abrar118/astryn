@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LOCAL_ME, ME, TRACKER_ADAPTERS, resolveAllFilters, resolveFilters, trackerOf } from "./tracker";
+import { GOOGLE_ME, LOCAL_ME, ME, TRACKER_ADAPTERS, patchGoogleDetail, resolveAllFilters, resolveFilters, trackerOf } from "./tracker";
 import { TRACKER_MODULES, trackerModulesActive } from "./modules";
 
 describe("trackerOf", () => {
@@ -9,6 +9,52 @@ describe("trackerOf", () => {
   it("routes lt_ ids (tasks, users, lists) to local tasks", () => {
     expect(trackerOf("lt_0123456789abcdef01234567")).toBe("local-tasks");
     expect(trackerOf(LOCAL_ME)).toBe("local-tasks");
+  });
+});
+
+describe("google-tasks adapter", () => {
+  it("routes gt_ ids (tasks, lists, the viewer) to Google Tasks", () => {
+    expect(trackerOf("gt_a1B-c_9")).toBe("google-tasks");
+    expect(trackerOf(GOOGLE_ME)).toBe("google-tasks");
+    // Other prefixes are untouched.
+    expect(trackerOf("lt_abc")).toBe("local-tasks");
+  });
+  it("is an editable, nesting tracker without rich fields or hand ordering", () => {
+    expect(TRACKER_ADAPTERS["google-tasks"].capabilities).toEqual({
+      reorder: false,
+      nestSubtasks: true,
+      create: true,
+      richFields: false,
+    });
+    expect(TRACKER_ADAPTERS["local-tasks"].capabilities.richFields).toBe(true);
+  });
+  it("has the viewer as its only identity and no relations", async () => {
+    const adapter = TRACKER_ADAPTERS["google-tasks"];
+    expect(await adapter.getViewer()).toEqual({ viewerId: GOOGLE_ME, viewerName: "" });
+    expect(await adapter.listUsers()).toEqual([]);
+    expect(await adapter.listRelations()).toEqual([]);
+    await expect(adapter.createRelation("gt_a", "gt_b", "related")).rejects.toBeTruthy();
+  });
+  it("patches a cached detail with only the fields Google Tasks has", () => {
+    const cached = {
+      title: "Rent",
+      dueDate: null,
+      description: null,
+      priority: 0,
+      stateId: "gt_todo",
+      stateName: "To do",
+      stateType: "unstarted",
+      stateColor: "#a3a6b4",
+      statuses: [
+        { id: "gt_todo", name: "To do", type: "unstarted", color: "#a3a6b4", teamId: "gt_L" },
+        { id: "gt_done", name: "Done", type: "completed", color: "#4b9e6a", teamId: "gt_L" },
+      ],
+    };
+    const next = patchGoogleDetail(cached, { stateId: "gt_done", dueDate: "2026-12-05", priority: 2 }) as unknown as typeof cached;
+    expect(next.stateName).toBe("Done");
+    expect(next.stateType).toBe("completed");
+    expect(next.dueDate).toBe("2026-12-05");
+    expect(next.priority).toBe(0);
   });
 });
 

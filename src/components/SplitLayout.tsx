@@ -45,6 +45,8 @@ function PaneContent({ tab }: { tab: Tab }) {
       return <CalendarPage />;
     case "list":
       return <IssuesView />;
+    case "google-tasks":
+      return <IssuesView lockedSource="google-tasks" />;
     case "this-week":
       return <AgendaView />;
     case "graph":

@@ -20,6 +20,10 @@ const cmd = vi.hoisted(() => ({
   createIssueRelation: vi.fn(),
   listLocalTasks: vi.fn(),
   updateLocalTask: vi.fn(),
+  createLocalTask: vi.fn(),
+  updateGoogleTask: vi.fn(),
+  deleteGoogleTask: vi.fn(),
+  createGoogleTask: vi.fn(),
 }));
 
 vi.mock("./commands", () => ({ ...cmd, errorText: (e: unknown) => String(e) }));
@@ -30,7 +34,7 @@ vi.mock("./modules", async (orig) => ({
 const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock("goey-toast", () => ({ gooeyToast: toast }));
 
-import { mergeResults, useDeleteTask, useTaskUsers, useTasks, useUpdateTask, useViewer } from "./taskQueries";
+import { mergeResults, useCreateTask, useDeleteTask, useTaskUsers, useTasks, useUpdateTask, useViewer } from "./taskQueries";
 import { ME } from "./tracker";
 
 function issue(id: string, extra: Partial<IssueListItem> = {}): IssueListItem {
@@ -277,5 +281,72 @@ describe("useTaskUsers", () => {
     const { result } = renderHook(() => useTaskUsers(), { wrapper });
     await waitFor(() => expect(result.current.data).toEqual([{ id: "u1", name: "Ada", tracker: "linear" }]));
     expect(qc.getQueryData(["users", "linear"])).toEqual([{ id: "u1", name: "Ada" }]);
+  });
+});
+
+describe("Google Tasks through the neutral mutations", () => {
+  const KEY = ["issues", "google-tasks", {}];
+  const done = (id: string) => issue(id, { stateId: "gt_done", stateName: "Done", stateType: "completed", stateColor: "#4b9e6a" });
+  const open = (id: string) => issue(id, { stateId: "gt_todo", stateName: "To do", stateType: "unstarted", stateColor: "#a3a6b4" });
+
+  it("ticks a task optimistically and sends only the patch to Google", async () => {
+    active.ids = new Set(["google-tasks"]);
+    cmd.updateGoogleTask.mockResolvedValue(undefined);
+    const { qc, wrapper } = setup();
+    qc.setQueryData(KEY, [open("gt_1"), done("gt_2")]);
+    const { result } = renderHook(() => useUpdateTask(), { wrapper });
+    await act(async () => {
+      result.current.mutate({ id: "gt_1", patch: { stateId: "gt_done" } });
+    });
+    await waitFor(() => expect(cmd.updateGoogleTask).toHaveBeenCalledWith("gt_1", { stateId: "gt_done" }));
+    // Never routed to another tracker.
+    expect(cmd.updateIssue).not.toHaveBeenCalled();
+    expect(cmd.updateLocalTask).not.toHaveBeenCalled();
+  });
+
+  it("rolls the tick back and names the failure when Google refuses", async () => {
+    active.ids = new Set(["google-tasks"]);
+    toast.error.mockReset();
+    let reject: (e: unknown) => void = () => {};
+    cmd.updateGoogleTask.mockReturnValue(new Promise((_, r) => (reject = r)));
+    const { qc, wrapper } = setup();
+    qc.setQueryData(KEY, [open("gt_1"), done("gt_2")]);
+    const { result } = renderHook(() => useUpdateTask(), { wrapper });
+    await act(async () => {
+      result.current.mutate({ id: "gt_1", patch: { stateId: "gt_done" } });
+    });
+    const typeOf = () => qc.getQueryData<IssueListItem[]>(KEY)?.find((t) => t.id === "gt_1")?.stateType;
+    await waitFor(() => expect(typeOf()).toBe("completed"));
+    await act(async () => reject("Google denied access."));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Update failed", { description: "Google denied access." }));
+    expect(typeOf()).toBe("unstarted");
+  });
+
+  it("deletes through Google and says 'Task deleted'", async () => {
+    active.ids = new Set(["google-tasks"]);
+    toast.success.mockReset();
+    cmd.deleteGoogleTask.mockResolvedValue(undefined);
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useDeleteTask(), { wrapper });
+    await act(async () => {
+      result.current.mutate("gt_1");
+    });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Task deleted"));
+    expect(cmd.deleteGoogleTask).toHaveBeenCalledWith("gt_1");
+  });
+
+  it("creates in the list's tracker and refetches only that tracker's reads", async () => {
+    active.ids = new Set(["google-tasks"]);
+    cmd.createGoogleTask.mockResolvedValue(undefined);
+    const { qc, wrapper } = setup();
+    qc.setQueryData(KEY, [open("gt_1")]);
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    const { result } = renderHook(() => useCreateTask(), { wrapper });
+    await act(async () => {
+      result.current.mutate({ listId: "gt_L1", title: "Pay rent" });
+    });
+    await waitFor(() => expect(cmd.createGoogleTask).toHaveBeenCalledWith({ listId: "gt_L1", title: "Pay rent" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["issues", "google-tasks"] }));
+    expect(cmd.createLocalTask).not.toHaveBeenCalled();
   });
 });

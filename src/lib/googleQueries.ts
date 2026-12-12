@@ -1,12 +1,16 @@
 import { useEffect } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { gooeyToast } from "goey-toast";
 import {
   errorText,
   getGoogleStatus,
+  getGoogleTaskDetail,
   listGoogleCalendars,
   listGoogleEvents,
+  listGoogleTasks,
   syncGoogleCalendar,
+  syncGoogleTasks,
+  type IssueFilters,
 } from "./commands";
 import { GOOGLE_MODULES, useModules } from "./modules";
 
@@ -66,4 +70,62 @@ export function useGoogleCalendarSync() {
     if (sync.error) gooeyToast.error("Google Calendar sync failed", { description: errorText(sync.error) });
   }, [sync.error]);
   return sync;
+}
+
+// ── Google Tasks (a tracker; its rows share the merged tracker caches) ────────
+
+const TASK_READ_ROOTS = ["issues", "calendar", "unscheduled", "relations", "filter-options", "workflow-states"];
+
+/** Refetch every cached Google Tasks read (task rows in the merged caches, details). */
+export function invalidateGoogleTaskReads(qc: QueryClient) {
+  for (const root of TASK_READ_ROOTS) void qc.invalidateQueries({ queryKey: [root, "google-tasks"] });
+  void qc.invalidateQueries({ queryKey: ["google-task"] });
+}
+
+/**
+ * Keep the Google Tasks cache fresh while any screen that reads tasks is open:
+ * one sync per five minutes once signed in, then re-read the cached tasks. A
+ * failure shows one toast (the query is shared, so this runs once per fetch);
+ * the cached tasks stay on screen.
+ */
+export function useGoogleTasksSync() {
+  const on = useModules().isActive("google-tasks");
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: ["google-tasks-sync"],
+    queryFn: async () => {
+      if ((await getGoogleStatus()).state === "not_configured") return null;
+      try {
+        const r = await syncGoogleTasks();
+        invalidateGoogleTaskReads(qc);
+        return r;
+      } catch (err) {
+        gooeyToast.error("Google Tasks sync failed", { description: errorText(err) });
+        throw err;
+      }
+    },
+    enabled: on,
+    staleTime: 5 * 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** Google task rows, cached under the tracker key so merged screens share them. */
+export function useGoogleTasks(filters: IssueFilters) {
+  const on = useModules().isActive("google-tasks");
+  return useQuery({
+    queryKey: ["issues", "google-tasks", filters],
+    queryFn: () => listGoogleTasks(filters),
+    enabled: on,
+  });
+}
+
+export function useGoogleTaskDetail(id: string | null) {
+  const on = useModules().isActive("google-tasks");
+  return useQuery({
+    queryKey: ["google-task", id ?? ""],
+    queryFn: () => getGoogleTaskDetail(id as string),
+    enabled: on && !!id,
+  });
 }

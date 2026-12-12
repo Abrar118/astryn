@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   tasks: [] as unknown[],
   statuses: [] as unknown[],
   tree: undefined as unknown,
+  teams: [] as unknown[],
 }));
 
 // Drag events can't be produced in jsdom, so the context hands its drop handler to the test.
@@ -37,13 +38,13 @@ vi.mock("@/lib/taskQueries", () => ({
   useTasks: () => ({ data: state.tasks }),
   useTaskStatuses: () => ({ data: state.statuses }),
   useTaskUsers: () => ({ data: [] }),
-  useTaskFilterOptions: () => ({ data: { teams: [], projects: [] } }),
+  useTaskFilterOptions: () => ({ data: { teams: state.teams, projects: [] } }),
   useViewer: () => ({ ids: {}, viewerIds: [], name: null }),
   useUpdateTask: () => ({ mutate: updateTask }),
+  useCreateTask: () => ({ mutate: createTask, isPending: false }),
 }));
 vi.mock("@/lib/localTaskQueries", () => ({
   useLocalTree: () => ({ data: state.tree }),
-  useCreateLocalTask: () => ({ mutate: createTask, isPending: false }),
   useCreateLocalSpace: () => ({ mutate: vi.fn() }),
   useCreateLocalList: () => ({ mutate: vi.fn() }),
   useRenameLocalSpace: () => ({ mutate: vi.fn() }),
@@ -81,6 +82,7 @@ beforeEach(() => {
   localStorage.clear();
   state.trackers = ["linear", "local-tasks"];
   state.tasks = [linearTask, localTask];
+  state.teams = [];
   state.statuses = [
     { id: "lin_todo", name: "Todo", type: "unstarted", color: "#999999", teamId: "team1" },
     { id: "todo", name: "To do", type: "unstarted", color: "#999999", teamId: "lt_list" },
@@ -168,6 +170,67 @@ describe("IssuesView sources", () => {
     const scoped = screen.getByRole("navigation", { name: "Spaces and lists" });
     expect(within(scoped).getByRole("button", { name: "All tasks" }).getAttribute("aria-current")).toBeNull();
     expect(within(scoped).getByText("Tasks").closest("button")?.getAttribute("aria-current")).toBeNull();
+  });
+});
+
+describe("IssuesView Google Tasks", () => {
+  const google = (n: number, over: Record<string, unknown> = {}) =>
+    task(`gt_${n}`, {
+      title: `Google ${n}`, teamId: "gt_L1", teamKey: "Home", assigneeId: "gt_me", assigneeName: "Me",
+      stateId: "gt_todo", stateName: "To do", ...over,
+    });
+
+  beforeEach(() => {
+    state.trackers = ["linear", "google-tasks"];
+    state.tasks = [linearTask, google(1), google(2, { parentId: "gt_1" })];
+    state.statuses = [
+      { id: "lin_todo", name: "Todo", type: "unstarted", color: "#999999", teamId: "team1" },
+      { id: "gt_todo", name: "To do", type: "unstarted", color: "#a3a6b4", teamId: "gt_L1" },
+      { id: "gt_done", name: "Done", type: "completed", color: "#4b9e6a", teamId: "gt_L1" },
+    ];
+    state.teams = [{ id: "gt_L1", key: "Home" }];
+  });
+
+  it("lists Google tasks beside the other trackers and nests sub-tasks", () => {
+    render(<IssuesView />);
+    expect(screen.getByText("Linear issue")).toBeTruthy();
+    expect(screen.getByText("Google 1")).toBeTruthy();
+    expect(screen.getByText("Google 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide sub-issues" }));
+    expect(screen.queryByText("Google 2")).toBeNull();
+  });
+
+  it("locks the dock view to Google Tasks: no source, assignee or project controls, lists as the scope", () => {
+    render(<IssuesView lockedSource="google-tasks" />);
+    expect(screen.getByRole("heading", { name: /Google Tasks/ })).toBeTruthy();
+    expect(screen.getByText("Google 1")).toBeTruthy();
+    expect(screen.queryByText("Linear issue")).toBeNull();
+    expect(screen.queryByRole("button", { name: /All sources/ })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /All assignees/ })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "List" })).toBeTruthy();
+    // Its display settings are its own: the main page's saved source is left alone.
+    expect(localStorage.getItem("astryn.issues-view:google-tasks")).not.toBeNull();
+    expect(localStorage.getItem("astryn.issues-view")).toBeNull();
+  });
+
+  it("adds a Google task with N into the first list", () => {
+    render(<IssuesView lockedSource="google-tasks" />);
+    fireEvent.keyDown(window, { key: "n" });
+    const input = screen.getByRole("textbox", { name: "New task title" });
+    fireEvent.change(input, { target: { value: "Pay rent" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(createTask).toHaveBeenCalledWith({ listId: "gt_L1", title: "Pay rent" }, expect.anything());
+  });
+
+  it("adds into the status group's own status", () => {
+    render(<IssuesView lockedSource="google-tasks" />);
+    // Every status group can add; the first is "To do".
+    fireEvent.click(screen.getAllByRole("button", { name: "Add task" })[0]);
+    const input = screen.getByRole("textbox", { name: "New task title" });
+    fireEvent.change(input, { target: { value: "Plan" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(createTask).toHaveBeenCalledWith({ listId: "gt_L1", statusId: "gt_todo", title: "Plan" }, expect.anything());
   });
 });
 

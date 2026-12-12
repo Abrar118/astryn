@@ -41,6 +41,7 @@ export function ModulesSection() {
       void qc.invalidateQueries({ queryKey: ["google-status"] });
       void qc.invalidateQueries({ queryKey: ["google-events"] });
       void qc.invalidateQueries({ queryKey: ["google-calendar-sync"] });
+      void qc.invalidateQueries({ queryKey: ["google-tasks-sync"] });
     } catch {
       gooeyToast.error("Couldn't update modules");
     } finally {

@@ -15,7 +15,7 @@ import {
   syncGoogleCalendar,
 } from "@/lib/commands";
 import { MODULES, useModules } from "@/lib/modules";
-import { useGoogleCalendars, useGoogleStatus } from "@/lib/googleQueries";
+import { invalidateGoogleTaskReads, useGoogleCalendars, useGoogleStatus } from "@/lib/googleQueries";
 import { ConnectionReadout, SettingsPanel, SettingsZone } from "../SettingsPanel";
 import { SectionHeader } from "../SectionHeader";
 
@@ -131,6 +131,8 @@ export function GoogleSection() {
     void qc.invalidateQueries({ queryKey: ["google-calendars"] });
     void qc.invalidateQueries({ queryKey: ["google-events"] });
     void qc.invalidateQueries({ queryKey: ["google-calendar-sync"] });
+    void qc.invalidateQueries({ queryKey: ["google-tasks-sync"] });
+    invalidateGoogleTaskReads(qc);
   };
 
   const signedIn = status?.state === "connected" || status?.state === "unverified";
