@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { IconComponent } from "@/lib/modules";
 import { getClickupStatus } from "@/lib/commands";
 import { useBitbucketStatus } from "@/lib/bitbucketQueries";
+import { useJiraStatus } from "@/lib/jiraQueries";
 import { useGitlabStatus } from "@/lib/gitlabQueries";
 import { useGoogleStatus } from "@/lib/googleQueries";
 import { ownerActive, useModules } from "@/lib/modules";
@@ -20,6 +21,7 @@ type StatusHook = () => { data?: { state: ConnectionState } | null };
 const STATUS_HOOKS: Partial<Record<SettingsSection, StatusHook>> = {
   linear: useConnectionStatus,
   github: useGithubStatus,
+  jira: useJiraStatus,
   bitbucket: useBitbucketStatus,
   gitlab: useGitlabStatus,
   slack: useSlackStatus,

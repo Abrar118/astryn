@@ -29,6 +29,7 @@ pub mod docs;
 pub mod github;
 pub mod gitlab;
 pub mod google;
+pub mod jira;
 pub mod local_llm;
 pub mod local_tasks;
 pub mod modules;
@@ -209,6 +210,14 @@ pub enum CmdError {
     GoogleInvalidConfig,
     #[error("Google sign-in didn't complete. Start again.")]
     GoogleSignInFailed,
+    #[error("No Jira API token is configured.")]
+    JiraNotConfigured,
+    #[error("Jira rejected the credentials. Check the email and API token.")]
+    JiraAuth,
+    #[error("Jira denied access. Check the token's permissions.")]
+    JiraForbidden,
+    #[error("Jira rejected the request.")]
+    JiraApi,
 }
 
 impl serde::Serialize for CmdError {
@@ -319,6 +328,7 @@ pub struct AppState {
     pub bitbucket: crate::bitbucket::BitbucketState,
     pub gitlab: crate::gitlab::GitlabState,
     pub google: crate::google::GoogleState,
+    pub jira: crate::jira::JiraState,
 }
 
 impl AppState {

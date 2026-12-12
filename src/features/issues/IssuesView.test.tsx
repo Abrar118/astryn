@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 const setParams = vi.hoisted(() => vi.fn());
 const createTask = vi.hoisted(() => vi.fn());
 const updateTask = vi.hoisted(() => vi.fn());
-const dnd = vi.hoisted(() => ({ onDragEnd: undefined as undefined | ((e: unknown) => void) }));
+const dnd = vi.hoisted(() => ({ onDragEnd: undefined as undefined | ((e: unknown) => void), disabled: {} as Record<string, boolean> }));
 const state = vi.hoisted(() => ({
   trackers: ["linear", "local-tasks"] as string[],
   tasks: [] as unknown[],
@@ -25,7 +25,10 @@ vi.mock("@dnd-kit/core", () => ({
   pointerWithin: () => [],
   useSensor: () => ({}),
   useSensors: () => [],
-  useDraggable: () => ({ attributes: {}, listeners: {}, setNodeRef: () => {}, isDragging: false }),
+  useDraggable: ({ id, disabled }: { id: string; disabled?: boolean }) => {
+    dnd.disabled[id] = !!disabled;
+    return { attributes: {}, listeners: {}, setNodeRef: () => {}, isDragging: false };
+  },
   useDroppable: () => ({ setNodeRef: () => {}, isOver: false }),
 }));
 vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(), setParams] }));
@@ -103,6 +106,35 @@ const pickSource = (name: string) => {
   fireEvent.click(screen.getByRole("button", { name: /sources|Linear|Local tasks/ }));
   fireEvent.click(screen.getByText(name));
 };
+
+describe("IssuesView Jira tasks", () => {
+  const jiraTask = task("jr_1", { identifier: "PROJ-1", title: "Jira ticket", teamId: "jr_10", teamKey: "PROJ", stateId: "jr_3", stateName: "Doing" });
+
+  it("lists a Jira ticket and gives its board card no drag affordance", () => {
+    localStorage.setItem("astryn.issues-view", JSON.stringify({ viewMode: "board", groupBy: "status" }));
+    state.trackers = ["linear", "jira"];
+    state.tasks = [linearTask, jiraTask];
+    state.statuses = [
+      { id: "lin_todo", name: "Todo", type: "unstarted", color: "#999999", teamId: "team1" },
+      { id: "jr_3", name: "Doing", type: "started", color: "#f2c94c", teamId: "jr_10" },
+    ];
+    render(<IssuesView />);
+    expect(screen.getByText("Jira ticket")).toBeTruthy();
+    expect(dnd.disabled.jr_1).toBe(true);
+    expect(dnd.disabled.lin1).toBe(false);
+  });
+
+  it("offers Jira as a source of its own", () => {
+    state.trackers = ["linear", "jira"];
+    state.tasks = [linearTask, jiraTask];
+    render(<IssuesView />);
+    expect(screen.getByText("Jira ticket")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /sources/i }));
+    fireEvent.click(screen.getByText("Jira"));
+    expect(screen.queryByText("Linear issue")).toBeNull();
+    expect(screen.getByText("Jira ticket")).toBeTruthy();
+  });
+});
 
 describe("IssuesView sources", () => {
   it("lists every tracker's tasks in one list by default", () => {

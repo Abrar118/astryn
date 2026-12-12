@@ -26,6 +26,7 @@ pub enum ModuleId {
     Teams,
     Gitlab,
     GoogleCalendar,
+    Jira,
 }
 
 impl ModuleId {
@@ -79,7 +80,7 @@ pub struct ModuleState {
 use Capability as C;
 use ModuleKind as K;
 
-static MANIFEST: [ModuleSpec; 13] = [
+static MANIFEST: [ModuleSpec; 14] = [
     ModuleSpec {
         id: ModuleId::Linear,
         kind: K::Provider,
@@ -162,6 +163,13 @@ static MANIFEST: [ModuleSpec; 13] = [
         id: ModuleId::GoogleCalendar,
         kind: K::Provider,
         provides: &[C::Calendar],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::Jira,
+        kind: K::Provider,
+        provides: &[C::Tracker],
         requires: &[],
         optional: &[],
     },
@@ -313,6 +321,7 @@ pub const CORE_COMMANDS: &[&str] = &[
     "google_sign_in",
     "cancel_google_sign_in",
     "google_sign_out",
+    "get_jira_status",
 ];
 
 /// The module that owns a registered Tauri command, if it is not core.
@@ -469,6 +478,21 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "set_google_calendars"
         | "sync_google_calendar"
         | "list_google_events" => Some(ModuleId::GoogleCalendar),
+        "set_jira_credentials"
+        | "clear_jira_credentials"
+        | "test_jira_connection"
+        | "list_jira_projects"
+        | "set_jira_projects"
+        | "sync_jira"
+        | "list_jira_tasks"
+        | "list_jira_calendar"
+        | "list_jira_unscheduled"
+        | "list_jira_relations"
+        | "list_jira_filter_options"
+        | "list_jira_statuses"
+        | "list_jira_users"
+        | "get_jira_me"
+        | "get_jira_issue_detail" => Some(ModuleId::Jira),
         _ => None,
     }
 }
@@ -522,6 +546,7 @@ mod tests {
             ("bitbucket.rs", include_str!("../commands/bitbucket.rs")),
             ("gitlab.rs", include_str!("../commands/gitlab.rs")),
             ("google.rs", include_str!("../commands/google.rs")),
+            ("jira.rs", include_str!("../commands/jira.rs")),
         ] {
             let src = src.replace("\r\n", "\n");
             for chunk in src.split("#[tauri::command]").skip(1) {
@@ -642,6 +667,15 @@ mod tests {
         assert!(!has_capability(Capability::Tracker, &on));
         assert!(is_active(ModuleId::GoogleCalendar, &on));
         assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleCalendar));
+    }
+
+    #[test]
+    fn jira_is_a_tracker_provider_and_not_a_legacy_default() {
+        assert_eq!(serde_json::to_string(&ModuleId::Jira).unwrap(), "\"jira\"");
+        let on = set(&[ModuleId::Jira, ModuleId::Reports]);
+        assert!(has_capability(Capability::Tracker, &on));
+        assert!(is_active(ModuleId::Reports, &on));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::Jira));
     }
 
     #[tokio::test]
