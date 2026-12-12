@@ -45,12 +45,12 @@ pub struct BgeEmbedder {
 }
 
 /// How many CPU threads embedding may use: half the cores, at least one.
-fn cpu_threads() -> usize {
+pub(crate) fn cpu_threads() -> usize {
     (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).max(1)
 }
 
 /// The GPU if there is a usable one (Apple Metal), else the CPU. `true` = GPU.
-fn pick_device() -> (Device, bool) {
+pub(crate) fn pick_device() -> (Device, bool) {
     #[cfg(target_os = "macos")]
     if let Ok(d) = Device::new_metal(0) {
         return (d, true);

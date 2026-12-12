@@ -1,25 +1,34 @@
-//! Report-generator commands: LLM endpoint config (base URL + model in the
-//! settings table, optional API key in the keychain) and report generation.
-//! The endpoint URL/model aren't secrets; the API key never returns to TS.
+//! Report-generator commands: AI provider config (provider, base URL and model
+//! in the settings table, optional API key in the keychain), the per-kind
+//! section choice, and report generation. The URL/model aren't secrets; the API
+//! key never returns to TS.
 
 use serde::Serialize;
 use sqlx::SqlitePool;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::{AppState, CmdError, LLM_API_KEY_ACCOUNT};
 use crate::db;
-use crate::generators::facts::{self, WindowArgs};
-use crate::generators::llm::{ChatRequest, LlmClient, LlmError};
+use crate::generators::facts::{self, FactScope, ReportKind, WindowArgs};
+use crate::generators::llm::{self, ChatRequest, LlmClient, LlmError};
+use crate::generators::presets::{self, PresetInfo, Probe};
+use crate::generators::sections::{self, SectionInfo};
+use crate::local_llm::{self, LocalLlm};
+use crate::modules::ModuleId;
 use crate::secrets::SecretStore;
 
 pub(crate) const LLM_BASE_URL_KEY: &str = "llm_base_url";
 pub(crate) const LLM_MODEL_KEY: &str = "llm_model";
+pub(crate) const LLM_PROVIDER_KEY: &str = "llm_provider";
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmConfig {
+    /// A preset id, `custom`, or `local` (see `generators::presets`).
+    pub provider: String,
+    /// Empty for the on-device model.
     pub base_url: String,
     pub model: String,
     pub has_api_key: bool,
@@ -56,6 +65,14 @@ async fn secret_get(
         .map_err(|_| CmdError::SecretStore)
 }
 
+async fn secret_delete(store: &Arc<dyn SecretStore>) -> Result<(), CmdError> {
+    let s = store.clone();
+    tokio::task::spawn_blocking(move || s.delete(LLM_API_KEY_ACCOUNT))
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .map_err(|_| CmdError::SecretStore)
+}
+
 /// Empty-string settings count as unset (settings rows are never deleted).
 async fn load_setting_nonempty(pool: &SqlitePool, key: &str) -> Result<Option<String>, CmdError> {
     Ok(db::load_setting(pool, key)
@@ -64,10 +81,35 @@ async fn load_setting_nonempty(pool: &SqlitePool, key: &str) -> Result<Option<St
         .filter(|v| !v.trim().is_empty()))
 }
 
+/// The saved provider: the stored id, or `custom` for a config saved before
+/// providers existed (a base URL with no provider), or None when unconfigured.
+async fn current_provider(pool: &SqlitePool) -> Result<Option<String>, CmdError> {
+    let stored = load_setting_nonempty(pool, LLM_PROVIDER_KEY)
+        .await?
+        .filter(|p| presets::is_known(p));
+    if stored.is_some() {
+        return Ok(stored);
+    }
+    Ok(load_setting_nonempty(pool, LLM_BASE_URL_KEY)
+        .await?
+        .map(|_| presets::CUSTOM.to_string()))
+}
+
 pub async fn get_llm_config_logic(
     store: Arc<dyn SecretStore>,
     pool: &SqlitePool,
 ) -> Result<Option<LlmConfig>, CmdError> {
+    let Some(provider) = current_provider(pool).await? else {
+        return Ok(None);
+    };
+    if provider == presets::LOCAL {
+        return Ok(Some(LlmConfig {
+            provider,
+            base_url: String::new(),
+            model: local_llm::MODEL_ID.to_string(),
+            has_api_key: false,
+        }));
+    }
     let Some(base_url) = load_setting_nonempty(pool, LLM_BASE_URL_KEY).await? else {
         return Ok(None);
     };
@@ -76,44 +118,75 @@ pub async fn get_llm_config_logic(
         .unwrap_or_default();
     let has_api_key = secret_get(&store, LLM_API_KEY_ACCOUNT).await?.is_some();
     Ok(Some(LlmConfig {
+        provider,
         base_url,
         model,
         has_api_key,
     }))
 }
 
-/// Save endpoint + model; `api_key: Some(key)` also stores the key (pasted
-/// once, never echoed back), `None` leaves any stored key untouched.
+/// Save provider + endpoint + model; `api_key: Some(key)` also stores the key
+/// (pasted once, never echoed back), `None` leaves a stored key untouched —
+/// unless the provider changed, when the old key is dropped so it can never be
+/// sent to a different service. The on-device provider needs no URL or key,
+/// only the downloaded model (`local_present`).
 pub async fn set_llm_config_logic(
     store: Arc<dyn SecretStore>,
     pool: &SqlitePool,
+    provider: String,
     base_url: String,
     model: String,
     api_key: Option<String>,
+    local_present: bool,
 ) -> Result<LlmConfig, CmdError> {
-    let base_url = base_url.trim().to_string();
-    let model = model.trim().to_string();
-    if model.is_empty() || !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+    if !presets::is_known(&provider) {
         return Err(CmdError::InvalidInput);
     }
-    db::save_setting(pool, LLM_BASE_URL_KEY, &base_url)
-        .await
-        .map_err(|_| CmdError::Internal)?;
-    db::save_setting(pool, LLM_MODEL_KEY, &model)
-        .await
-        .map_err(|_| CmdError::Internal)?;
-    if let Some(key) = api_key
-        .map(|k| k.trim().to_string())
-        .filter(|k| !k.is_empty())
-    {
-        let s = store.clone();
-        tokio::task::spawn_blocking(move || s.set(LLM_API_KEY_ACCOUNT, &key))
+    let local = provider == presets::LOCAL;
+    let (base_url, model) = if local {
+        if !local_present {
+            return Err(CmdError::InvalidInput);
+        }
+        (String::new(), local_llm::MODEL_ID.to_string())
+    } else {
+        let base_url = base_url.trim().to_string();
+        let model = model.trim().to_string();
+        if model.is_empty()
+            || !(base_url.starts_with("http://") || base_url.starts_with("https://"))
+        {
+            return Err(CmdError::InvalidInput);
+        }
+        (base_url, model)
+    };
+    let previous = current_provider(pool).await?;
+    for (key, value) in [
+        (LLM_PROVIDER_KEY, &provider),
+        (LLM_BASE_URL_KEY, &base_url),
+        (LLM_MODEL_KEY, &model),
+    ] {
+        db::save_setting(pool, key, value)
             .await
-            .map_err(|_| CmdError::Internal)?
-            .map_err(|_| CmdError::SecretStore)?;
+            .map_err(|_| CmdError::Internal)?;
+    }
+    let new_key = api_key
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty() && !local);
+    match new_key {
+        Some(key) => {
+            let s = store.clone();
+            tokio::task::spawn_blocking(move || s.set(LLM_API_KEY_ACCOUNT, &key))
+                .await
+                .map_err(|_| CmdError::Internal)?
+                .map_err(|_| CmdError::SecretStore)?;
+        }
+        None if local || previous.as_deref() != Some(provider.as_str()) => {
+            secret_delete(&store).await?
+        }
+        None => {}
     }
     let has_api_key = secret_get(&store, LLM_API_KEY_ACCOUNT).await?.is_some();
     Ok(LlmConfig {
+        provider,
         base_url,
         model,
         has_api_key,
@@ -124,18 +197,12 @@ pub async fn clear_llm_config_logic(
     store: Arc<dyn SecretStore>,
     pool: &SqlitePool,
 ) -> Result<(), CmdError> {
-    db::save_setting(pool, LLM_BASE_URL_KEY, "")
-        .await
-        .map_err(|_| CmdError::Internal)?;
-    db::save_setting(pool, LLM_MODEL_KEY, "")
-        .await
-        .map_err(|_| CmdError::Internal)?;
-    let s = store.clone();
-    tokio::task::spawn_blocking(move || s.delete(LLM_API_KEY_ACCOUNT))
-        .await
-        .map_err(|_| CmdError::Internal)?
-        .map_err(|_| CmdError::SecretStore)?;
-    Ok(())
+    for key in [LLM_PROVIDER_KEY, LLM_BASE_URL_KEY, LLM_MODEL_KEY] {
+        db::save_setting(pool, key, "")
+            .await
+            .map_err(|_| CmdError::Internal)?;
+    }
+    secret_delete(&store).await
 }
 
 fn llm_error_text(e: LlmError) -> String {
@@ -144,7 +211,16 @@ fn llm_error_text(e: LlmError) -> String {
         LlmError::Api => "The AI endpoint rejected the request.".to_string(),
         LlmError::Malformed => "The AI endpoint returned an unexpected response.".to_string(),
         LlmError::Canceled => "Superseded by a newer generation.".to_string(),
+        LlmError::LocalModel => {
+            "The on-device model couldn't run. Download it again in Settings.".to_string()
+        }
     }
+}
+
+/// The provider picker list (static; nothing here is secret).
+#[tauri::command]
+pub fn get_llm_presets() -> Vec<PresetInfo> {
+    presets::list()
 }
 
 #[tauri::command]
@@ -155,6 +231,8 @@ pub async fn get_llm_config(state: State<'_, AppState>) -> Result<Option<LlmConf
 #[tauri::command]
 pub async fn set_llm_config(
     state: State<'_, AppState>,
+    local: State<'_, Arc<LocalLlm>>,
+    provider: String,
     base_url: String,
     model: String,
     api_key: Option<String>,
@@ -163,9 +241,11 @@ pub async fn set_llm_config(
     set_llm_config_logic(
         state.secret_store.clone(),
         &state.pool,
+        provider,
         base_url,
         model,
         api_key,
+        local.model_present(),
     )
     .await
 }
@@ -176,34 +256,95 @@ pub async fn clear_llm_config(state: State<'_, AppState>) -> Result<(), CmdError
     clear_llm_config_logic(state.secret_store.clone(), &state.pool).await
 }
 
-/// Settings "Test" probe: hit `{base}/v1/models`, return the model ids.
+/// Settings "Test" probe: the provider's models list where it has one, else a
+/// 1-token chat call. Returns the model ids found (none for a chat probe).
 #[tauri::command]
-pub async fn test_llm_connection(state: State<'_, AppState>) -> Result<Vec<String>, CmdError> {
+pub async fn test_llm_connection(
+    state: State<'_, AppState>,
+    local: State<'_, Arc<LocalLlm>>,
+) -> Result<Vec<String>, CmdError> {
     state.require(crate::modules::ModuleId::Llm)?;
     let cfg = get_llm_config_logic(state.secret_store.clone(), &state.pool)
         .await?
         .ok_or(CmdError::LlmNotConfigured)?;
+    if cfg.provider == presets::LOCAL {
+        return if local.model_present() {
+            Ok(vec![cfg.model])
+        } else {
+            Err(CmdError::LlmNotConfigured)
+        };
+    }
     let api_key = secret_get(&state.secret_store, LLM_API_KEY_ACCOUNT).await?;
     let client = LlmClient::new().map_err(|_| CmdError::Internal)?;
-    client
-        .list_models(&cfg.base_url, api_key.as_deref())
+    let probed = match presets::probe(&cfg.provider) {
+        Probe::Models => {
+            client
+                .list_models(
+                    &llm::models_url_for(&cfg.provider, &cfg.base_url),
+                    api_key.as_deref(),
+                )
+                .await
+        }
+        Probe::Chat => client
+            .ping_chat(
+                &llm::chat_url(&cfg.provider, &cfg.base_url),
+                api_key.as_deref(),
+                &cfg.model,
+            )
+            .await
+            .map(|()| Vec::new()),
+    };
+    probed.map_err(|e| match e {
+        LlmError::Network => CmdError::Network,
+        _ => CmdError::LlmApi,
+    })
+}
+
+/// The sections on offer for `kind` (those whose modules are active) and
+/// which of them are chosen.
+#[tauri::command]
+pub async fn get_report_sections(
+    state: State<'_, AppState>,
+    kind: ReportKind,
+) -> Result<Vec<SectionInfo>, CmdError> {
+    state.require(crate::modules::ModuleId::Reports)?;
+    let enabled = state.modules_read().enabled.clone();
+    sections::list_info(&state.pool, kind, &enabled)
         .await
-        .map_err(|e| match e {
-            LlmError::Network => CmdError::Network,
-            _ => CmdError::LlmApi,
-        })
+        .map_err(|_| CmdError::Internal)
 }
 
-/// Assemble facts from the cache, then (when an endpoint is configured) stream
-/// the LLM's prose to the UI as `report:token` events. The facts always come
-/// back even if the LLM pass fails — the report degrades, never errors away.
-/// The fact sheet's PR facts come from `github_prs`, so they need the GitHub
-/// module itself active — not just any `code-host` provider (Bitbucket PRs are
-/// not part of reports yet, and a disabled GitHub keeps its cache).
-fn include_github_prs(enabled: &std::collections::BTreeSet<crate::modules::ModuleId>) -> bool {
-    crate::modules::is_active(crate::modules::ModuleId::Github, enabled)
+#[tauri::command]
+pub async fn set_report_sections(
+    state: State<'_, AppState>,
+    kind: ReportKind,
+    ids: Vec<String>,
+) -> Result<Vec<SectionInfo>, CmdError> {
+    state.require(crate::modules::ModuleId::Reports)?;
+    let enabled = state.modules_read().enabled.clone();
+    sections::save_selection(&state.pool, kind, &ids, &enabled)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    sections::list_info(&state.pool, kind, &enabled)
+        .await
+        .map_err(|_| CmdError::Internal)
 }
 
+/// Stop generation `gen_id` (the model is dropped as soon as it notices).
+/// Does nothing if a newer generation already took over.
+#[tauri::command]
+pub async fn cancel_report(state: State<'_, AppState>, gen_id: u64) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Reports)?;
+    let _ = state
+        .llm_generation
+        .compare_exchange(gen_id, 0, Ordering::SeqCst, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Assemble facts from the cache (only the sections the user chose, from every
+/// active tracker and code host), then (when AI is configured) stream the
+/// prose to the UI as `report:token` events. The facts always come back even
+/// if the AI pass fails — the report degrades, never errors away.
 #[tauri::command]
 pub async fn generate_report(
     app: AppHandle,
@@ -212,10 +353,21 @@ pub async fn generate_report(
     gen_id: u64,
 ) -> Result<ReportResult, CmdError> {
     state.require(crate::modules::ModuleId::Reports)?;
+    // Claim the generation slot first: any newer generate_report supersedes us,
+    // and cancel_report can stop us even while facts are being assembled.
+    state.llm_generation.store(gen_id, Ordering::SeqCst);
+
+    let enabled = state.modules_read().enabled.clone();
+    let chosen = sections::load_selected(&state.pool, args.kind, &enabled)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    if chosen.is_empty() {
+        return Err(CmdError::InvalidInput);
+    }
     // One fact source per active tracker; Linear needs its cached viewer.
     let mut sources = Vec::new();
     let mut viewer_name = None;
-    if state.module_active(crate::modules::ModuleId::Linear) {
+    if state.module_active(ModuleId::Linear) {
         if let Some((viewer_id, name)) = db::load_me(&state.pool)
             .await
             .map_err(|_| CmdError::Internal)?
@@ -224,23 +376,28 @@ pub async fn generate_report(
             viewer_name = Some(name);
         }
     }
-    if state.module_active(crate::modules::ModuleId::LocalTasks) {
+    if state.module_active(ModuleId::LocalTasks) {
         sources.push(facts::FactSource::LocalTasks);
     }
     if sources.is_empty() {
         return Err(CmdError::NotConfigured);
     }
     let viewer_name = viewer_name.unwrap_or_else(|| "Me".to_string());
-    let include_code_host = include_github_prs(&state.modules_read().enabled);
-    let f = facts::assemble(&state.pool, &sources, &viewer_name, args, include_code_host)
-        .await
-        .map_err(|_| CmdError::Internal)?;
+    let f = facts::assemble(
+        &state.pool,
+        FactScope {
+            sources: &sources,
+            pr_tables: &sections::pr_tables(&enabled),
+            sections: chosen,
+        },
+        &viewer_name,
+        args,
+    )
+    .await
+    .map_err(|_| CmdError::Internal)?;
     let fact_sheet = facts::render_fact_sheet(&f);
 
-    // Claim the generation slot: any newer generate_report supersedes us.
-    state.llm_generation.store(gen_id, Ordering::SeqCst);
-
-    let cfg = if state.module_active(crate::modules::ModuleId::Llm) {
+    let cfg = if state.module_active(ModuleId::Llm) {
         get_llm_config_logic(state.secret_store.clone(), &state.pool).await?
     } else {
         None
@@ -253,32 +410,59 @@ pub async fn generate_report(
             model: None,
         });
     };
-    let api_key = secret_get(&state.secret_store, LLM_API_KEY_ACCOUNT).await?;
     let (system, user) = facts::build_prompt(&f, &fact_sheet);
 
-    let client = LlmClient::new().map_err(|_| CmdError::Internal)?;
-    let generation = &state.llm_generation;
-    let result = client
-        .stream_chat(
-            ChatRequest {
-                base_url: &cfg.base_url,
-                api_key: api_key.as_deref(),
-                model: &cfg.model,
-                system: &system,
-                user: &user,
-            },
-            || generation.load(Ordering::SeqCst) == gen_id,
-            |token| {
-                let _ = app.emit(
-                    "report:token",
-                    TokenEvent {
-                        gen_id,
-                        token: token.to_string(),
-                    },
-                );
-            },
-        )
-        .await;
+    let result = if cfg.provider == presets::LOCAL {
+        // Loaded for this report only; dropped the moment it ends or is cancelled.
+        let (alive, sink) = (app.clone(), app.clone());
+        app.state::<Arc<LocalLlm>>()
+            .generate(
+                system,
+                user,
+                move || {
+                    alive
+                        .state::<AppState>()
+                        .llm_generation
+                        .load(Ordering::SeqCst)
+                        == gen_id
+                },
+                move |token| {
+                    let _ = sink.emit(
+                        "report:token",
+                        TokenEvent {
+                            gen_id,
+                            token: token.to_string(),
+                        },
+                    );
+                },
+            )
+            .await
+    } else {
+        let api_key = secret_get(&state.secret_store, LLM_API_KEY_ACCOUNT).await?;
+        let client = LlmClient::new().map_err(|_| CmdError::Internal)?;
+        let generation = &state.llm_generation;
+        client
+            .stream_chat(
+                ChatRequest {
+                    chat_url: &llm::chat_url(&cfg.provider, &cfg.base_url),
+                    api_key: api_key.as_deref(),
+                    model: &cfg.model,
+                    system: &system,
+                    user: &user,
+                },
+                || generation.load(Ordering::SeqCst) == gen_id,
+                |token| {
+                    let _ = app.emit(
+                        "report:token",
+                        TokenEvent {
+                            gen_id,
+                            token: token.to_string(),
+                        },
+                    );
+                },
+            )
+            .await
+    };
 
     let (llm_text, llm_error) = match result {
         Ok(text) => (Some(text), None),
@@ -318,9 +502,11 @@ mod tests {
         let saved = set_llm_config_logic(
             store.clone(),
             &pool,
+            "custom".into(),
             "http://localhost:11434".into(),
             "phi4-mini-reasoning:latest".into(),
             None,
+            false,
         )
         .await
         .unwrap();
@@ -337,9 +523,11 @@ mod tests {
         let saved = set_llm_config_logic(
             store.clone(),
             &pool,
+            "custom".into(),
             "https://api.openai.com".into(),
             "gpt-4o-mini".into(),
             Some("sk-secret".into()),
+            false,
         )
         .await
         .unwrap();
@@ -348,9 +536,11 @@ mod tests {
         let saved = set_llm_config_logic(
             store.clone(),
             &pool,
+            "custom".into(),
             "https://api.openai.com".into(),
             "gpt-4o-mini".into(),
             None,
+            false,
         )
         .await
         .unwrap();
@@ -366,8 +556,16 @@ mod tests {
             ("http://ok", ""),        // empty model
             ("", "m"),
         ] {
-            let r =
-                set_llm_config_logic(store.clone(), &pool, url.into(), model.into(), None).await;
+            let r = set_llm_config_logic(
+                store.clone(),
+                &pool,
+                "custom".into(),
+                url.into(),
+                model.into(),
+                None,
+                false,
+            )
+            .await;
             assert!(matches!(r, Err(CmdError::InvalidInput)), "{url} {model}");
         }
         assert_eq!(get_llm_config_logic(store, &pool).await.unwrap(), None);
@@ -380,9 +578,11 @@ mod tests {
         set_llm_config_logic(
             store.clone(),
             &pool,
+            "custom".into(),
             "http://localhost:11434".into(),
             "phi4".into(),
             Some("k".into()),
+            false,
         )
         .await
         .unwrap();
@@ -395,20 +595,68 @@ mod tests {
         assert!(store.get(LLM_API_KEY_ACCOUNT).unwrap().is_none());
     }
 
-    #[test]
-    fn report_pr_facts_need_an_active_github_module() {
-        use crate::modules::ModuleId;
-        let set = |ids: &[ModuleId]| ids.iter().copied().collect();
-        // Bitbucket provides `code-host` too, but reports read only github_prs.
-        assert!(!include_github_prs(&set(&[
-            ModuleId::Reports,
-            ModuleId::Linear,
-            ModuleId::Bitbucket
-        ])));
-        assert!(include_github_prs(&set(&[
-            ModuleId::Reports,
-            ModuleId::Linear,
-            ModuleId::Github
-        ])));
+    #[tokio::test]
+    async fn switching_provider_drops_the_old_key_but_resaving_keeps_it() {
+        let (_d, pool) = pool().await;
+        let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
+        let save = |provider: &str, key: Option<&str>| {
+            set_llm_config_logic(
+                store.clone(),
+                &pool,
+                provider.into(),
+                "https://example.test/v1".into(),
+                "m".into(),
+                key.map(Into::into),
+                false,
+            )
+        };
+        assert!(save("openai", Some("sk-openai")).await.unwrap().has_api_key);
+        // Same provider, no key typed: the stored key stays.
+        assert!(save("openai", None).await.unwrap().has_api_key);
+        // Another provider with no key typed must not inherit the OpenAI key.
+        let deepseek = save("deepseek", None).await.unwrap();
+        assert_eq!(deepseek.provider, "deepseek");
+        assert!(!deepseek.has_api_key);
+        assert!(store.get(LLM_API_KEY_ACCOUNT).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn local_provider_needs_the_model_and_has_no_url_or_key() {
+        let (_d, pool) = pool().await;
+        let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
+        let save = |present: bool| {
+            set_llm_config_logic(
+                store.clone(),
+                &pool,
+                "local".into(),
+                "ignored".into(),
+                "ignored".into(),
+                Some("ignored".into()),
+                present,
+            )
+        };
+        assert!(matches!(save(false).await, Err(CmdError::InvalidInput)));
+        let cfg = save(true).await.unwrap();
+        assert_eq!(cfg.base_url, "");
+        assert_eq!(cfg.model, local_llm::MODEL_ID);
+        assert!(!cfg.has_api_key);
+        assert_eq!(
+            get_llm_config_logic(store.clone(), &pool).await.unwrap(),
+            Some(cfg)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_config_saved_before_providers_existed_reads_as_custom() {
+        let (_d, pool) = pool().await;
+        let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
+        db::save_setting(&pool, LLM_BASE_URL_KEY, "http://localhost:11434")
+            .await
+            .unwrap();
+        db::save_setting(&pool, LLM_MODEL_KEY, "phi4")
+            .await
+            .unwrap();
+        let cfg = get_llm_config_logic(store, &pool).await.unwrap().unwrap();
+        assert_eq!(cfg.provider, "custom");
     }
 }

@@ -8,6 +8,8 @@
 
 use sqlx::SqlitePool;
 
+use super::sections::SectionDef;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReportKind {
@@ -70,6 +72,8 @@ pub struct ReportFacts {
     pub new_this_week: Vec<FactIssue>,
     pub merged_prs: Vec<FactPr>,
     pub open_prs: Vec<FactPr>,
+    /// The sections the user chose, in fact-sheet order; only these render.
+    pub sections: Vec<&'static SectionDef>,
 }
 
 const ISSUE_COLS: &str = "identifier, title, state_name, project_name, due_date";
@@ -106,45 +110,71 @@ impl TaskFacts {
     }
 }
 
-pub async fn assemble(
-    pool: &SqlitePool,
-    sources: &[FactSource],
-    viewer_name: &str,
-    window: WindowArgs,
-    include_code_host: bool,
-) -> Result<ReportFacts, sqlx::Error> {
-    let mut tasks = TaskFacts::default();
-    for source in sources {
-        let part = match source {
-            FactSource::Linear { viewer_id } => linear_facts(pool, viewer_id, &window).await?,
-            FactSource::LocalTasks => local_facts(pool, &window).await?,
-        };
-        tasks.extend(part);
+/// What one report draws on: the active trackers and code hosts, and the
+/// sections the user chose. Only chosen sections are loaded and rendered.
+pub struct FactScope<'a> {
+    pub sources: &'a [FactSource],
+    /// PR cache tables of the active code hosts (`github_prs`, …).
+    pub pr_tables: &'a [&'static str],
+    pub sections: Vec<&'static SectionDef>,
+}
+
+impl FactScope<'_> {
+    fn wants(&self, prefix: &str) -> bool {
+        self.sections.iter().any(|s| s.id.starts_with(prefix))
     }
 
-    const PR_COLS: &str = "repo, number, title, draft, ci_status, review_decision";
-    let merged_prs: Vec<FactPr> = if include_code_host {
-        sqlx::query_as(&format!(
-            "SELECT {PR_COLS} FROM github_prs
-         WHERE bucket = 'merged' AND merged_at >= ?1
-         ORDER BY merged_at"
-        ))
-        .bind(&window.since)
-        .fetch_all(pool)
-        .await?
-    } else {
-        Vec::new()
-    };
+    fn has(&self, id: &str) -> bool {
+        self.sections.iter().any(|s| s.id == id)
+    }
+}
 
-    let open_prs: Vec<FactPr> = if include_code_host {
-        sqlx::query_as(&format!(
-            "SELECT {PR_COLS} FROM github_prs WHERE bucket = 'mine' ORDER BY updated_at DESC"
-        ))
-        .fetch_all(pool)
-        .await?
-    } else {
-        Vec::new()
-    };
+pub async fn assemble(
+    pool: &SqlitePool,
+    scope: FactScope<'_>,
+    viewer_name: &str,
+    window: WindowArgs,
+) -> Result<ReportFacts, sqlx::Error> {
+    let mut tasks = TaskFacts::default();
+    if scope.wants("tasks.") {
+        for source in scope.sources {
+            let part = match source {
+                FactSource::Linear { viewer_id } => linear_facts(pool, viewer_id, &window).await?,
+                FactSource::LocalTasks => local_facts(pool, &window).await?,
+            };
+            tasks.extend(part);
+        }
+    }
+
+    // GitHub, Bitbucket and GitLab caches share their columns; 'merged' is the
+    // GitHub bucket for merged PRs, the others stamp `merged_at` on 'mine' rows.
+    const PR_COLS: &str = "repo, number, title, draft, ci_status, review_decision";
+    let mut merged_prs: Vec<FactPr> = Vec::new();
+    let mut open_prs: Vec<FactPr> = Vec::new();
+    for table in scope.pr_tables {
+        if scope.has("prs.merged") {
+            merged_prs.extend(
+                sqlx::query_as::<_, FactPr>(&format!(
+                    "SELECT {PR_COLS} FROM {table}
+                     WHERE bucket IN ('merged', 'mine') AND merged_at >= ?1
+                     GROUP BY id ORDER BY merged_at"
+                ))
+                .bind(&window.since)
+                .fetch_all(pool)
+                .await?,
+            );
+        }
+        if scope.has("prs.open") {
+            open_prs.extend(
+                sqlx::query_as::<_, FactPr>(&format!(
+                    "SELECT {PR_COLS} FROM {table}
+                     WHERE bucket = 'mine' AND merged_at IS NULL ORDER BY updated_at DESC"
+                ))
+                .fetch_all(pool)
+                .await?,
+            );
+        }
+    }
 
     Ok(ReportFacts {
         window,
@@ -156,6 +186,7 @@ pub async fn assemble(
         new_this_week: tasks.new_this_week,
         merged_prs,
         open_prs,
+        sections: scope.sections,
     })
 }
 
@@ -390,7 +421,7 @@ async fn blocked_issues(
 
 // ---- Rendering ----
 
-fn issue_line(i: &FactIssue) -> String {
+pub(super) fn issue_line(i: &FactIssue) -> String {
     let mut s = format!("- {} — {}", i.identifier, i.title);
     if let Some(p) = &i.project_name {
         s.push_str(&format!(" [{p}]"));
@@ -398,7 +429,7 @@ fn issue_line(i: &FactIssue) -> String {
     s
 }
 
-fn pr_line(p: &FactPr, merged: bool) -> String {
+pub(super) fn pr_line(p: &FactPr, merged: bool) -> String {
     let title = p.title.as_deref().unwrap_or("(untitled)");
     let mut s = format!("- {}#{} — {}", p.repo, p.number, title);
     if merged {
@@ -452,56 +483,8 @@ pub fn render_fact_sheet(f: &ReportFacts) -> String {
         ),
     };
 
-    let completed_heading = match w.kind {
-        ReportKind::Daily => format!("Done since {}", w.since_label),
-        ReportKind::Weekly => "Completed this week".to_string(),
-    };
-    let mut completed: Vec<String> = f.completed.iter().map(issue_line).collect();
-    completed.extend(f.merged_prs.iter().map(|p| pr_line(p, true)));
-    section(&mut out, &completed_heading, completed);
-
-    section(
-        &mut out,
-        "In progress",
-        f.in_progress.iter().map(issue_line).collect(),
-    );
-
-    if w.kind == ReportKind::Daily {
-        section(
-            &mut out,
-            "Due today",
-            f.due_today.iter().map(issue_line).collect(),
-        );
-    }
-    if w.kind == ReportKind::Weekly {
-        section(
-            &mut out,
-            "New this week",
-            f.new_this_week.iter().map(issue_line).collect(),
-        );
-    }
-
-    section(
-        &mut out,
-        "Blocked",
-        f.blocked
-            .iter()
-            .map(|b| {
-                format!(
-                    "{} — blocked by {}",
-                    issue_line(&b.issue),
-                    b.blockers.join(", ")
-                )
-            })
-            .collect(),
-    );
-
-    if !f.open_prs.is_empty() {
-        section(
-            &mut out,
-            "Open PRs",
-            f.open_prs.iter().map(|p| pr_line(p, false)).collect(),
-        );
+    for def in &f.sections {
+        section(&mut out, &(def.heading)(w), (def.lines)(f));
     }
     out
 }
@@ -509,27 +492,25 @@ pub fn render_fact_sheet(f: &ReportFacts) -> String {
 /// (system, user) messages for the LLM. The model only rewrites the facts into
 /// prose — bucketing already happened here, which keeps small local models honest.
 pub fn build_prompt(f: &ReportFacts, fact_sheet: &str) -> (String, String) {
-    let system = match f.window.kind {
-        ReportKind::Daily => format!(
-            "You write a software engineer's daily scrum update. Write in first person as {name}. \
-             Use ONLY the facts provided — never invent tasks, issues, numbers, or details. \
-             Output plain Markdown with exactly three sections: '**Since {label}**', '**Today**', '**Blockers**'. \
-             Short bullet points; keep issue ids (like AST-12) and PR references. \
-             If a section has nothing, write '- Nothing to report.' \
-             No preamble, no sign-off, no commentary.",
-            name = f.viewer_name,
-            label = f.window.since_label,
-        ),
-        ReportKind::Weekly => format!(
-            "You write a software engineer's weekly review. Write in first person as {name}. \
-             Use ONLY the facts provided — never invent tasks, issues, numbers, or details. \
-             Output plain Markdown with exactly four sections: '**Completed**', '**In progress**', '**New this week**', '**Blockers**'. \
-             Short bullet points; keep issue ids (like AST-12) and PR references. \
-             Fold merged PRs into '**Completed**'. If a section has nothing, write '- Nothing to report.' \
-             No preamble, no sign-off, no commentary.",
-            name = f.viewer_name,
-        ),
+    let what = match f.window.kind {
+        ReportKind::Daily => "daily scrum update",
+        ReportKind::Weekly => "weekly review",
     };
+    let headings = f
+        .sections
+        .iter()
+        .map(|s| format!("'**{}**'", (s.heading)(&f.window)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let system = format!(
+        "You write a software engineer's {what}. Write in first person as {name}. \
+         Use ONLY the facts provided — never invent tasks, issues, numbers, or details. \
+         Output plain Markdown with exactly these sections, in this order, one for each section of the facts: {headings}. \
+         Short bullet points; keep issue ids (like AST-12) and PR references. \
+         If a section has nothing, write '- Nothing to report.' \
+         No preamble, no sign-off, no commentary.",
+        name = f.viewer_name,
+    );
     (system, format!("Facts:\n\n{fact_sheet}"))
 }
 
@@ -596,6 +577,20 @@ mod tests {
         tx.commit().await.unwrap();
     }
 
+    /// Every section on offer for `kind` with all three code hosts active;
+    /// `prs` picks whether any PR cache is read at all.
+    fn scope<'a>(sources: &'a [FactSource], prs: bool, kind: ReportKind) -> FactScope<'a> {
+        use crate::modules::ModuleId::*;
+        let enabled = [Reports, Linear, LocalTasks, Github, Bitbucket, Gitlab]
+            .into_iter()
+            .collect();
+        FactScope {
+            sources,
+            pr_tables: if prs { &["github_prs"] } else { &[] },
+            sections: crate::generators::sections::selected(kind, None, &enabled),
+        }
+    }
+
     fn linear(viewer_id: &str) -> Vec<FactSource> {
         vec![FactSource::Linear {
             viewer_id: viewer_id.into(),
@@ -643,10 +638,9 @@ mod tests {
 
         let f = assemble(
             &pool,
-            &[FactSource::LocalTasks],
+            scope(&[FactSource::LocalTasks], false, ReportKind::Daily),
             "Me",
             daily_window(),
-            false,
         )
         .await
         .unwrap();
@@ -662,14 +656,24 @@ mod tests {
         let mut started = rec("1", "started");
         started.priority = 1;
         insert(&pool, &started).await;
-        let f = assemble(&pool, &[], "Abrar", daily_window(), true)
-            .await
-            .unwrap();
+        let f = assemble(
+            &pool,
+            scope(&[], true, ReportKind::Daily),
+            "Abrar",
+            daily_window(),
+        )
+        .await
+        .unwrap();
         assert!(f.in_progress.is_empty());
         assert!(f.completed.is_empty());
-        let with = assemble(&pool, &linear("me"), "Abrar", daily_window(), true)
-            .await
-            .unwrap();
+        let with = assemble(
+            &pool,
+            scope(&linear("me"), true, ReportKind::Daily),
+            "Abrar",
+            daily_window(),
+        )
+        .await
+        .unwrap();
         assert_eq!(with.in_progress.len(), 1);
     }
 
@@ -709,9 +713,14 @@ mod tests {
         wip.due_date = Some("2026-07-26".into());
         insert(&pool, &wip).await;
 
-        let f = assemble(&pool, &linear("me"), "Abrar", daily_window(), true)
-            .await
-            .unwrap();
+        let f = assemble(
+            &pool,
+            scope(&linear("me"), true, ReportKind::Daily),
+            "Abrar",
+            daily_window(),
+        )
+        .await
+        .unwrap();
         let ids: Vec<&str> = f.completed.iter().map(|i| i.identifier.as_str()).collect();
         assert_eq!(ids, vec!["AST-1", "AST-3"]);
         assert_eq!(f.in_progress.len(), 1);
@@ -755,9 +764,14 @@ mod tests {
         )
         .await;
 
-        let f = assemble(&pool, &linear("me"), "Abrar", daily_window(), true)
-            .await
-            .unwrap();
+        let f = assemble(
+            &pool,
+            scope(&linear("me"), true, ReportKind::Daily),
+            "Abrar",
+            daily_window(),
+        )
+        .await
+        .unwrap();
         assert_eq!(f.blocked.len(), 1);
         assert_eq!(f.blocked[0].issue.identifier, "AST-1");
         assert_eq!(f.blocked[0].blockers, vec!["AST-9 (Auth fix)"]);
@@ -772,9 +786,14 @@ mod tests {
 
         let mut w = daily_window();
         w.kind = ReportKind::Weekly;
-        let f = assemble(&pool, &linear("me"), "Abrar", w, true)
-            .await
-            .unwrap();
+        let f = assemble(
+            &pool,
+            scope(&linear("me"), true, ReportKind::Weekly),
+            "Abrar",
+            w,
+        )
+        .await
+        .unwrap();
         assert_eq!(f.new_this_week[0].identifier, "AST-1");
         assert!(f.due_today.is_empty());
     }
@@ -800,9 +819,14 @@ mod tests {
             .await
             .unwrap();
         }
-        let f = assemble(&pool, &linear("me"), "Abrar", daily_window(), true)
-            .await
-            .unwrap();
+        let f = assemble(
+            &pool,
+            scope(&linear("me"), true, ReportKind::Daily),
+            "Abrar",
+            daily_window(),
+        )
+        .await
+        .unwrap();
         assert_eq!(f.merged_prs.len(), 1);
         assert_eq!(f.merged_prs[0].number, 1);
         assert_eq!(f.open_prs.len(), 1);
@@ -829,14 +853,24 @@ mod tests {
             .await
             .unwrap();
         }
-        let off = assemble(&pool, &linear("me"), "Abrar", daily_window(), false)
-            .await
-            .unwrap();
+        let off = assemble(
+            &pool,
+            scope(&linear("me"), false, ReportKind::Daily),
+            "Abrar",
+            daily_window(),
+        )
+        .await
+        .unwrap();
         assert!(off.merged_prs.is_empty());
         assert!(off.open_prs.is_empty());
-        let on = assemble(&pool, &linear("me"), "Abrar", daily_window(), true)
-            .await
-            .unwrap();
+        let on = assemble(
+            &pool,
+            scope(&linear("me"), true, ReportKind::Daily),
+            "Abrar",
+            daily_window(),
+        )
+        .await
+        .unwrap();
         assert_eq!(on.merged_prs.len(), 1);
         assert_eq!(on.open_prs.len(), 1);
     }
@@ -849,9 +883,14 @@ mod tests {
         done.project_name = Some("Astryn".into());
         insert(&pool, &done).await;
 
-        let f = assemble(&pool, &linear("me"), "Abrar", daily_window(), true)
-            .await
-            .unwrap();
+        let f = assemble(
+            &pool,
+            scope(&linear("me"), true, ReportKind::Daily),
+            "Abrar",
+            daily_window(),
+        )
+        .await
+        .unwrap();
         let sheet = render_fact_sheet(&f);
         assert!(sheet.starts_with("# Daily scrum — Sunday, July 26"));
         assert!(sheet.contains("## Done since Thursday"));
@@ -859,11 +898,88 @@ mod tests {
         assert!(sheet.contains("## In progress\n- Nothing to report."));
         assert!(sheet.contains("## Due today"));
         assert!(sheet.contains("## Blocked"));
-        assert!(!sheet.contains("## Open PRs")); // omitted when empty
+        assert!(sheet.contains("## Merged pull requests\n- Nothing to report."));
+        assert!(sheet.contains("## Open pull requests"));
 
         let (system, user) = build_prompt(&f, &sheet);
         assert!(system.contains("as Abrar"));
-        assert!(system.contains("Since Thursday"));
+        assert!(system.contains("Done since Thursday"));
         assert!(user.contains("AST-1"));
+    }
+
+    #[tokio::test]
+    async fn only_chosen_sections_reach_the_fact_sheet_and_the_prompt() {
+        use crate::generators::sections::selected;
+        use crate::modules::ModuleId::*;
+        let (_d, pool) = pool().await;
+        let mut wip = rec("1", "started");
+        wip.title = "Ship it".into();
+        insert(&pool, &wip).await;
+        let mut done = rec("2", "completed");
+        done.completed_at = Some("2026-07-24T09:00:00.000Z".into());
+        insert(&pool, &done).await;
+
+        let enabled = [Reports, Linear, Github].into_iter().collect();
+        let only_wip = selected(
+            ReportKind::Daily,
+            Some(r#"["tasks.in_progress"]"#),
+            &enabled,
+        );
+        let sources = linear("me");
+        let f = assemble(
+            &pool,
+            FactScope {
+                sources: &sources,
+                pr_tables: &["github_prs"],
+                sections: only_wip,
+            },
+            "Abrar",
+            daily_window(),
+        )
+        .await
+        .unwrap();
+        let sheet = render_fact_sheet(&f);
+        assert!(sheet.contains("## In progress\n- AST-1 — Ship it"));
+        assert!(!sheet.contains("Done since") && !sheet.contains("Blocked"));
+        assert!(!sheet.contains("AST-2"), "unchosen sections aren't loaded");
+
+        let (system, _) = build_prompt(&f, &sheet);
+        assert!(system.contains("'**In progress**'"));
+        assert!(!system.contains("Blocked") && !system.contains("Since Thursday"));
+    }
+
+    #[tokio::test]
+    async fn pull_requests_from_every_active_code_host_are_merged() {
+        use crate::db::code_host::{BITBUCKET, GITHUB, GITLAB};
+        let (_d, pool) = pool().await;
+        for (t, repo) in [
+            (GITHUB.prs, "o/gh"),
+            (BITBUCKET.prs, "w/bb"),
+            (GITLAB.prs, "g/s/gl"),
+        ] {
+            for (id, bucket, merged_at) in [
+                (format!("{repo}#1"), "mine", None),
+                (format!("{repo}#2"), "mine", Some("2026-07-24T10:00:00Z")),
+            ] {
+                sqlx::query(&format!(
+                    "INSERT INTO {t} (id, bucket, repo, number, title, updated_at, synced_at, merged_at)
+                     VALUES (?1, ?2, ?3, 1, 'PR', 't', 't', ?4)"
+                ))
+                .bind(id)
+                .bind(bucket)
+                .bind(repo)
+                .bind(merged_at)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        }
+        let tables = [GITHUB.prs, BITBUCKET.prs, GITLAB.prs];
+        let mut sc = scope(&[], false, ReportKind::Daily);
+        sc.pr_tables = &tables;
+        let f = assemble(&pool, sc, "Abrar", daily_window()).await.unwrap();
+        let repos = |v: &[FactPr]| v.iter().map(|p| p.repo.clone()).collect::<Vec<_>>();
+        assert_eq!(repos(&f.merged_prs), ["o/gh", "w/bb", "g/s/gl"]);
+        assert_eq!(repos(&f.open_prs), ["o/gh", "w/bb", "g/s/gl"]);
     }
 }

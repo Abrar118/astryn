@@ -293,6 +293,7 @@ pub const CORE_COMMANDS: &[&str] = &[
     "get_slack_status",
     "get_teams_status",
     "get_llm_config",
+    "get_llm_presets",
     "get_docs_status",
     "get_bitbucket_status",
     "get_clickup_status",
@@ -384,8 +385,16 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         "set_clickup_token" | "clear_clickup_token" | "test_clickup_connection" => {
             Some(ModuleId::Clickup)
         }
-        "set_llm_config" | "clear_llm_config" | "test_llm_connection" => Some(ModuleId::Llm),
-        "generate_report" => Some(ModuleId::Reports),
+        "set_llm_config"
+        | "clear_llm_config"
+        | "test_llm_connection"
+        | "get_local_model_status"
+        | "download_local_model"
+        | "cancel_local_model_download"
+        | "remove_local_model" => Some(ModuleId::Llm),
+        "generate_report" | "cancel_report" | "get_report_sections" | "set_report_sections" => {
+            Some(ModuleId::Reports)
+        }
         "list_local_tree"
         | "create_local_space"
         | "rename_local_space"
@@ -488,6 +497,7 @@ mod tests {
             ("doc_links.rs", include_str!("../commands/doc_links.rs")),
             ("clickup.rs", include_str!("../commands/clickup.rs")),
             ("reports.rs", include_str!("../commands/reports.rs")),
+            ("local_llm.rs", include_str!("../commands/local_llm.rs")),
             ("local_tasks.rs", include_str!("../commands/local_tasks.rs")),
             ("bitbucket.rs", include_str!("../commands/bitbucket.rs")),
             ("gitlab.rs", include_str!("../commands/gitlab.rs")),
