@@ -88,6 +88,8 @@ pub enum FactSource {
     Linear { viewer_id: String },
     /// Local tasks assigned to me (the source of truth, not a cache).
     LocalTasks,
+    /// Google Tasks: every task is the signed-in user's own.
+    GoogleTasks,
 }
 
 /// The task sections one tracker contributes.
@@ -141,6 +143,7 @@ pub async fn assemble(
             let part = match source {
                 FactSource::Linear { viewer_id } => linear_facts(pool, viewer_id, &window).await?,
                 FactSource::LocalTasks => local_facts(pool, &window).await?,
+                FactSource::GoogleTasks => google_facts(pool, &window).await?,
             };
             tasks.extend(part);
         }
@@ -359,6 +362,40 @@ async fn local_facts(pool: &SqlitePool, window: &WindowArgs) -> Result<TaskFacts
         blocked,
         due_today,
         new_this_week,
+    })
+}
+
+/// Google tasks as fact rows (identifier `GT-<number>`, project = the list).
+const GOOGLE_SELECT: &str = "SELECT 'GT-' || t.number AS identifier, t.title,
+        CASE t.completed WHEN 1 THEN 'Done' ELSE 'To do' END AS state_name,
+        l.title AS project_name, t.due_date
+    FROM google_tasks t JOIN google_task_lists l ON l.id = t.list_id";
+
+/// Google Tasks' sections. It has no "started" state, relations or creation
+/// time, so only completed and due-today tasks are reported.
+async fn google_facts(pool: &SqlitePool, window: &WindowArgs) -> Result<TaskFacts, sqlx::Error> {
+    let completed = sqlx::query_as(&format!(
+        "{GOOGLE_SELECT} WHERE t.completed = 1 AND COALESCE(t.completed_at, t.updated_at) >= ?1
+         ORDER BY COALESCE(t.completed_at, t.updated_at)"
+    ))
+    .bind(&window.since)
+    .fetch_all(pool)
+    .await?;
+    let due_today = match window.kind {
+        ReportKind::Daily => {
+            sqlx::query_as(&format!(
+                "{GOOGLE_SELECT} WHERE t.completed = 0 AND t.due_date = ?1 ORDER BY t.number"
+            ))
+            .bind(&window.today)
+            .fetch_all(pool)
+            .await?
+        }
+        ReportKind::Weekly => Vec::new(),
+    };
+    Ok(TaskFacts {
+        completed,
+        due_today,
+        ..Default::default()
     })
 }
 
@@ -581,9 +618,17 @@ mod tests {
     /// `prs` picks whether any PR cache is read at all.
     fn scope<'a>(sources: &'a [FactSource], prs: bool, kind: ReportKind) -> FactScope<'a> {
         use crate::modules::ModuleId::*;
-        let enabled = [Reports, Linear, LocalTasks, Github, Bitbucket, Gitlab]
-            .into_iter()
-            .collect();
+        let enabled = [
+            Reports,
+            Linear,
+            LocalTasks,
+            GoogleTasks,
+            Github,
+            Bitbucket,
+            Gitlab,
+        ]
+        .into_iter()
+        .collect();
         FactScope {
             sources,
             pr_tables: if prs { &["github_prs"] } else { &[] },
@@ -648,6 +693,61 @@ mod tests {
         assert_eq!(f.in_progress[0].identifier, "TASK-1");
         assert_eq!(f.due_today[0].title, "Blocker");
         assert_eq!(f.blocked[0].blockers, vec!["TASK-2 (Blocker)".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn google_tasks_feed_completed_and_due_today() {
+        use crate::db::google_tasks as gt;
+        use crate::google::tasks::{ParsedList, ParsedTask};
+        let (_d, pool) = pool().await;
+        gt::upsert_lists(
+            &pool,
+            &[ParsedList {
+                id: "L1".into(),
+                title: "Home".into(),
+            }],
+        )
+        .await
+        .unwrap();
+        let task = |id: &str, completed: bool, due: Option<&str>, when: &str| ParsedTask {
+            id: id.into(),
+            parent: None,
+            title: format!("task {id}"),
+            notes: None,
+            completed,
+            completed_at: completed.then(|| when.to_string()),
+            due_date: due.map(Into::into),
+            position: id.into(),
+            web_link: None,
+            updated: when.into(),
+        };
+        let w = daily_window();
+        for t in [
+            task("1", true, None, "2099-01-01T00:00:00.000Z"),
+            task("2", true, None, "2000-01-01T00:00:00.000Z"),
+            task(
+                "3",
+                false,
+                Some(w.today.as_str()),
+                "2000-01-01T00:00:00.000Z",
+            ),
+            task("4", false, Some("2000-01-01"), "2000-01-01T00:00:00.000Z"),
+        ] {
+            gt::upsert_task(&pool, "gt_L1", &t, "now").await.unwrap();
+        }
+        let f = assemble(
+            &pool,
+            scope(&[FactSource::GoogleTasks], false, ReportKind::Daily),
+            "Me",
+            w,
+        )
+        .await
+        .unwrap();
+        assert_eq!(f.completed.len(), 1);
+        assert_eq!(f.completed[0].identifier, "GT-1");
+        assert_eq!(f.completed[0].project_name.as_deref(), Some("Home"));
+        assert_eq!(f.due_today.len(), 1);
+        assert_eq!(f.due_today[0].title, "task 3");
     }
 
     #[tokio::test]

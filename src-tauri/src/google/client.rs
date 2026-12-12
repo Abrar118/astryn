@@ -262,6 +262,26 @@ impl GoogleState {
 
     /// GET a Google API URL as JSON with the account's access token.
     pub async fn get_json(&self, url: &str) -> Result<Value, GoogleError> {
+        self.request_json(reqwest::Method::GET, url, None).await
+    }
+
+    /// POST/PATCH/DELETE a Google API URL with an optional JSON body. A body-less
+    /// success (204) is `Value::Null`.
+    pub async fn send_json(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, GoogleError> {
+        self.request_json(method, url, body).await
+    }
+
+    async fn request_json(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, GoogleError> {
         if !is_google_api_url(url) {
             return Err(GoogleError::Malformed);
         }
@@ -269,24 +289,26 @@ impl GoogleState {
         let mut attempt = 0u32;
         loop {
             let token = self.access_token().await?;
-            let resp = self
+            let mut req = self
                 .api
                 .http
-                .get(url)
-                .bearer_auth(&token)
-                .send()
-                .await
-                .map_err(|_| GoogleError::Network)?;
+                .request(method.clone(), url)
+                .bearer_auth(&token);
+            if let Some(b) = body {
+                req = req.json(b);
+            }
+            let resp = req.send().await.map_err(|_| GoogleError::Network)?;
             let status = resp.status().as_u16();
             let retry_after = resp
                 .headers()
                 .get(reqwest::header::RETRY_AFTER)
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse::<u64>().ok());
-            let body = resp.text().await.map_err(|_| GoogleError::Network)?;
-            match classify(status, retry_after, &body) {
+            let text = resp.text().await.map_err(|_| GoogleError::Network)?;
+            match classify(status, retry_after, &text) {
+                Verdict::Ok if text.trim().is_empty() => return Ok(Value::Null),
                 Verdict::Ok => {
-                    return serde_json::from_str(&body).map_err(|_| GoogleError::Malformed)
+                    return serde_json::from_str(&text).map_err(|_| GoogleError::Malformed)
                 }
                 Verdict::Unauthorized if !refreshed => {
                     refreshed = true;
@@ -294,7 +316,11 @@ impl GoogleState {
                 }
                 Verdict::Unauthorized => return Err(GoogleError::Auth),
                 Verdict::Backoff { retry_after, then } => {
-                    if attempt >= MAX_RETRIES {
+                    // A POST that hit a server error may have been applied;
+                    // only a rate limit (not processed) is safe to repeat.
+                    let repeatable = method != reqwest::Method::POST
+                        || matches!(then, GoogleError::RateLimited(_));
+                    if !repeatable || attempt >= MAX_RETRIES {
                         return Err(then);
                     }
                     tokio::time::sleep(retry_delay(attempt, retry_after)).await;

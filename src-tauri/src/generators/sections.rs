@@ -34,7 +34,11 @@ pub struct SectionDef {
 
 use ReportKind::{Daily, Weekly};
 
-const TRACKERS: &[ModuleId] = &[ModuleId::Linear, ModuleId::LocalTasks];
+const TRACKERS: &[ModuleId] = &[
+    ModuleId::Linear,
+    ModuleId::LocalTasks,
+    ModuleId::GoogleTasks,
+];
 const CODE_HOSTS: &[ModuleId] = &[ModuleId::Github, ModuleId::Bitbucket, ModuleId::Gitlab];
 /// Each code host's PR cache tables (same columns in all three).
 const PR_TABLES: [(ModuleId, PrTables); 3] = [

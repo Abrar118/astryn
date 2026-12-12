@@ -144,6 +144,7 @@ pub async fn clear_account_logic(g: &GoogleState) -> Result<(), CmdError> {
     let _w = g.lock.lock().await;
     g.generation.fetch_add(1, Ordering::SeqCst);
     g.calendar_generation.fetch_add(1, Ordering::SeqCst);
+    g.tasks_generation.fetch_add(1, Ordering::SeqCst);
     *g.token.lock().await = None;
     let creds = g.creds.clone();
     blocking(move || creds.clear_account()).await?;
@@ -151,6 +152,9 @@ pub async fn clear_account_logic(g: &GoogleState) -> Result<(), CmdError> {
         .await
         .map_err(|_| CmdError::Internal)?;
     gdb::wipe_calendar_cache(&g.pool)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    crate::db::google_tasks::wipe_tasks_cache(&g.pool)
         .await
         .map_err(|_| CmdError::Internal)
 }
@@ -209,8 +213,12 @@ pub async fn finish_sign_in_logic(
     gdb::wipe_calendar_cache(&g.pool)
         .await
         .map_err(|_| CmdError::Internal)?;
+    crate::db::google_tasks::wipe_tasks_cache(&g.pool)
+        .await
+        .map_err(|_| CmdError::Internal)?;
     g.generation.fetch_add(1, Ordering::SeqCst);
     g.calendar_generation.fetch_add(1, Ordering::SeqCst);
+    g.tasks_generation.fetch_add(1, Ordering::SeqCst);
     let creds = g.creds.clone();
     blocking(move || creds.save_refresh_token(&refresh)).await?;
     gdb::save_signed_in(&g.pool, grant.email.as_deref(), &grant.scopes)
@@ -721,10 +729,26 @@ mod tests {
         let a = gdb::load_account(&g.pool).await.unwrap();
         assert_eq!(a.email.as_deref(), Some("me@corp.example"));
         assert_eq!(a.scopes.len(), 2);
+        // A cached Google task belongs to the account that is signing out.
+        let tasks_gen0 = g.tasks_generation.load(Ordering::SeqCst);
+        crate::db::google_tasks::upsert_lists(
+            &g.pool,
+            &[crate::google::tasks::ParsedList {
+                id: "L1".into(),
+                title: "Home".into(),
+            }],
+        )
+        .await
+        .unwrap();
         clear_account_logic(&g).await.unwrap();
         assert_eq!(g.creds.refresh_token().unwrap(), None);
         assert!(g.token.lock().await.is_none());
         assert_eq!(gdb::load_account(&g.pool).await.unwrap().email, None);
+        assert!(g.tasks_generation.load(Ordering::SeqCst) > tasks_gen0);
+        assert!(crate::db::google_tasks::list_options(&g.pool)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     fn now() -> OffsetDateTime {

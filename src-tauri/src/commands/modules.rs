@@ -232,6 +232,11 @@ pub async fn remove_module_data_logic(
                 .await
                 .map_err(db_err)?;
         }
+        ModuleId::GoogleTasks => {
+            db::google_tasks::wipe_tasks_cache(pool)
+                .await
+                .map_err(db_err)?;
+        }
         ModuleId::Clickup => {
             db::docs::wipe_clickup_cache(pool).await.map_err(db_err)?;
             keychain(&store, |s| s.delete(super::clickup::CLICKUP_TOKEN_ACCOUNT)).await?;
@@ -333,6 +338,9 @@ pub async fn set_enabled_modules(
             .calendar_generation
             .fetch_add(1, Ordering::SeqCst);
     }
+    if disabled.contains(&ModuleId::GoogleTasks) {
+        state.google.tasks_generation.fetch_add(1, Ordering::SeqCst);
+    }
     bump_clickup_generation(&disabled, &state.clickup_generation);
     modules_view(&state)
 }
@@ -353,6 +361,7 @@ pub async fn remove_module_data(
         ModuleId::Gitlab => Some(state.gitlab.lock.lock().await),
         ModuleId::Clickup => Some(state.clickup_lock.lock().await),
         ModuleId::GoogleCalendar => Some(state.google.calendar_lock.lock().await),
+        ModuleId::GoogleTasks => Some(state.google.tasks_lock.lock().await),
         _ => None,
     };
     // Local tasks exist nowhere else: keep a final snapshot in the backups folder.

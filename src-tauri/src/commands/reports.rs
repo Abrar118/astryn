@@ -379,6 +379,9 @@ pub async fn generate_report(
     if state.module_active(ModuleId::LocalTasks) {
         sources.push(facts::FactSource::LocalTasks);
     }
+    if state.module_active(ModuleId::GoogleTasks) {
+        sources.push(facts::FactSource::GoogleTasks);
+    }
     if sources.is_empty() {
         return Err(CmdError::NotConfigured);
     }

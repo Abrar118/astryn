@@ -375,7 +375,17 @@ pub fn run() {
             commands::google::list_google_calendars,
             commands::google::set_google_calendars,
             commands::google::sync_google_calendar,
-            commands::google::list_google_events
+            commands::google::list_google_events,
+            commands::google_tasks::sync_google_tasks,
+            commands::google_tasks::list_google_tasks,
+            commands::google_tasks::list_google_tasks_calendar,
+            commands::google_tasks::list_google_tasks_unscheduled,
+            commands::google_tasks::list_google_tasks_filter_options,
+            commands::google_tasks::list_google_tasks_statuses,
+            commands::google_tasks::get_google_task_detail,
+            commands::google_tasks::create_google_task,
+            commands::google_tasks::update_google_task,
+            commands::google_tasks::delete_google_task
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
