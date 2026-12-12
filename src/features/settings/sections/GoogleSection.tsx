@@ -131,6 +131,9 @@ export function GoogleSection() {
     void qc.invalidateQueries({ queryKey: ["google-calendars"] });
     void qc.invalidateQueries({ queryKey: ["google-events"] });
     void qc.invalidateQueries({ queryKey: ["google-calendar-sync"] });
+    for (const key of ["google-chat-catchup", "google-chat-sync", "gmail-inbox", "gmail-sync"]) {
+      void qc.invalidateQueries({ queryKey: [key] });
+    }
   };
 
   const signedIn = status?.state === "connected" || status?.state === "unverified";

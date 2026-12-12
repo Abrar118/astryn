@@ -1079,6 +1079,41 @@ export const syncGoogleCalendar = (): Promise<{ calendars: number; events: numbe
 export const listGoogleEvents = (start: string, end: string): Promise<GoogleEvent[]> =>
   invoke("list_google_events", { start, end });
 
+// ── Google Chat and Gmail (read-only "needs my attention") ───────────────────
+
+/** Google Chat reuses the chat board's row shapes. */
+export const syncGoogleChat = (): Promise<ChatSyncSummary> => invoke("sync_google_chat");
+export const getGoogleChatCatchup = (): Promise<ChatCatchup> => invoke("get_google_chat_catchup");
+export const getGoogleChatMessages = (conversationId: string): Promise<ChatMessage[]> =>
+  invoke("get_google_chat_messages", { conversationId });
+/** An https://chat.google.com/ link to a space or DM. */
+export const googleChatOpenLink = (conversationId: string): Promise<string> =>
+  invoke("google_chat_open_link", { conversationId });
+
+export type GmailCategory = "primary" | "updates" | "promotions" | "social" | "forums";
+
+/** One unread inbox thread, shown by its newest message. */
+export type GmailThread = {
+  threadId: string;
+  fromName: string | null;
+  fromAddr: string | null;
+  subject: string;
+  snippet: string;
+  /** Received time of the newest message, epoch milliseconds. */
+  dateMs: number;
+  category: GmailCategory;
+  important: boolean;
+  starred: boolean;
+  messageCount: number;
+};
+
+export type GmailInbox = { threads: GmailThread[]; lastSyncedAt: string | null };
+
+export const syncGmail = (): Promise<{ unreadThreads: number; incremental: boolean }> => invoke("sync_gmail");
+export const listGmailInbox = (): Promise<GmailInbox> => invoke("list_gmail_inbox");
+/** An https://mail.google.com/ link to a thread. */
+export const gmailOpenLink = (threadId: string): Promise<string> => invoke("gmail_open_link", { threadId });
+
 export type ModuleId =
   | "linear"
   | "github"
@@ -1092,7 +1127,9 @@ export type ModuleId =
   | "clickup"
   | "teams"
   | "gitlab"
-  | "google-calendar";
+  | "google-calendar"
+  | "google-chat"
+  | "gmail";
 
 export type Capability =
   | "tracker"
@@ -1101,7 +1138,8 @@ export type Capability =
   | "docs-source"
   | "chat"
   | "llm"
-  | "calendar";
+  | "calendar"
+  | "mail";
 
 export type ModuleInfo = {
   id: ModuleId;

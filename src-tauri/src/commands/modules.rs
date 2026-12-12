@@ -232,6 +232,14 @@ pub async fn remove_module_data_logic(
                 .await
                 .map_err(db_err)?;
         }
+        ModuleId::GoogleChat => {
+            db::google_chat::wipe_chat_cache(pool)
+                .await
+                .map_err(db_err)?;
+        }
+        ModuleId::Gmail => {
+            db::gmail::wipe_gmail_cache(pool).await.map_err(db_err)?;
+        }
         ModuleId::Clickup => {
             db::docs::wipe_clickup_cache(pool).await.map_err(db_err)?;
             keychain(&store, |s| s.delete(super::clickup::CLICKUP_TOKEN_ACCOUNT)).await?;
@@ -333,6 +341,12 @@ pub async fn set_enabled_modules(
             .calendar_generation
             .fetch_add(1, Ordering::SeqCst);
     }
+    if disabled.contains(&ModuleId::GoogleChat) {
+        state.google.chat_generation.fetch_add(1, Ordering::SeqCst);
+    }
+    if disabled.contains(&ModuleId::Gmail) {
+        state.google.gmail_generation.fetch_add(1, Ordering::SeqCst);
+    }
     bump_clickup_generation(&disabled, &state.clickup_generation);
     modules_view(&state)
 }
@@ -353,6 +367,8 @@ pub async fn remove_module_data(
         ModuleId::Gitlab => Some(state.gitlab.lock.lock().await),
         ModuleId::Clickup => Some(state.clickup_lock.lock().await),
         ModuleId::GoogleCalendar => Some(state.google.calendar_lock.lock().await),
+        ModuleId::GoogleChat => Some(state.google.chat_lock.lock().await),
+        ModuleId::Gmail => Some(state.google.gmail_lock.lock().await),
         _ => None,
     };
     // Local tasks exist nowhere else: keep a final snapshot in the backups folder.

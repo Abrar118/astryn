@@ -143,16 +143,31 @@ pub async fn status_logic(
 pub async fn clear_account_logic(g: &GoogleState) -> Result<(), CmdError> {
     let _w = g.lock.lock().await;
     g.generation.fetch_add(1, Ordering::SeqCst);
-    g.calendar_generation.fetch_add(1, Ordering::SeqCst);
+    bump_account_caches(g);
     *g.token.lock().await = None;
     let creds = g.creds.clone();
     blocking(move || creds.clear_account()).await?;
     gdb::clear_signed_in(&g.pool)
         .await
         .map_err(|_| CmdError::Internal)?;
-    gdb::wipe_calendar_cache(&g.pool)
+    wipe_account_caches(&g.pool).await
+}
+
+/// Invalidate every module's in-flight sync: the account changed.
+fn bump_account_caches(g: &GoogleState) {
+    g.calendar_generation.fetch_add(1, Ordering::SeqCst);
+    g.chat_generation.fetch_add(1, Ordering::SeqCst);
+    g.gmail_generation.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Every cache derived from the signed-in account (Calendar, Chat, Gmail).
+async fn wipe_account_caches(pool: &SqlitePool) -> Result<(), CmdError> {
+    let e = |_| CmdError::Internal;
+    gdb::wipe_calendar_cache(pool).await.map_err(e)?;
+    crate::db::google_chat::wipe_chat_cache(pool)
         .await
-        .map_err(|_| CmdError::Internal)
+        .map_err(e)?;
+    crate::db::gmail::wipe_gmail_cache(pool).await.map_err(e)
 }
 
 /// Save the user's OAuth client. A different client ID invalidates the stored
@@ -206,11 +221,9 @@ pub async fn finish_sign_in_logic(
         .clone()
         .ok_or(CmdError::GoogleSignInFailed)?;
     let _w = g.lock.lock().await;
-    gdb::wipe_calendar_cache(&g.pool)
-        .await
-        .map_err(|_| CmdError::Internal)?;
+    wipe_account_caches(&g.pool).await?;
     g.generation.fetch_add(1, Ordering::SeqCst);
-    g.calendar_generation.fetch_add(1, Ordering::SeqCst);
+    bump_account_caches(g);
     let creds = g.creds.clone();
     blocking(move || creds.save_refresh_token(&refresh)).await?;
     gdb::save_signed_in(&g.pool, grant.email.as_deref(), &grant.scopes)
@@ -899,6 +912,28 @@ mod tests {
         )
         .await;
         assert!(matches!(auth, Err(CmdError::GoogleAuth)));
+    }
+
+    #[tokio::test]
+    async fn an_account_change_wipes_chat_and_mail_caches_and_cancels_their_syncs() {
+        let (_d, g) = google().await;
+        crate::db::google_chat::replace_catchup(&g.pool, &[], &[], &[], Some("users/1"), "n")
+            .await
+            .unwrap();
+        crate::db::gmail::replace_all(&g.pool, &[], Some("100"), "n")
+            .await
+            .unwrap();
+        let (chat0, mail0) = (
+            g.chat_generation.load(Ordering::SeqCst),
+            g.gmail_generation.load(Ordering::SeqCst),
+        );
+        clear_account_logic(&g).await.unwrap();
+        assert!(g.chat_generation.load(Ordering::SeqCst) > chat0);
+        assert!(g.gmail_generation.load(Ordering::SeqCst) > mail0);
+        let user = crate::db::load_setting(&g.pool, crate::db::google_chat::USER_ID_KEY);
+        assert_eq!(user.await.unwrap(), None);
+        let hist = crate::db::load_setting(&g.pool, crate::db::gmail::HISTORY_ID_KEY);
+        assert_eq!(hist.await.unwrap(), None);
     }
 
     #[test]

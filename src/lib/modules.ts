@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, GoogleCalendarIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
+import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, GmailIcon, GoogleCalendarIcon, GoogleChatIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
 import { useQuery } from "@tanstack/react-query";
 import {
   BookText,
@@ -46,7 +46,7 @@ export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; mo
   list: { label: "Issues", icon: List, module: TRACKER },
   "this-week": { label: "This Week", icon: CalendarRange, module: PLANNER },
   graph: { label: "Dependencies", icon: Network, module: TRACKER },
-  inbox: { label: "Inbox", icon: Inbox, module: { anyOf: ["notifications", "chat"] } },
+  inbox: { label: "Inbox", icon: Inbox, module: { anyOf: ["notifications", "chat", "mail"] } },
   prs: { label: "GitHub PRs", icon: GitHubIcon, module: "github" },
   "bitbucket-prs": { label: "Bitbucket PRs", icon: BitbucketIcon, module: "bitbucket" },
   "gitlab-mrs": { label: "GitLab MRs", icon: GitLabIcon, module: "gitlab" },
@@ -161,6 +161,8 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "ClickUp", icon: ClickUpIcon, description: "ClickUp Docs as a documentation source.", removes: ["ClickUp token", "cached ClickUp Doc pages"] },
   teams: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Microsoft Teams", icon: TeamsIcon, description: "Unread chats and mentions from Teams.", removes: ["Teams sign-in", "app registration settings", "cached Teams messages"] },
   "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [], name: "Google Calendar", icon: GoogleCalendarIcon, description: "Your Google Calendar events beside tasks on Calendar and This Week.", removes: ["cached events", "which calendars are shown (your Google sign-in is kept; sign out in Settings, Google)"] },
+  "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Google Chat", icon: GoogleChatIcon, description: "Unread spaces, DMs, mentions and threads from Google Chat.", removes: ["cached Google Chat messages (your Google sign-in is kept; sign out in Settings, Google)"] },
+  gmail: { kind: "provider", provides: ["mail"], requires: [], optional: [], name: "Gmail", icon: GmailIcon, description: "Your unread inbox, grouped by category.", removes: ["cached Gmail metadata (your Google sign-in is kept; sign out in Settings, Google)"] },
 };
 
 export const MODULE_IDS = Object.keys(MODULES) as ModuleId[];
@@ -224,10 +226,11 @@ const CAPABILITY_NOUN: Record<Capability, string> = {
   chat: "a chat provider",
   llm: "an AI provider",
   calendar: "a calendar",
+  mail: "a mail account",
 };
 
 /** Modules that share the one Google account (Settings, Google). Add a module here when it joins it. */
-export const GOOGLE_MODULES: ModuleId[] = ["google-calendar"];
+export const GOOGLE_MODULES: ModuleId[] = ["google-calendar", "google-chat", "gmail"];
 
 /** "A or B", "A, B or C". */
 const orList = (names: string[]) => (names.length > 2 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names.join(" or "));

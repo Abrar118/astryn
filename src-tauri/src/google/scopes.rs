@@ -12,11 +12,30 @@ use crate::modules::ModuleId;
 
 pub const CALENDAR_READONLY: &str = "https://www.googleapis.com/auth/calendar.readonly";
 
+const CHAT_SPACES_READONLY: &str = "https://www.googleapis.com/auth/chat.spaces.readonly";
+const CHAT_MESSAGES_READONLY: &str = "https://www.googleapis.com/auth/chat.messages.readonly";
+const CHAT_READSTATE_READONLY: &str =
+    "https://www.googleapis.com/auth/chat.users.readstate.readonly";
+const CHAT_MEMBERSHIPS_READONLY: &str = "https://www.googleapis.com/auth/chat.memberships.readonly";
+pub const GMAIL_READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
+
 /// Requested with every sign-in so the account email can be shown.
 pub const IDENTITY_SCOPES: [&str; 2] = ["openid", "email"];
 
 /// module -> scopes. Only modules that exist belong here.
-const MODULE_SCOPES: &[(ModuleId, &[&str])] = &[(ModuleId::GoogleCalendar, &[CALENDAR_READONLY])];
+const MODULE_SCOPES: &[(ModuleId, &[&str])] = &[
+    (ModuleId::GoogleCalendar, &[CALENDAR_READONLY]),
+    (
+        ModuleId::GoogleChat,
+        &[
+            CHAT_SPACES_READONLY,
+            CHAT_MESSAGES_READONLY,
+            CHAT_READSTATE_READONLY,
+            CHAT_MEMBERSHIPS_READONLY,
+        ],
+    ),
+    (ModuleId::Gmail, &[GMAIL_READONLY]),
+];
 
 pub fn module_scopes(id: ModuleId) -> &'static [&'static str] {
     MODULE_SCOPES
@@ -90,6 +109,14 @@ mod tests {
         assert!(needs_reconnect(&full, &on).is_empty());
         // A module that is off never asks.
         assert!(needs_reconnect(&identity_only, &set(&[ModuleId::Slack])).is_empty());
+    }
+
+    #[test]
+    fn chat_and_mail_ask_only_read_only_scopes() {
+        for m in [ModuleId::GoogleChat, ModuleId::Gmail] {
+            assert!(module_scopes(m).iter().all(|s| s.ends_with(".readonly")));
+        }
+        assert_eq!(module_scopes(ModuleId::GoogleChat).len(), 4);
     }
 
     #[test]

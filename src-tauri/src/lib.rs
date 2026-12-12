@@ -375,7 +375,14 @@ pub fn run() {
             commands::google::list_google_calendars,
             commands::google::set_google_calendars,
             commands::google::sync_google_calendar,
-            commands::google::list_google_events
+            commands::google::list_google_events,
+            commands::google_chat::sync_google_chat,
+            commands::google_chat::get_google_chat_catchup,
+            commands::google_chat::get_google_chat_messages,
+            commands::google_chat::google_chat_open_link,
+            commands::gmail::sync_gmail,
+            commands::gmail::list_gmail_inbox,
+            commands::gmail::gmail_open_link
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

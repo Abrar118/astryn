@@ -26,6 +26,8 @@ pub enum ModuleId {
     Teams,
     Gitlab,
     GoogleCalendar,
+    GoogleChat,
+    Gmail,
 }
 
 impl ModuleId {
@@ -52,6 +54,7 @@ pub enum Capability {
     Chat,
     Llm,
     Calendar,
+    Mail,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -162,6 +165,20 @@ static MANIFEST: [ModuleSpec; 13] = [
         id: ModuleId::GoogleCalendar,
         kind: K::Provider,
         provides: &[C::Calendar],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::GoogleChat,
+        kind: K::Provider,
+        provides: &[C::Chat],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::Gmail,
+        kind: K::Provider,
+        provides: &[C::Mail],
         requires: &[],
         optional: &[],
     },
@@ -469,6 +486,11 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "set_google_calendars"
         | "sync_google_calendar"
         | "list_google_events" => Some(ModuleId::GoogleCalendar),
+        "sync_google_chat"
+        | "get_google_chat_catchup"
+        | "get_google_chat_messages"
+        | "google_chat_open_link" => Some(ModuleId::GoogleChat),
+        "sync_gmail" | "list_gmail_inbox" | "gmail_open_link" => Some(ModuleId::Gmail),
         _ => None,
     }
 }
@@ -522,6 +544,8 @@ mod tests {
             ("bitbucket.rs", include_str!("../commands/bitbucket.rs")),
             ("gitlab.rs", include_str!("../commands/gitlab.rs")),
             ("google.rs", include_str!("../commands/google.rs")),
+            ("google_chat.rs", include_str!("../commands/google_chat.rs")),
+            ("gmail.rs", include_str!("../commands/gmail.rs")),
         ] {
             let src = src.replace("\r\n", "\n");
             for chunk in src.split("#[tauri::command]").skip(1) {
@@ -642,6 +666,31 @@ mod tests {
         assert!(!has_capability(Capability::Tracker, &on));
         assert!(is_active(ModuleId::GoogleCalendar, &on));
         assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleCalendar));
+    }
+
+    #[test]
+    fn google_chat_provides_chat_and_gmail_provides_mail() {
+        assert_eq!(
+            serde_json::to_string(&ModuleId::GoogleChat).unwrap(),
+            "\"google-chat\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ModuleId::Gmail).unwrap(),
+            "\"gmail\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Capability::Mail).unwrap(),
+            "\"mail\""
+        );
+        assert!(has_capability(
+            Capability::Chat,
+            &set(&[ModuleId::GoogleChat])
+        ));
+        let mail = set(&[ModuleId::Gmail]);
+        assert!(has_capability(Capability::Mail, &mail));
+        assert!(!has_capability(Capability::Chat, &mail));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::Gmail));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleChat));
     }
 
     #[tokio::test]

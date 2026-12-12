@@ -4,13 +4,17 @@ import { MODULES, useModules } from "@/lib/modules";
 import type { ModuleId } from "@/lib/commands";
 import { SlackPage } from "@/features/slack/SlackPage";
 import { TeamsPage } from "@/features/teams/TeamsPage";
+import { GoogleChatPage } from "@/features/google-chat/GoogleChatPage";
+import { GmailPage } from "@/features/gmail/GmailPage";
 import { InboxView } from "./InboxView";
 
-/** One entry per "needs my attention" source, in tab order. A new source (Google Chat, Gmail) is one more row. */
+/** One entry per "needs my attention" source, in tab order. A new source is one more row. */
 const SOURCES: { module: ModuleId; label: string; Page: ComponentType }[] = [
   { module: "linear", label: "Linear", Page: InboxView },
   { module: "slack", label: "Slack", Page: SlackPage },
   { module: "teams", label: "Teams", Page: TeamsPage },
+  { module: "google-chat", label: "Google Chat", Page: GoogleChatPage },
+  { module: "gmail", label: "Gmail", Page: GmailPage },
 ];
 
 const SOURCE_KEY = "astryn.inbox.source";
