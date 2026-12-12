@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { DragEndEvent } from "@dnd-kit/core";
-import type { IssueListItem } from "@/lib/commands";
+import type { GoogleEvent, IssueListItem } from "@/lib/commands";
 
 // jsdom lacks ResizeObserver; @dnd-kit measures droppables with it.
 vi.stubGlobal(
@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   openMenu: vi.fn(),
   issues: [] as IssueListItem[],
   dnd: null as null | { onDragEnd?: (e: DragEndEvent) => void },
+  events: [] as GoogleEvent[],
 }));
 
 /** End a drag of task `active` over droppable `over`, as @dnd-kit reports it. */
@@ -31,6 +32,10 @@ vi.mock("@/lib/taskQueries", () => ({
   useTasks: () => ({ data: h.issues, isLoading: false }),
   useViewer: () => ({ viewerIds: ["me", "local-me"], isLoading: false }),
   useUpdateTask: () => ({ mutate: h.mutate }),
+}));
+vi.mock("@/lib/googleQueries", () => ({
+  useGoogleCalendarSync: () => ({}),
+  useGoogleEvents: () => ({ data: h.events }),
 }));
 vi.mock("@/features/issues/IssueContextMenu", () => ({ useIssueMenu: () => ({ openMenu: h.openMenu }) }));
 // Keep the real DndContext, but hold on to its props so a test can end a drag.
@@ -88,6 +93,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-29T06:00:00Z"));
   localStorage.clear();
+  h.events = [];
   h.issues = [
     iss({ id: "lt_1", identifier: "LT-1", dueDate: "2026-10-01", stateType: "started", assigneeId: "local-me" }),
     iss({ id: "12", dueDate: "2026-10-26", priority: 2 }),
@@ -108,6 +114,41 @@ const renderView = () =>
       <AgendaView />
     </MemoryRouter>,
   );
+
+describe("AgendaView Google Calendar events", () => {
+  it("shows an event on its Dhaka day, read-only, and opens its detail", () => {
+    h.events = [
+      {
+        id: "e1", calendarId: "me", calendarName: "Work", calendarColor: "#336699", title: "Standup",
+        description: null, location: "Room 4", htmlLink: "https://www.google.com/calendar/event?eid=x",
+        meetLink: null, allDay: false, startAt: "2026-10-29T04:00:00Z", endAt: "2026-10-29T04:30:00Z",
+        startDay: "2026-10-29", endDay: "2026-10-29", attendeeCount: 3,
+      },
+    ];
+    renderView();
+    const ev = screen.getByRole("button", { name: "Calendar event: Standup, 10:00–10:30" });
+    expect(ev.closest("[data-day]")?.getAttribute("data-day")).toBe("2026-10-29");
+    fireEvent.click(ev);
+    const dialog = screen.getByRole("dialog", { name: "Event: Standup" });
+    expect(dialog.textContent).toContain("Room 4");
+    expect(dialog.textContent).toContain("3 attendees");
+    expect(screen.getByRole("button", { name: "Open in Google Calendar" })).toBeTruthy();
+  });
+
+  it("is not 'nothing on your plate' when only events exist", () => {
+    h.issues = [];
+    h.events = [
+      {
+        id: "e2", calendarId: "me", calendarName: "Work", calendarColor: null, title: "Offsite",
+        description: null, location: null, htmlLink: null, meetLink: null, allDay: true,
+        startAt: "2026-10-27", endAt: "2026-10-28", startDay: "2026-10-27", endDay: "2026-10-27", attendeeCount: 0,
+      },
+    ];
+    renderView();
+    expect(screen.queryByText("Nothing on your plate this week.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Calendar event: Offsite, All day" })).toBeTruthy();
+  });
+});
 
 describe("AgendaView week board", () => {
   it("lays the week out as Overdue plus Sunday–Saturday columns with today marked", () => {

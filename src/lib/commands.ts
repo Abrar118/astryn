@@ -970,6 +970,66 @@ export const testLlmConnection = (): Promise<string[]> => invoke("test_llm_conne
 export const generateReport = (args: ReportWindowArgs, genId: number): Promise<ReportResult> =>
   invoke("generate_report", { args, genId });
 
+// ── Google (shared account + Calendar; read-only) ────────────────────────────
+
+/** Connection state plus what Settings shows. Secrets never cross IPC. */
+export type GoogleStatus = {
+  state: "connected" | "unverified" | "not_configured";
+  clientId: string | null;
+  hasClientSecret: boolean;
+  email: string | null;
+  scopes: string[];
+  /** Enabled Google modules whose scopes the stored grant lacks. */
+  reconnect: ModuleId[];
+};
+
+export type GoogleCalendarInfo = {
+  id: string;
+  name: string;
+  color: string | null;
+  isPrimary: boolean;
+  accessRole: string | null;
+  selected: boolean;
+};
+
+export type GoogleCalendarList = { calendars: GoogleCalendarInfo[]; lastSyncedAt: string | null };
+
+/** A cached, read-only Google Calendar event. Days are Asia/Dhaka (YYYY-MM-DD, last day inclusive);
+ *  startAt/endAt are UTC RFC 3339 for timed events and dates (end exclusive) for all-day ones. */
+export type GoogleEvent = {
+  id: string;
+  calendarId: string;
+  calendarName: string;
+  calendarColor: string | null;
+  title: string;
+  description: string | null;
+  location: string | null;
+  htmlLink: string | null;
+  meetLink: string | null;
+  allDay: boolean;
+  startAt: string;
+  endAt: string;
+  startDay: string;
+  endDay: string;
+  attendeeCount: number;
+};
+
+export const getGoogleStatus = (): Promise<GoogleStatus> => invoke("get_google_status");
+/** The secret is only sent when the user typed one; an empty value keeps the stored secret. */
+export const setGoogleClient = (clientId: string, clientSecret?: string | null): Promise<void> =>
+  invoke("set_google_client", { clientId, clientSecret: clientSecret || null });
+/** Opens the system browser and resolves once consent finishes (up to 5 minutes). */
+export const googleSignIn = (): Promise<void> => invoke("google_sign_in");
+export const cancelGoogleSignIn = (): Promise<void> => invoke("cancel_google_sign_in");
+export const googleSignOut = (): Promise<void> => invoke("google_sign_out");
+export const listGoogleCalendars = (): Promise<GoogleCalendarList> => invoke("list_google_calendars");
+export const setGoogleCalendars = (ids: string[]): Promise<void> => invoke("set_google_calendars", { ids });
+export const syncGoogleCalendar = (): Promise<{ calendars: number; events: number }> =>
+  invoke("sync_google_calendar");
+/** Events touching [start, end) (Dhaka days). */
+export const listGoogleEvents = (start: string, end: string): Promise<GoogleEvent[]> =>
+  invoke("list_google_events", { start, end });
+
 export type ModuleId =
   | "linear"
   | "github"
@@ -982,7 +1042,8 @@ export type ModuleId =
   | "bitbucket"
   | "clickup"
   | "teams"
-  | "gitlab";
+  | "gitlab"
+  | "google-calendar";
 
 export type Capability =
   | "tracker"
@@ -990,7 +1051,8 @@ export type Capability =
   | "code-host"
   | "docs-source"
   | "chat"
-  | "llm";
+  | "llm"
+  | "calendar";
 
 export type ModuleInfo = {
   id: ModuleId;

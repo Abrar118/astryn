@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
+import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, GoogleCalendarIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
 import { useQuery } from "@tanstack/react-query";
 import {
   BookText,
@@ -31,17 +31,20 @@ export type IconComponent = ComponentType<{ className?: string }>;
  * A view's owner: one module, the app core, or `{ anyOf }` — shown while any
  * active module provides one of those capabilities. Adding a provider of a
  * capability needs no change here; a new capability joins an `anyOf` list.
+ * A module list (Settings only) is owned by any of those modules, e.g. the Google account.
  */
-export type ViewOwner = ModuleId | "core" | { anyOf: Capability[] };
+export type ViewOwner = ModuleId | ModuleId[] | "core" | { anyOf: Capability[] };
 
 const TRACKER: ViewOwner = { anyOf: ["tracker"] };
+/** Tasks and Google Calendar events share the Calendar and This Week screens. */
+const PLANNER: ViewOwner = { anyOf: ["tracker", "calendar"] };
 
 /** The one view registry: label, icon and owner for every navigable view. */
 export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; module: ViewOwner }> = {
   dashboard: { label: "Dashboard", icon: LayoutDashboard, module: "core" },
-  calendar: { label: "Calendar", icon: Calendar, module: TRACKER },
+  calendar: { label: "Calendar", icon: Calendar, module: PLANNER },
   list: { label: "Issues", icon: List, module: TRACKER },
-  "this-week": { label: "This Week", icon: CalendarRange, module: TRACKER },
+  "this-week": { label: "This Week", icon: CalendarRange, module: PLANNER },
   graph: { label: "Dependencies", icon: Network, module: TRACKER },
   inbox: { label: "Inbox", icon: Inbox, module: { anyOf: ["notifications", "chat"] } },
   prs: { label: "GitHub PRs", icon: GitHubIcon, module: "github" },
@@ -62,6 +65,7 @@ export type IsActive = (id: ModuleId) => boolean;
 export function ownerActive(owner: ViewOwner, isActive: IsActive): boolean {
   if (owner === "core") return true;
   if (typeof owner === "string") return isActive(owner);
+  if (Array.isArray(owner)) return owner.some(isActive);
   return MODULE_IDS.some((id) => isActive(id) && MODULES[id].provides.some((c) => owner.anyOf.includes(c)));
 }
 
@@ -156,6 +160,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   gitlab: { kind: "provider", provides: ["code-host"], requires: [], optional: [], name: "GitLab", icon: GitLabIcon, description: "Merge requests from GitLab, read through the glab CLI.", removes: ["favorite repositories", "cached merge requests", "the chosen GitLab host (glab keeps its own login)"] },
   clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "ClickUp", icon: ClickUpIcon, description: "ClickUp Docs as a documentation source.", removes: ["ClickUp token", "cached ClickUp Doc pages"] },
   teams: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Microsoft Teams", icon: TeamsIcon, description: "Unread chats and mentions from Teams.", removes: ["Teams sign-in", "app registration settings", "cached Teams messages"] },
+  "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [], name: "Google Calendar", icon: GoogleCalendarIcon, description: "Your Google Calendar events beside tasks on Calendar and This Week.", removes: ["cached events", "which calendars are shown (your Google sign-in is kept; sign out in Settings, Google)"] },
 };
 
 export const MODULE_IDS = Object.keys(MODULES) as ModuleId[];
@@ -171,6 +176,7 @@ export function screenListedUnder(screen: ScreenId, id: ModuleId): boolean {
   const owner = VIEW_META[screen].module;
   if (owner === "core") return false;
   if (typeof owner === "string") return owner === id;
+  if (Array.isArray(owner)) return owner.includes(id);
   return MODULES[id].provides.some((c) => owner.anyOf.includes(c));
 }
 
@@ -217,7 +223,11 @@ const CAPABILITY_NOUN: Record<Capability, string> = {
   "docs-source": "a docs source",
   chat: "a chat provider",
   llm: "an AI provider",
+  calendar: "a calendar",
 };
+
+/** Modules that share the one Google account (Settings, Google). Add a module here when it joins it. */
+export const GOOGLE_MODULES: ModuleId[] = ["google-calendar"];
 
 /** "A or B", "A, B or C". */
 const orList = (names: string[]) => (names.length > 2 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names.join(" or "));

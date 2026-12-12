@@ -38,6 +38,9 @@ export function ModulesSection() {
       void qc.invalidateQueries({ queryKey: ["teams-catchup"] });
       void qc.invalidateQueries({ queryKey: ["bitbucket-prs"] });
       void qc.invalidateQueries({ queryKey: ["gitlab-mrs"] });
+      void qc.invalidateQueries({ queryKey: ["google-status"] });
+      void qc.invalidateQueries({ queryKey: ["google-events"] });
+      void qc.invalidateQueries({ queryKey: ["google-calendar-sync"] });
     } catch {
       gooeyToast.error("Couldn't update modules");
     } finally {
