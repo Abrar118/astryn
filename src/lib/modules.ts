@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
+import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, JiraIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
 import { useQuery } from "@tanstack/react-query";
 import {
   BookText,
@@ -152,6 +152,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     removes: ["all local spaces, lists and tasks", "their workflows, sprints and labels"],
     warning: "These tasks exist only on this computer. A final backup is saved to the backups folder first.",
   },
+  jira: { kind: "provider", provides: ["tracker"], requires: [], optional: [], name: "Jira", icon: JiraIcon, description: "Read-only Jira Cloud tickets in Issues, Calendar and Dependencies.", removes: ["Jira API token", "site, email and chosen projects", "cached Jira tickets"] },
   bitbucket: { kind: "provider", provides: ["code-host"], requires: [], optional: [], name: "Bitbucket", icon: BitbucketIcon, description: "Pull requests from Bitbucket Cloud.", removes: ["Bitbucket email and API token", "favorite repositories", "cached pull requests"] },
   gitlab: { kind: "provider", provides: ["code-host"], requires: [], optional: [], name: "GitLab", icon: GitLabIcon, description: "Merge requests from GitLab, read through the glab CLI.", removes: ["favorite repositories", "cached merge requests", "the chosen GitLab host (glab keeps its own login)"] },
   clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "ClickUp", icon: ClickUpIcon, description: "ClickUp Docs as a documentation source.", removes: ["ClickUp token", "cached ClickUp Doc pages"] },

@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { isReadOnly } from "@/lib/tracker";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin from "@fullcalendar/interaction";
@@ -25,6 +26,7 @@ export function CalendarView(props: ViewProps) {
             title: t.title,
             start: t.dueDate as string,
             allDay: true,
+            editable: !isReadOnly(t.id),
             backgroundColor: "transparent",
             borderColor: "transparent",
             extendedProps: { color, overdue },

@@ -8,7 +8,7 @@ import interactionPlugin from "@fullcalendar/interaction";
 import type { DatesSetArg, EventClickArg, EventContentArg, EventDropArg, EventMountArg } from "@fullcalendar/core";
 import type { DropArg } from "@fullcalendar/interaction";
 import { useCalendarTasks, useTasks, useUnscheduledTasks, useUpdateTask } from "@/lib/taskQueries";
-import { ME, type Task, type TaskFilters } from "@/lib/tracker";
+import { ME, isReadOnly, type Task, type TaskFilters } from "@/lib/tracker";
 import { dhakaToday, rangeFromDates, toDateStr } from "@/lib/dates";
 import { hiddenDaysFor, useWorkdays } from "@/lib/workweek";
 import { useIssueMenu } from "@/features/issues/IssueContextMenu";
@@ -154,6 +154,8 @@ export function CalendarPage() {
             title: i.title,
             start: i.dueDate as string,
             allDay: true,
+            // Read-only trackers (Jira) show on the calendar but never drag.
+            editable: !isReadOnly(i.id),
             // Rendered entirely by renderEvent; keep FC's own chrome invisible.
             backgroundColor: "transparent",
             borderColor: "transparent",
@@ -267,7 +269,7 @@ export function CalendarPage() {
             }}
             drop={(arg: DropArg) => {
               const id = arg.draggedEl.getAttribute("data-id");
-              if (id) update.mutate({ id, patch: { dueDate: toDateStr(arg.date) } });
+              if (id && !isReadOnly(id)) update.mutate({ id, patch: { dueDate: toDateStr(arg.date) } });
             }}
           />
         </div>

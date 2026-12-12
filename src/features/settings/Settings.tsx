@@ -4,6 +4,7 @@ import { SettingsNav } from "./SettingsNav";
 import { DEFAULT_SECTION, SETTINGS_GROUPS, takeRequestedSection, type SettingsSection } from "./settingsSection";
 import { AiSection } from "./sections/AiSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
+import { JiraSection } from "./sections/JiraSection";
 import { BitbucketSection } from "./sections/BitbucketSection";
 import { CalendarSection } from "./sections/CalendarSection";
 import { ClickupSection } from "./sections/ClickupSection";
@@ -24,6 +25,8 @@ function SectionBody({ section }: { section: SettingsSection }) {
       return <LinearSection />;
     case "github":
       return <GithubSection />;
+    case "jira":
+      return <JiraSection />;
     case "bitbucket":
       return <BitbucketSection />;
     case "gitlab":

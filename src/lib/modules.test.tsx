@@ -42,7 +42,7 @@ describe("view registry", () => {
     expect(screenListedUnder("inbox", "local-tasks")).toBe(false);
   });
   it("derives the missing-capability hint from the providers", () => {
-    expect(CAPABILITY_PROVIDERS.tracker).toBe("a task tracker — turn on Linear or Local tasks");
+    expect(CAPABILITY_PROVIDERS.tracker).toBe("a task tracker — turn on Linear, Local tasks or Jira");
     expect(CAPABILITY_PROVIDERS["code-host"]).toBe("a code host — turn on GitHub, Bitbucket or GitLab");
   });
   it("issue tabs follow their own tracker", () => {
@@ -86,6 +86,7 @@ describe("MODULES", () => {
       "local-tasks": { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
       teams: { kind: "provider", provides: ["chat"], requires: [], optional: [] },
       clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
+      jira: { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
     });
   });
 });

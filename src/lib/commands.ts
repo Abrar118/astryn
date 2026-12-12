@@ -982,7 +982,8 @@ export type ModuleId =
   | "bitbucket"
   | "clickup"
   | "teams"
-  | "gitlab";
+  | "gitlab"
+  | "jira";
 
 export type Capability =
   | "tracker"
@@ -1163,3 +1164,65 @@ export const restoreLocalTasksBackup = (): Promise<boolean> => invoke("restore_l
 /** One-way copy of a Linear team's cached issues into a local list. */
 export const importLinearToLocal = (teamId: string, listId: string): Promise<LocalImportResult> =>
   invoke("import_linear_to_local", { teamId, listId });
+
+// ── Jira Cloud tracker (read-only) ──────────────────────────────────────────
+// Tasks come back in the neutral shapes the Issues, Calendar and Dependencies
+// screens already read; ids carry the `jr_` prefix. The API token never returns.
+
+export type JiraStatus = {
+  state: "not_configured" | "unverified" | "connected";
+  /** The verified account's display name. */
+  name: string | null;
+  site: string | null;
+  email: string | null;
+  projectKeys: string[];
+};
+export type JiraProject = { id: string; key: string; name: string };
+export type JiraComment = {
+  id: string;
+  author: string | null;
+  /** Markdown, converted from Jira's document format in Rust. */
+  body: string;
+  createdAt: string;
+  updatedAt: string | null;
+};
+export type JiraChild = {
+  id: string;
+  identifier: string;
+  title: string;
+  stateName: string | null;
+  stateType: string;
+  stateColor: string;
+};
+export type JiraDetail = Issue & {
+  labels: Label[];
+  issueType: string | null;
+  reporterName: string | null;
+  parent: { id: string; identifier: string; title: string } | null;
+  subtasks: JiraChild[];
+  relations: Relation[];
+  comments: JiraComment[];
+};
+/** "live" was just fetched from Jira; "cache" is the last copy (offline or rate limited). */
+export type JiraDetailResult = { source: "live" | "cache"; detail: JiraDetail };
+
+/** Site (`https://<name>.atlassian.net`) and email are saved as settings, the token in the keychain. */
+export const setJiraCredentials = (site: string, email: string, token: string): Promise<void> =>
+  invoke("set_jira_credentials", { site, email, token });
+export const clearJiraCredentials = (): Promise<void> => invoke("clear_jira_credentials");
+export const getJiraStatus = (): Promise<JiraStatus> => invoke("get_jira_status");
+export const testJiraConnection = (): Promise<JiraStatus> => invoke("test_jira_connection");
+export const listJiraProjects = (): Promise<JiraProject[]> => invoke("list_jira_projects");
+export const setJiraProjects = (keys: string[]): Promise<string[]> => invoke("set_jira_projects", { keys });
+export const syncJira = (full = false): Promise<SyncResult> => invoke("sync_jira", { full });
+export const listJiraTasks = (args: IssueFilters): Promise<IssueListItem[]> => invoke("list_jira_tasks", { args });
+export const listJiraCalendar = (args: { start: string; end: string } & IssueFilters): Promise<CalendarIssue[]> =>
+  invoke("list_jira_calendar", { args });
+export const listJiraUnscheduled = (args: IssueFilters): Promise<CalendarIssue[]> =>
+  invoke("list_jira_unscheduled", { args });
+export const listJiraRelations = (): Promise<Relation[]> => invoke("list_jira_relations");
+export const listJiraFilterOptions = (): Promise<FilterOptions> => invoke("list_jira_filter_options");
+export const listJiraStatuses = (): Promise<WorkflowState[]> => invoke("list_jira_statuses");
+export const listJiraUsers = (): Promise<User[]> => invoke("list_jira_users");
+export const getJiraMe = (): Promise<Me | null> => invoke("get_jira_me");
+export const getJiraIssueDetail = (id: string): Promise<JiraDetailResult> => invoke("get_jira_issue_detail", { id });

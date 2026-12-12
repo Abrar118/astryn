@@ -49,7 +49,7 @@ import {
   useUpdateTask,
   useViewer,
 } from "@/lib/taskQueries";
-import { ME, trackerOf } from "@/lib/tracker";
+import { ME, isReadOnly, trackerOf } from "@/lib/tracker";
 import { useLocalTree } from "@/lib/localTaskQueries";
 import { dhakaDateFromTimestamp, dhakaToday, isOverdue } from "@/lib/dates";
 import type { IssueListItem, IssueFilters, LocalSpace, LocalTask, UpdateIssuePatch, WorkflowState } from "@/lib/commands";
@@ -269,6 +269,10 @@ function BoardCardView({
   );
 }
 
+/** A Jira sprint's filter id: its number, which the Rust cache stores as the task's cycle number. */
+const jiraSprintKey = (t: IssueListItem): string | null =>
+  trackerOf(t.id) === "jira" && t.cycleNumber != null ? `jr_sprint_${t.cycleNumber}` : null;
+
 const CARD_CLASS = "rounded-lg border border-border bg-card p-3 transition-colors hover:bg-accent";
 
 /** A draggable board card (@dnd-kit). Disabled groupings render it click-only. */
@@ -466,7 +470,19 @@ export function IssuesView() {
   const scopeListId = tree?.lists.some((l) => l.id === filters.teamId) ? filters.teamId ?? null : null;
   const scopeList = tree?.lists.find((l) => l.id === scopeListId);
   const sprints = tree?.sprints.filter((s) => s.spaceId === scopeList?.spaceId) ?? [];
-  const activeSprint = sprints.some((s) => s.id === sprintId) ? sprintId : null;
+  // Jira sprints ride the cycle fields; they are listed from the tasks themselves, newest first.
+  const jiraSprints = useMemo(() => {
+    const seen = new Map<string, { id: string; name: string; n: number }>();
+    for (const t of issues ?? []) {
+      const key = jiraSprintKey(t);
+      if (!key || !t.cycleName || t.cycleNumber == null) continue;
+      if (filters.teamId && t.teamId !== filters.teamId) continue;
+      seen.set(key, { id: key, name: t.cycleName, n: t.cycleNumber });
+    }
+    return selected.includes("jira") ? [...seen.values()].sort((a, b) => b.n - a.n) : [];
+  }, [issues, selected, filters.teamId]);
+  const sprintOptions = [...sprints.map((s) => ({ id: s.id, name: s.name })), ...jiraSprints];
+  const activeSprint = sprintOptions.some((s) => s.id === sprintId) ? sprintId : null;
   const addListId = scopeListId ?? tree?.lists[0]?.id ?? null;
   const openCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -506,7 +522,7 @@ export function IssuesView() {
         (!filters.teamId || i.teamId === filters.teamId) &&
         (!assignee || (assignee === ME ? mine.includes(i.assigneeId ?? "") : i.assigneeId === assignee)) &&
         (!filters.projectId || i.projectId === filters.projectId) &&
-        (!activeSprint || (i as LocalTask).sprintId === activeSprint),
+        (!activeSprint || ((i as LocalTask).sprintId ?? jiraSprintKey(i)) === activeSprint),
     );
     if (completed === "active") arr = arr.filter((i) => i.stateType !== "completed" && i.stateType !== "canceled");
     if (!showSubIssues) arr = arr.filter((i) => !i.parentId);
@@ -663,7 +679,7 @@ export function IssuesView() {
             </select>
             <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           </div>
-          {sprints.length > 0 && (
+          {sprintOptions.length > 0 && (
             <div className="relative">
               <select
                 aria-label="Sprint"
@@ -672,7 +688,7 @@ export function IssuesView() {
                 onChange={(e) => setSprintId(e.target.value || null)}
               >
                 <option value="">All sprints</option>
-                {sprints.map((sp) => (
+                {sprintOptions.map((sp) => (
                   <option key={sp.id} value={sp.id}>{sp.name}</option>
                 ))}
               </select>
@@ -823,7 +839,7 @@ export function IssuesView() {
                         display={display}
                         avatar={avatarOf(i.assigneeId)}
                         today={today}
-                        disabled={!dndEnabled}
+                        disabled={!dndEnabled || isReadOnly(i.id)}
                         onOpen={open}
                         onContextMenu={(e) => openMenu(e, i.id)}
                       />

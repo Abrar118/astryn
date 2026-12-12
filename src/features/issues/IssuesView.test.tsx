@@ -81,6 +81,36 @@ const pickSource = (name: string) => {
   fireEvent.click(screen.getByText(name));
 };
 
+describe("IssuesView Jira tasks", () => {
+  const jiraTask = task("jr_1", { identifier: "PROJ-1", title: "Jira ticket", teamId: "jr_10", teamKey: "PROJ", stateId: "jr_3", stateName: "Doing" });
+
+  it("lists a Jira ticket and gives its board card no drag affordance", () => {
+    localStorage.setItem("astryn.issues-view", JSON.stringify({ viewMode: "board", groupBy: "status" }));
+    state.trackers = ["linear", "jira"];
+    state.tasks = [linearTask, jiraTask];
+    state.statuses = [
+      { id: "lin_todo", name: "Todo", type: "unstarted", color: "#999999", teamId: "team1" },
+      { id: "jr_3", name: "Doing", type: "started", color: "#f2c94c", teamId: "jr_10" },
+    ];
+    render(<IssuesView />);
+    const jira = screen.getByText("Jira ticket").closest("[aria-roledescription]");
+    const linear = screen.getByText("Linear issue").closest("[aria-roledescription]");
+    expect(jira?.getAttribute("aria-disabled")).toBe("true");
+    expect(linear?.getAttribute("aria-disabled")).toBe("false");
+  });
+
+  it("offers Jira as a source of its own", () => {
+    state.trackers = ["linear", "jira"];
+    state.tasks = [linearTask, jiraTask];
+    render(<IssuesView />);
+    expect(screen.getByText("Jira ticket")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /sources/i }));
+    fireEvent.click(screen.getByText("Jira"));
+    expect(screen.queryByText("Linear issue")).toBeNull();
+    expect(screen.getByText("Jira ticket")).toBeTruthy();
+  });
+});
+
 describe("IssuesView sources", () => {
   it("lists every tracker's tasks in one list by default", () => {
     render(<IssuesView />);

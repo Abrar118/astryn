@@ -13,7 +13,7 @@ import {
   type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { CornerDownRight } from "lucide-react";
-import type { Task } from "@/lib/tracker";
+import { isReadOnly, type Task } from "@/lib/tracker";
 import { isOverdue } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { StatusIcon } from "@/features/drawer/issueGlyphs";
@@ -92,7 +92,7 @@ function Card({
   onMenu: (e: MouseEvent, id: string) => void;
   onKey: (e: KeyboardEvent, task: Task) => void;
 }) {
-  const drag = useDraggable({ id: task.id });
+  const drag = useDraggable({ id: task.id, disabled: isReadOnly(task.id) });
   const overdue = isOverdue(task.dueDate, task.stateType, today);
   return (
     <div
@@ -184,7 +184,7 @@ export function WeekBoard({ columns, today, hintId, parentOf, onOpen, onMenu, on
   const nameOf = (id: UniqueIdentifier) => taskById.get(String(id))?.identifier ?? "task";
 
   const move = (task: Task, date: string) => {
-    if (date === task.dueDate) return;
+    if (date === task.dueDate || isReadOnly(task.id)) return;
     onMove(task.id, date);
     setAnnouncement(`Moved ${task.identifier} to ${columns.find((c) => c.date === date)?.label ?? date}.`);
   };
