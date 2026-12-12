@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 
 const setParams = vi.hoisted(() => vi.fn());
 const createTask = vi.hoisted(() => vi.fn());
+const updateTask = vi.hoisted(() => vi.fn());
+const dnd = vi.hoisted(() => ({ onDragEnd: undefined as undefined | ((e: unknown) => void), disabled: {} as Record<string, boolean> }));
 const state = vi.hoisted(() => ({
   trackers: ["linear", "local-tasks"] as string[],
   tasks: [] as unknown[],
@@ -11,6 +13,24 @@ const state = vi.hoisted(() => ({
   tree: undefined as unknown,
 }));
 
+// Drag events can't be produced in jsdom, so the context hands its drop handler to the test.
+vi.mock("@dnd-kit/core", () => ({
+  DndContext: ({ children, onDragEnd }: { children: React.ReactNode; onDragEnd: (e: unknown) => void }) => {
+    dnd.onDragEnd = onDragEnd;
+    return <>{children}</>;
+  },
+  DragOverlay: () => null,
+  KeyboardSensor: class {},
+  PointerSensor: class {},
+  pointerWithin: () => [],
+  useSensor: () => ({}),
+  useSensors: () => [],
+  useDraggable: ({ id, disabled }: { id: string; disabled?: boolean }) => {
+    dnd.disabled[id] = !!disabled;
+    return { attributes: {}, listeners: {}, setNodeRef: () => {}, isDragging: false };
+  },
+  useDroppable: () => ({ setNodeRef: () => {}, isOver: false }),
+}));
 vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(), setParams] }));
 vi.mock("@/lib/queries", () => ({ useConnectionStatus: () => ({ data: { state: "connected" } }) }));
 vi.mock("@/lib/tabs", () => ({ useWorkspace: () => ({ setActiveView: vi.fn() }) }));
@@ -22,7 +42,7 @@ vi.mock("@/lib/taskQueries", () => ({
   useTaskUsers: () => ({ data: [] }),
   useTaskFilterOptions: () => ({ data: { teams: [], projects: [] } }),
   useViewer: () => ({ ids: {}, viewerIds: [], name: null }),
-  useUpdateTask: () => ({ mutate: vi.fn() }),
+  useUpdateTask: () => ({ mutate: updateTask }),
 }));
 vi.mock("@/lib/localTaskQueries", () => ({
   useLocalTree: () => ({ data: state.tree }),
@@ -47,6 +67,12 @@ function task(id: string, over: Record<string, unknown> = {}) {
     ...over,
   };
 }
+
+const local = (n: number, over: Record<string, unknown> = {}) =>
+  task(`lt_${n}`, {
+    title: `Local ${n}`, teamId: "lt_list", projectId: "lt_space", startDate: null, spaceId: "lt_space",
+    sprintId: null, position: n, listName: "Tasks", checklistDone: 0, checklistTotal: 0, ...over,
+  });
 
 const linearTask = task("lin1", { title: "Linear issue", stateId: "lin_todo", stateName: "Todo" });
 const localTask = task("lt_1", {
@@ -93,10 +119,9 @@ describe("IssuesView Jira tasks", () => {
       { id: "jr_3", name: "Doing", type: "started", color: "#f2c94c", teamId: "jr_10" },
     ];
     render(<IssuesView />);
-    const jira = screen.getByText("Jira ticket").closest("[aria-roledescription]");
-    const linear = screen.getByText("Linear issue").closest("[aria-roledescription]");
-    expect(jira?.getAttribute("aria-disabled")).toBe("true");
-    expect(linear?.getAttribute("aria-disabled")).toBe("false");
+    expect(screen.getByText("Jira ticket")).toBeTruthy();
+    expect(dnd.disabled.jr_1).toBe(true);
+    expect(dnd.disabled.lin1).toBe(false);
   });
 
   it("offers Jira as a source of its own", () => {
@@ -162,5 +187,72 @@ describe("IssuesView sources", () => {
     fireEvent.change(input, { target: { value: "Write spec" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(createTask).toHaveBeenCalledWith({ listId: "lt_list", title: "Write spec" }, expect.anything());
+  });
+
+  it("highlights no local scope while another tracker's team filter is on", () => {
+    render(<IssuesView />);
+    const nav = screen.getByRole("navigation", { name: "Spaces and lists" });
+    expect(within(nav).getByRole("button", { name: "All tasks" }).getAttribute("aria-current")).toBe("page");
+    cleanup();
+
+    localStorage.setItem("astryn.issues-view", JSON.stringify({ filters: { teamId: "team1" } }));
+    render(<IssuesView />);
+    const scoped = screen.getByRole("navigation", { name: "Spaces and lists" });
+    expect(within(scoped).getByRole("button", { name: "All tasks" }).getAttribute("aria-current")).toBeNull();
+    expect(within(scoped).getByText("Tasks").closest("button")?.getAttribute("aria-current")).toBeNull();
+  });
+});
+
+describe("IssuesView hand-ordered trackers", () => {
+  it("adds a task into the status group it's added from", () => {
+    render(<IssuesView />);
+    // Only the local list's "To do" group can create (Linear's "Todo" can't).
+    fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+    const input = screen.getByRole("textbox", { name: "New task title" });
+    fireEvent.change(input, { target: { value: "Plan" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(createTask).toHaveBeenCalledWith({ listId: "lt_list", statusId: "todo", title: "Plan" }, expect.anything());
+  });
+
+  it("offers no inline add when only Linear is shown", () => {
+    state.trackers = ["linear"];
+    state.tasks = [linearTask];
+    render(<IssuesView />);
+    expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+  });
+
+  it("nests a local sub-task under its parent, and folds it", () => {
+    state.tasks = [local(1), local(2, { parentId: "lt_1" })];
+    render(<IssuesView />);
+    expect(screen.getByText("Local 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide sub-issues" }));
+    expect(screen.queryByText("Local 2")).toBeNull();
+  });
+
+  it("leaves Linear sub-issues flat", () => {
+    state.tasks = [task("lin1"), task("lin2", { parentId: "lin1" })];
+    render(<IssuesView />);
+    expect(screen.queryByRole("button", { name: "Hide sub-issues" })).toBeNull();
+    expect(screen.getByText("Task lin2")).toBeTruthy();
+  });
+
+  it("drops a card before another with a new position", () => {
+    localStorage.setItem("astryn.issues-view", JSON.stringify({ viewMode: "board", source: "local-tasks" }));
+    state.tasks = [local(1), local(2), local(3)];
+    render(<IssuesView />);
+    dnd.onDragEnd?.({ active: { id: "lt_3" }, over: { id: "card:lt_1" } });
+    expect(updateTask).toHaveBeenCalledWith({ id: "lt_3", patch: { position: 0 } });
+  });
+
+  it("changes status and position together when dropped into another column", () => {
+    localStorage.setItem("astryn.issues-view", JSON.stringify({ viewMode: "board", source: "local-tasks" }));
+    state.statuses = [
+      { id: "lt_todo", name: "To do", type: "unstarted", color: "#999999", teamId: "lt_list" },
+      { id: "lt_doing", name: "Doing", type: "started", color: "#d99a2b", teamId: "lt_list" },
+    ];
+    state.tasks = [local(1, { stateId: "lt_todo" }), local(2, { stateId: "lt_doing", stateName: "Doing", stateType: "started", position: 5 })];
+    render(<IssuesView />);
+    dnd.onDragEnd?.({ active: { id: "lt_1" }, over: { id: "card:lt_2" } });
+    expect(updateTask).toHaveBeenCalledWith({ id: "lt_1", patch: { stateId: "lt_doing", position: 4 } });
   });
 });

@@ -65,6 +65,8 @@ export const LOCAL_ME = "lt_me";
 
 /** A task row. Field meanings are tracker-neutral (team = workflow scope, cycle = iteration, …). */
 export type Task = IssueListItem;
+/** A task's sort position among its peers; only trackers that order by hand (local tasks) set one. */
+export const positionOf = (t: Task): number | null => (t as Task & { position?: number }).position ?? null;
 /** A task's start date; only trackers that have one (local tasks) set it. */
 export const startDateOf = (t: Task): string | null => (t as Task & { startDate?: string | null }).startDate ?? null;
 /** The light row the calendar and unscheduled rail render. */
@@ -127,9 +129,20 @@ export function resolveAllFilters(
   });
 }
 
+/** What a tracker's tasks can do on the Issues page; the page offers a control only when the owner can. */
+export type TrackerCapabilities = {
+  /** Tasks carry a `position` and can be dragged into a new order. */
+  reorder: boolean;
+  /** Sub-tasks nest under their parent in the list view. */
+  nestSubtasks: boolean;
+  /** New tasks can be created inline, in a status group. */
+  create: boolean;
+};
+
 export type TrackerAdapter = {
   /** View-only tracker: the UI offers no edits and the write methods reject. */
   readOnly: boolean;
+  capabilities: TrackerCapabilities;
   listTasks: (filters: TaskFilters) => Promise<Task[]>;
   listCalendar: (args: { start: string; end: string } & TaskFilters) => Promise<TaskSummary[]>;
   listUnscheduled: (filters: TaskFilters) => Promise<TaskSummary[]>;
@@ -197,6 +210,7 @@ export function patchLocalDetail(cached: unknown, patch: TaskPatch): LocalTaskDe
 export const TRACKER_ADAPTERS: Record<TrackerId, TrackerAdapter> = {
   linear: {
     readOnly: false,
+    capabilities: { reorder: false, nestSubtasks: false, create: false },
     listTasks: (f) => listIssues(f),
     listCalendar: (a) => listCalendarIssues(a),
     listUnscheduled: (f) => listUnscheduled(f),
@@ -214,6 +228,7 @@ export const TRACKER_ADAPTERS: Record<TrackerId, TrackerAdapter> = {
   },
   jira: {
     readOnly: true,
+    capabilities: { reorder: false, nestSubtasks: false, create: false },
     listTasks: (f) => listJiraTasks(f),
     listCalendar: (a) => listJiraCalendar(a),
     listUnscheduled: (f) => listJiraUnscheduled(f),
@@ -231,6 +246,7 @@ export const TRACKER_ADAPTERS: Record<TrackerId, TrackerAdapter> = {
   },
   "local-tasks": {
     readOnly: false,
+    capabilities: { reorder: true, nestSubtasks: true, create: true },
     listTasks: (f) => listLocalTasks(f),
     listCalendar: (a) => listLocalCalendar(a),
     listUnscheduled: (f) => listLocalUnscheduled(f),
