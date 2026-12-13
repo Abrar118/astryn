@@ -238,7 +238,16 @@ export type UpdateIssuePatch = {
 };
 
 export type Cycle = { id: string; number: number | null; name: string | null; teamId: string | null };
-export type WorkflowState = { id: string; name: string; type: string; color: string; teamId: string };
+export type WorkflowState = {
+  id: string;
+  name: string;
+  type: string;
+  color: string;
+  teamId: string;
+  /** Jira: the board column this status sits in, and that column's place (board order). */
+  column?: string;
+  rank?: number;
+};
 
 export type CreateIssueInput = {
   teamId: string;

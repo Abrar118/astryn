@@ -15,9 +15,10 @@ use super::{now_epoch, AppState, CmdError, Me};
 use crate::db::issues::{CalendarIssue, FilterOptions, IssueListItem, RelationItem};
 use crate::db::jira::{self as jdb, Filters, JiraDetail, StatusOption, UserOption};
 use crate::jira::issues::{
-    build_jql, field_list, find_sprint_field, parse_comments, parse_issue, parse_myself,
-    parse_project_page, parse_search_page, search_body, since_bound, valid_project_key,
-    JiraProject, COMMENT_LIMIT, MAX_PAGES, PROJECT_MAX_PAGES,
+    build_jql, build_status_rows, field_list, find_sprint_field, parse_board_columns,
+    parse_comments, parse_first_board_id, parse_issue, parse_myself, parse_project_page,
+    parse_project_statuses, parse_search_page, search_body, since_bound, valid_project_key,
+    JiraProject, StatusRow, COMMENT_LIMIT, MAX_PAGES, PROJECT_MAX_PAGES,
 };
 use crate::jira::{
     basic_authorization, normalize_site, valid_credentials, JiraConn, JiraCredentialProvider,
@@ -30,6 +31,8 @@ pub const JIRA_TOKEN_ACCOUNT: &str = "jira_api_token";
 const SPRINT_FIELD_KEY: &str = "jira_sprint_field";
 /// Picked projects are capped so one JQL stays small.
 const MAX_PROJECTS: usize = 50;
+/// Board layouts change rarely; a poll refreshes them at most this often (seconds).
+const COLUMNS_MAX_AGE: u64 = 3600;
 
 impl From<JiraError> for CmdError {
     fn from(e: JiraError) -> Self {
@@ -255,6 +258,68 @@ pub async fn set_jira_projects_logic(
     Ok(clean)
 }
 
+/// Refresh each picked project's workflow statuses and board columns. A project
+/// without a board (or whose board the account cannot read) keeps one column per
+/// status. Only rate limiting and auth failures stop the run; anything else
+/// skips that project, so a board problem never fails the issue sync.
+async fn sync_board_layout<F, Fut>(
+    pool: &SqlitePool,
+    generation: &AtomicU64,
+    gen0: u64,
+    keys: &[String],
+    fetch: &F,
+) -> Result<(), JiraError>
+where
+    F: Fn(JiraRequest) -> Fut,
+    Fut: Future<Output = Result<Value, JiraError>>,
+{
+    let fatal = |e: &JiraError| matches!(e, JiraError::RateLimited(_) | JiraError::Auth);
+    let mut projects: Vec<(String, Vec<StatusRow>)> = Vec::new();
+    for key in keys.iter().filter(|k| valid_project_key(k)) {
+        let statuses = match fetch(JiraRequest::get(format!(
+            "/rest/api/3/project/{key}/statuses"
+        )))
+        .await
+        .and_then(|v| parse_project_statuses(&v))
+        {
+            Ok(s) => s,
+            Err(e) if fatal(&e) => return Err(e),
+            Err(_) => continue,
+        };
+        let board = async {
+            let list = fetch(JiraRequest::get(format!(
+                "/rest/agile/1.0/board?projectKeyOrId={key}&maxResults=1"
+            )))
+            .await?;
+            let id = parse_first_board_id(&list).ok_or(JiraError::Api)?;
+            let config = fetch(JiraRequest::get(format!(
+                "/rest/agile/1.0/board/{id}/configuration"
+            )))
+            .await?;
+            parse_board_columns(&config)
+        }
+        .await;
+        let columns = match board {
+            Ok(c) => Some(c),
+            Err(e) if fatal(&e) => return Err(e),
+            Err(_) => None,
+        };
+        projects.push((
+            key.clone(),
+            build_status_rows(&statuses, columns.as_deref()),
+        ));
+    }
+    if generation.load(Ordering::SeqCst) != gen0 {
+        return Ok(());
+    }
+    // A failed save is not worth failing the sync for: the next poll retries.
+    if jdb::replace_statuses(pool, &projects).await.is_ok() && projects.len() == keys.len() {
+        let _ =
+            crate::db::save_setting(pool, jdb::COLUMNS_SYNCED_KEY, &now_epoch().to_string()).await;
+    }
+    Ok(())
+}
+
 /// Sync the picked projects. Oldest-updated first, so the cursor (the newest
 /// `updated` saved so far) is a valid resume point after every page, including
 /// a run cut short by the page cap or an error.
@@ -316,6 +381,17 @@ where
             .map(|_| ()),
     }
     .map_err(db_err)?;
+
+    let layout_age = crate::db::load_setting(pool, jdb::COLUMNS_SYNCED_KEY)
+        .await
+        .map_err(db_err)?
+        .and_then(|s| s.parse::<u64>().ok())
+        .map(|at| now_epoch().saturating_sub(at));
+    if full || layout_age.is_none_or(|age| age >= COLUMNS_MAX_AGE) {
+        sync_board_layout(pool, generation, gen0, &keys, &fetch)
+            .await
+            .map_err(arm)?;
+    }
 
     let cursor = if full {
         None
@@ -694,6 +770,15 @@ mod tests {
                 "/rest/api/3/myself" => {
                     Ok(json!({"accountId": "abc", "displayName": "Ada", "emailAddress": "a@b.c"}))
                 }
+                "/rest/api/3/project/PROJ/statuses" => Ok(json!([{"id": "1", "statuses": [
+                    {"id": "1", "name": "Open", "statusCategory": {"key": "new"}},
+                    {"id": "3", "name": "Doing", "statusCategory": {"key": "indeterminate"}},
+                    {"id": "5", "name": "Closed", "statusCategory": {"key": "done"}}]}])),
+                p if p.starts_with("/rest/agile/1.0/board?") => Ok(json!({"values": [{"id": 7}]})),
+                "/rest/agile/1.0/board/7/configuration" => Ok(json!({"columnConfig": {"columns": [
+                    {"name": "Ready", "statuses": [{"id": "1"}]},
+                    {"name": "QA", "statuses": []},
+                    {"name": "Shipped", "statuses": [{"id": "5"}]}]}})),
                 "/rest/api/3/field" => Ok(json!([
                     {"id": "customfield_10020", "schema": {"custom": "com.pyxis.greenhopper.jira:gh-sprint"}}
                 ])),
@@ -782,6 +867,67 @@ mod tests {
                 .unwrap()
                 .len(),
             2
+        );
+    }
+
+    #[tokio::test]
+    async fn sync_stores_the_board_layout_and_a_board_failure_never_fails_it() {
+        let (_d, pool) = pool().await;
+        pick(&pool).await;
+        let (gen, limit) = (AtomicU64::new(0), AtomicU64::new(0));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let pages = vec![json!({"issues": [issue(1, "2026-12-01T10:00:00.000+0000")]})];
+        sync_jira_logic(&pool, SITE, &gen, &limit, false, fake(pages, log.clone()))
+            .await
+            .unwrap();
+        let layout: Vec<_> = jdb::statuses(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.name, s.column, s.rank))
+            .collect();
+        assert_eq!(
+            layout,
+            [
+                ("Open".into(), "Ready".into(), 0),
+                ("Closed".into(), "Shipped".into(), 1),
+                // On no board column: after the board's, and "Doing" has issues too.
+                ("Doing".into(), "Doing".into(), 2),
+            ]
+        );
+        // Fresh layout: an ordinary poll does not ask again.
+        let n = log.lock().unwrap().len();
+        let pages = vec![json!({"issues": []})];
+        sync_jira_logic(&pool, SITE, &gen, &limit, false, fake(pages, log.clone()))
+            .await
+            .unwrap();
+        assert!(log.lock().unwrap()[n..]
+            .iter()
+            .all(|r| !r.path.contains("statuses") && !r.path.contains("agile")));
+
+        // A forbidden board falls back to one column per status; the sync still succeeds.
+        let inner = fake(vec![json!({"issues": []})], Default::default());
+        sync_jira_logic(&pool, SITE, &gen, &limit, true, |req| {
+            if req.path.starts_with("/rest/agile/") {
+                return std::future::ready(Err(JiraError::Forbidden));
+            }
+            inner(req)
+        })
+        .await
+        .unwrap();
+        let layout: Vec<_> = jdb::statuses(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.column, s.rank))
+            .collect();
+        assert_eq!(
+            layout,
+            [
+                ("Open".into(), 0),
+                ("Doing".into(), 1),
+                ("Closed".into(), 2)
+            ]
         );
     }
 

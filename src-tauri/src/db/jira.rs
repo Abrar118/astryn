@@ -9,7 +9,7 @@ use sqlx::{Sqlite, SqlitePool, Transaction};
 use super::issues::{
     CalendarIssue, FilterOptions, Issue, IssueListItem, Label, RelationItem, TeamOption,
 };
-use crate::jira::issues::{state_color, ParsedComment, ParsedIssue};
+use crate::jira::issues::{state_color, ParsedComment, ParsedIssue, StatusRow};
 
 pub const SITE_KEY: &str = "jira_site";
 pub const EMAIL_KEY: &str = "jira_email";
@@ -17,9 +17,12 @@ pub const ACCOUNT_ID_KEY: &str = "jira_account_id";
 pub const ACCOUNT_NAME_KEY: &str = "jira_account_name";
 pub const PROJECTS_KEY: &str = "jira_projects";
 pub const CURSOR_KEY: &str = "jira_sync_cursor";
+/// Epoch seconds of the last complete board-layout refresh.
+pub const COLUMNS_SYNCED_KEY: &str = "jira_columns_synced_at";
 
-const ISSUE_TABLES: [&str; 4] = [
+const ISSUE_TABLES: [&str; 5] = [
     "jira_issues",
+    "jira_statuses",
     "jira_labels",
     "jira_relations",
     "jira_comments",
@@ -33,8 +36,9 @@ pub async fn wipe_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query("DELETE FROM settings WHERE key = ?1")
+    sqlx::query("DELETE FROM settings WHERE key IN (?1, ?2)")
         .bind(CURSOR_KEY)
+        .bind(COLUMNS_SYNCED_KEY)
         .execute(&mut *tx)
         .await?;
     tx.commit().await
@@ -89,10 +93,10 @@ async fn upsert_issue(
     sqlx::query(
         "INSERT INTO jira_issues
            (id, identifier, title, description, due_date, priority, url, state_id, state_name,
-            state_type, state_color, assignee_id, assignee_name, team_id, team_key,
+            state_type, state_color, assignee_id, assignee_name, assignee_avatar, team_id, team_key,
             parent_id, parent_key, parent_title, cycle_name, cycle_number, link_count,
             issue_type, reporter_name, created_at, updated_at, completed_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27)
          ON CONFLICT(id) DO UPDATE SET
            identifier=excluded.identifier, title=excluded.title,
            description=COALESCE(excluded.description, jira_issues.description),
@@ -100,6 +104,7 @@ async fn upsert_issue(
            state_id=excluded.state_id, state_name=excluded.state_name,
            state_type=excluded.state_type, state_color=excluded.state_color,
            assignee_id=excluded.assignee_id, assignee_name=excluded.assignee_name,
+           assignee_avatar=excluded.assignee_avatar,
            team_id=excluded.team_id, team_key=excluded.team_key,
            parent_id=excluded.parent_id, parent_key=excluded.parent_key,
            parent_title=excluded.parent_title, cycle_name=excluded.cycle_name,
@@ -122,6 +127,7 @@ async fn upsert_issue(
     .bind(state_color(i.state_type))
     .bind(&i.assignee_id)
     .bind(&i.assignee_name)
+    .bind(&i.assignee_avatar)
     .bind(&i.team_id)
     .bind(&i.team_key)
     .bind(i.parent.as_ref().map(|p| p.id.as_str()))
@@ -352,7 +358,9 @@ pub async fn filter_options(pool: &SqlitePool) -> Result<FilterOptions, sqlx::Er
 }
 
 /// A status in the neutral workflow-state shape (`teamId` = the project it was seen in).
-#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+/// `column` is the board column it sits in and `rank` that column's place, over
+/// all picked projects (columns of the same name merge, the first board leads).
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusOption {
     pub id: String,
@@ -360,36 +368,169 @@ pub struct StatusOption {
     pub r#type: String,
     pub color: String,
     pub team_id: String,
+    pub column: String,
+    pub rank: i64,
 }
 
+/// Replace the stored layout of the given projects (all or nothing).
+pub async fn replace_statuses(
+    pool: &SqlitePool,
+    projects: &[(String, Vec<StatusRow>)],
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    for (key, rows) in projects {
+        sqlx::query("DELETE FROM jira_statuses WHERE team_key = ?1")
+            .bind(key)
+            .execute(&mut *tx)
+            .await?;
+        for r in rows {
+            sqlx::query(
+                "INSERT OR REPLACE INTO jira_statuses
+                   (team_key, status_id, name, state_type, column_name, column_rank)
+                 VALUES (?1,?2,?3,?4,?5,?6)",
+            )
+            .bind(key)
+            .bind(&r.status_id)
+            .bind(&r.name)
+            .bind(r.state_type)
+            .bind(&r.column_name)
+            .bind(r.column_rank)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await
+}
+
+fn category_order(state_type: &str) -> i64 {
+    match state_type {
+        "unstarted" => 0,
+        "started" => 1,
+        _ => 2,
+    }
+}
+
+/// The statuses of the picked projects (stored workflow layout), plus any
+/// status only seen on a cached issue, which goes after the known columns.
 pub async fn statuses(pool: &SqlitePool) -> Result<Vec<StatusOption>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT DISTINCT state_id AS id, state_name AS name, state_type AS type,
-                state_color AS color, team_id
-         FROM jira_issues WHERE state_id IS NOT NULL AND state_name IS NOT NULL AND team_id IS NOT NULL
-         ORDER BY CASE state_type WHEN 'unstarted' THEN 0 WHEN 'started' THEN 1 ELSE 2 END, state_name",
+    let project_order = load_project_keys(pool).await?;
+    let teams: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT team_key, team_id FROM jira_issues
+         WHERE team_key IS NOT NULL AND team_id IS NOT NULL",
     )
     .fetch_all(pool)
-    .await
+    .await?;
+    let team_id_of = |key: &str| {
+        teams
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, id)| id.clone())
+    };
+
+    // (known board column?, project position, column rank, option)
+    let mut rows: Vec<(bool, usize, i64, StatusOption)> = Vec::new();
+    let stored: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT team_key, status_id, name, state_type, column_name, column_rank FROM jira_statuses",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (team_key, id, name, state_type, column, column_rank) in stored {
+        let Some(team_id) = team_id_of(&team_key) else {
+            continue;
+        };
+        let position = project_order
+            .iter()
+            .position(|k| *k == team_key)
+            .unwrap_or(usize::MAX);
+        rows.push((
+            true,
+            position,
+            column_rank,
+            StatusOption {
+                color: state_color(&state_type).to_string(),
+                id,
+                name,
+                r#type: state_type,
+                team_id,
+                column,
+                rank: 0,
+            },
+        ));
+    }
+    let seen: Vec<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT state_id, state_name, state_type, state_color, team_id FROM jira_issues
+         WHERE state_id IS NOT NULL AND state_name IS NOT NULL AND team_id IS NOT NULL
+         GROUP BY team_id, state_id",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (id, name, state_type, color, team_id) in seen {
+        if rows
+            .iter()
+            .any(|(_, _, _, o)| o.id == id && o.team_id == team_id)
+        {
+            continue;
+        }
+        rows.push((
+            false,
+            usize::MAX,
+            category_order(&state_type),
+            StatusOption {
+                column: name.clone(),
+                id,
+                name,
+                r#type: state_type,
+                color,
+                team_id,
+                rank: 0,
+            },
+        ));
+    }
+
+    // Known columns first, the first project's board leading; a column's rank is
+    // where its name first appears, so equal names across projects merge.
+    rows.sort_by(|a, b| (!a.0, a.1, a.2, &a.3.name).cmp(&(!b.0, b.1, b.2, &b.3.name)));
+    let mut columns: Vec<String> = Vec::new();
+    let mut out = Vec::with_capacity(rows.len());
+    for (_, _, _, mut o) in rows {
+        let rank = match columns.iter().position(|c| *c == o.column) {
+            Some(i) => i,
+            None => {
+                columns.push(o.column.clone());
+                columns.len() - 1
+            }
+        };
+        o.rank = rank as i64;
+        out.push(o);
+    }
+    out.sort_by(|a, b| (a.rank, &a.name).cmp(&(b.rank, &b.name)));
+    Ok(out)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
 pub struct UserOption {
     pub id: String,
     pub name: String,
+    pub avatar_url: Option<String>,
 }
 
 /// Assignees seen in the cache, plus the viewer.
 pub async fn users(pool: &SqlitePool) -> Result<Vec<UserOption>, sqlx::Error> {
     let mut users: Vec<UserOption> = sqlx::query_as(
-        "SELECT DISTINCT assignee_id AS id, assignee_name AS name FROM jira_issues
-         WHERE assignee_id IS NOT NULL AND assignee_name IS NOT NULL ORDER BY assignee_name COLLATE NOCASE",
+        "SELECT assignee_id AS id, MAX(assignee_name) AS name, MAX(assignee_avatar) AS avatar_url
+         FROM jira_issues WHERE assignee_id IS NOT NULL AND assignee_name IS NOT NULL
+         GROUP BY assignee_id ORDER BY name COLLATE NOCASE",
     )
     .fetch_all(pool)
     .await?;
     if let Some((id, name)) = load_viewer(pool).await? {
         if !users.iter().any(|u| u.id == id) {
-            users.push(UserOption { id, name });
+            users.push(UserOption {
+                id,
+                name,
+                avatar_url: None,
+            });
         }
     }
     Ok(users)
@@ -541,7 +682,8 @@ mod tests {
         json!({"id": id, "key": key, "fields": {
             "summary": format!("Task {key}"),
             "status": {"id": "3", "name": "Doing", "statusCategory": {"key": status_cat}},
-            "assignee": {"accountId": "abc", "displayName": "Ada"},
+            "assignee": {"accountId": "abc", "displayName": "Ada",
+                "avatarUrls": {"48x48": "https://secure.gravatar.com/avatar/ada"}},
             "priority": {"name": "High"}, "labels": ["x"], "duedate": due,
             "created": "2026-11-01T09:00:00.000+0000", "updated": updated,
             "project": {"id": "10", "key": "PROJ", "name": "Project"},
@@ -611,8 +753,14 @@ mod tests {
         assert_eq!(rels[0].r#type, "blocks");
         assert_eq!(rels[0].related_id, "jr_99");
         assert_eq!(filter_options(&pool).await.unwrap().teams[0].key, "PROJ");
-        assert_eq!(statuses(&pool).await.unwrap().len(), 2);
-        assert_eq!(users(&pool).await.unwrap()[0].name, "Ada");
+        // Both rows share one status id, so it is one status.
+        assert_eq!(statuses(&pool).await.unwrap().len(), 1);
+        let u = users(&pool).await.unwrap();
+        assert_eq!(u[0].name, "Ada");
+        assert_eq!(
+            u[0].avatar_url.as_deref(),
+            Some("https://secure.gravatar.com/avatar/ada")
+        );
     }
 
     #[tokio::test]

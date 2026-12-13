@@ -132,19 +132,24 @@ function groupIssues(
   by: GroupBy,
   usersById: Map<string, string>,
   states: WorkflowState[],
+  /** Jira alone: one column per board column, in the board's order (unknown statuses last). */
+  boardOrder = false,
 ): Group[] {
   if (by === "none") return [{ key: "all", label: "All issues", issues, rank: 0 }];
   const map = new Map<string, Group>();
+  const columnOf = new Map<string, string>();
   if (by === "status") {
     for (const state of states) {
-      if (!map.has(state.name)) {
-        map.set(state.name, {
-          key: state.name,
-          label: state.name,
+      const column = boardOrder && state.column ? state.column : state.name;
+      columnOf.set(state.id, column);
+      if (!map.has(column)) {
+        map.set(column, {
+          key: column,
+          label: column,
           color: state.color,
           type: state.type,
           issues: [],
-          rank: stateRank(state.type, state.name),
+          rank: boardOrder && state.rank != null ? state.rank : stateRank(state.type, state.name),
         });
       }
     }
@@ -156,11 +161,12 @@ function groupIssues(
     let type: string | undefined;
     let rank: number;
     if (by === "status") {
-      key = i.stateName || i.stateType || "none";
-      label = i.stateName || "No status";
+      const column = boardOrder && i.stateId ? columnOf.get(i.stateId) : undefined;
+      key = column ?? (i.stateName || i.stateType || "none");
+      label = column ?? (i.stateName || "No status");
       color = i.stateColor || undefined;
       type = i.stateType;
-      rank = stateRank(i.stateType, i.stateName);
+      rank = (boardOrder ? 1000 : 0) + stateRank(i.stateType, i.stateName);
     } else if (by === "assignee") {
       key = i.assigneeId ?? "none";
       label = i.assigneeName || (i.assigneeId ? usersById.get(i.assigneeId) ?? "Unknown" : "No assignee");
@@ -502,6 +508,8 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
   );
   const linearOnly = selected.length === 1 && selected[0] === "linear";
   const localSelected = selected.includes("local-tasks");
+  // Jira alone: statuses group into the board's own columns, in the board's order.
+  const jiraOnly = selected.length === 1 && selected[0] === "jira";
   // Google Tasks alone: no assignee, priority or projects, and its lists are the scope.
   const googleOnly = selected.length === 1 && selected[0] === "google-tasks";
 
@@ -615,11 +623,11 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
 
   const groups = useMemo(() => {
     const applicableStates = workflowStates.filter((state) => !filters.teamId || state.teamId === filters.teamId);
-    const gs = groupIssues(visible, groupBy, usersById, applicableStates);
+    const gs = groupIssues(visible, groupBy, usersById, applicableStates, jiraOnly);
     // Hand-ordered trackers break ties by `position`; the sort is stable for the rest.
     for (const g of gs) g.issues.sort((a, b) => compareIssues(a, b, ordering) || (positionOf(a) ?? 0) - (positionOf(b) ?? 0));
     return gs;
-  }, [visible, groupBy, ordering, usersById, workflowStates, filters.teamId]);
+  }, [visible, groupBy, ordering, usersById, workflowStates, filters.teamId, jiraOnly]);
 
   const open = (id: string) => setParams({ issue: id });
 

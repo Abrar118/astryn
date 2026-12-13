@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 
 /**
- * User avatar. Renders the Linear profile image directly (the avatar CDN hosts
- * are allowlisted in the app CSP `img-src`); on a missing URL or load error it
+ * User avatar. Renders the profile image directly (the avatar CDN hosts of
+ * Linear, GitHub and Jira are allowlisted in the app CSP `img-src`); on a missing URL or load error it
  * falls back to name initials.
  */
 export function Avatar({

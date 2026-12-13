@@ -168,6 +168,8 @@ pub struct ParsedIssue {
     pub state_type: &'static str,
     pub assignee_id: Option<String>,
     pub assignee_name: Option<String>,
+    /// The assignee's avatar (public https image), when Jira sent one.
+    pub assignee_avatar: Option<String>,
     pub reporter_name: Option<String>,
     pub priority: i64,
     pub labels: Vec<String>,
@@ -189,6 +191,15 @@ pub struct ParsedIssue {
 
 fn s(v: &Value, k: &str) -> Option<String> {
     v.get(k).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// A user's avatar: the largest small rendition, https only (it is shown as an `<img>`).
+fn avatar_url(user: &Value) -> Option<String> {
+    let urls = user.get("avatarUrls")?;
+    ["48x48", "32x32", "24x24", "16x16"]
+        .iter()
+        .find_map(|k| s(urls, k))
+        .filter(|u| u.starts_with("https://"))
 }
 
 fn issue_ref(v: &Value) -> Option<ParsedRef> {
@@ -276,6 +287,7 @@ pub fn parse_issue(v: &Value, sprint_field: Option<&str>) -> Option<ParsedIssue>
             .and_then(|a| s(a, "accountId"))
             .map(|i| prefixed(&i)),
         assignee_name: assignee.and_then(|a| s(a, "displayName")),
+        assignee_avatar: assignee.and_then(avatar_url),
         reporter_name: f
             .get("reporter")
             .filter(|r| r.is_object())
@@ -371,6 +383,146 @@ pub fn parse_project_page(page: &Value) -> Result<(Vec<JiraProject>, bool), Jira
         .ok_or(JiraError::Malformed)?;
     let last = page.get("isLast").and_then(Value::as_bool).unwrap_or(true);
     Ok((projects, last))
+}
+
+// ── Board layout ────────────────────────────────────────────────────────────
+
+/// A status of a project's workflow.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkflowStatus {
+    /// Jira's raw status id.
+    pub id: String,
+    pub name: String,
+    pub state_type: &'static str,
+}
+
+/// One board column and the raw status ids it holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoardColumn {
+    pub name: String,
+    pub status_ids: Vec<String>,
+}
+
+/// A status as stored: where it sits on the board.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusRow {
+    /// Neutral (prefixed) status id.
+    pub status_id: String,
+    pub name: String,
+    pub state_type: &'static str,
+    pub column_name: String,
+    pub column_rank: i64,
+}
+
+fn category_rank(state_type: &str) -> u8 {
+    match state_type {
+        "unstarted" => 0,
+        "started" => 1,
+        _ => 2,
+    }
+}
+
+/// `/project/{key}/statuses`: the distinct statuses over all issue types, in
+/// Jira's order but grouped To Do, In Progress, Done.
+pub fn parse_project_statuses(v: &Value) -> Result<Vec<WorkflowStatus>, JiraError> {
+    let mut out: Vec<WorkflowStatus> = Vec::new();
+    for issue_type in v.as_array().ok_or(JiraError::Malformed)? {
+        for st in issue_type
+            .get("statuses")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let (Some(id), Some(name)) = (s(st, "id"), s(st, "name")) else {
+                return Err(JiraError::Malformed);
+            };
+            if out.iter().any(|o| o.id == id) {
+                continue;
+            }
+            let category = st
+                .get("statusCategory")
+                .and_then(|c| c.get("key"))
+                .and_then(Value::as_str)
+                .unwrap_or("new");
+            out.push(WorkflowStatus {
+                id,
+                name,
+                state_type: state_type(category),
+            });
+        }
+    }
+    out.sort_by_key(|st| category_rank(st.state_type));
+    Ok(out)
+}
+
+/// `/agile/1.0/board?projectKeyOrId=…`: the id of the first board, if any.
+pub fn parse_first_board_id(v: &Value) -> Option<i64> {
+    v.get("values")?.as_array()?.first()?.get("id")?.as_i64()
+}
+
+/// `/agile/1.0/board/{id}/configuration`: the board's columns, in order.
+pub fn parse_board_columns(v: &Value) -> Result<Vec<BoardColumn>, JiraError> {
+    v.get("columnConfig")
+        .and_then(|c| c.get("columns"))
+        .and_then(Value::as_array)
+        .ok_or(JiraError::Malformed)?
+        .iter()
+        .map(|c| {
+            Some(BoardColumn {
+                name: s(c, "name")?,
+                status_ids: c
+                    .get("statuses")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|st| s(st, "id"))
+                    .collect(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or(JiraError::Malformed)
+}
+
+/// Place a project's statuses: into its board's columns when it has a board,
+/// then (or without one) each remaining status as a column of its own, after.
+pub fn build_status_rows(
+    statuses: &[WorkflowStatus],
+    columns: Option<&[BoardColumn]>,
+) -> Vec<StatusRow> {
+    let mut rows: Vec<StatusRow> = Vec::new();
+    let mut placed: Vec<&str> = Vec::new();
+    let columns = columns.unwrap_or_default();
+    for (rank, col) in columns.iter().enumerate() {
+        for id in &col.status_ids {
+            let Some(st) = statuses.iter().find(|st| st.id == *id) else {
+                continue;
+            };
+            if placed.contains(&st.id.as_str()) {
+                continue;
+            }
+            placed.push(&st.id);
+            rows.push(StatusRow {
+                status_id: prefixed(&st.id),
+                name: st.name.clone(),
+                state_type: st.state_type,
+                column_name: col.name.clone(),
+                column_rank: rank as i64,
+            });
+        }
+    }
+    let rest = statuses
+        .iter()
+        .filter(|st| !placed.contains(&st.id.as_str()));
+    for (i, st) in rest.enumerate() {
+        rows.push(StatusRow {
+            status_id: prefixed(&st.id),
+            name: st.name.clone(),
+            state_type: st.state_type,
+            column_name: st.name.clone(),
+            column_rank: (columns.len() + i) as i64,
+        });
+    }
+    rows
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -531,6 +683,93 @@ mod tests {
             ]
         );
         assert_eq!(i.links[0].related_state_type.as_deref(), Some("completed"));
+    }
+
+    #[test]
+    fn assignee_avatar_prefers_a_48px_https_url() {
+        let mut v = issue_json();
+        v["fields"]["assignee"]["avatarUrls"] =
+            json!({"24x24": "https://a/24.png", "48x48": "https://a/48.png"});
+        assert_eq!(
+            parse_issue(&v, None).unwrap().assignee_avatar.as_deref(),
+            Some("https://a/48.png")
+        );
+        v["fields"]["assignee"]["avatarUrls"] = json!({"48x48": "http://a/48.png"});
+        assert_eq!(parse_issue(&v, None).unwrap().assignee_avatar, None);
+        assert_eq!(
+            parse_issue(&issue_json(), None).unwrap().assignee_avatar,
+            None
+        );
+    }
+
+    fn workflow() -> Vec<WorkflowStatus> {
+        parse_project_statuses(&json!([
+            {"id": "1", "statuses": [
+                {"id": "10", "name": "Done", "statusCategory": {"key": "done"}},
+                {"id": "11", "name": "To Do", "statusCategory": {"key": "new"}},
+                {"id": "12", "name": "Review", "statusCategory": {"key": "indeterminate"}}]},
+            {"id": "2", "statuses": [
+                {"id": "11", "name": "To Do", "statusCategory": {"key": "new"}},
+                {"id": "13", "name": "Doing", "statusCategory": {"key": "indeterminate"}}]}
+        ]))
+        .unwrap()
+    }
+
+    #[test]
+    fn without_a_board_every_status_is_a_column_ordered_by_category() {
+        let names: Vec<_> = workflow().iter().map(|s| s.name.clone()).collect();
+        assert_eq!(names, ["To Do", "Review", "Doing", "Done"]);
+        let rows = build_status_rows(&workflow(), None);
+        let cols: Vec<_> = rows
+            .iter()
+            .map(|r| (r.column_name.as_str(), r.column_rank))
+            .collect();
+        assert_eq!(
+            cols,
+            [("To Do", 0), ("Review", 1), ("Doing", 2), ("Done", 3)]
+        );
+        assert_eq!(rows[0].status_id, "jr_11");
+    }
+
+    #[test]
+    fn board_columns_group_statuses_and_unmapped_ones_follow() {
+        let config = json!({"columnConfig": {"columns": [
+            {"name": "Backlog", "statuses": [{"id": "11"}]},
+            {"name": "In flight", "statuses": [{"id": "13"}, {"id": "12"}]},
+            {"name": "Shipped", "statuses": [{"id": "10"}, {"id": "99"}]}
+        ]}});
+        let cols = parse_board_columns(&config).unwrap();
+        let rows = build_status_rows(&workflow(), Some(&cols));
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.column_name.as_str(), r.column_rank))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("To Do", "Backlog", 0),
+                ("Doing", "In flight", 1),
+                ("Review", "In flight", 1),
+                ("Done", "Shipped", 2)
+            ]
+        );
+        // A board with leftover statuses appends each as its own column.
+        let partial = parse_board_columns(&json!({"columnConfig": {"columns": [
+            {"name": "Todo", "statuses": [{"id": "11"}]}]}}))
+        .unwrap();
+        let rows = build_status_rows(&workflow(), Some(&partial));
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.column_name.as_str(), r.column_rank))
+                .collect::<Vec<_>>(),
+            [("Todo", 0), ("Review", 1), ("Doing", 2), ("Done", 3)]
+        );
+        assert_eq!(parse_board_columns(&json!({})), Err(JiraError::Malformed));
+        assert_eq!(
+            parse_first_board_id(&json!({"values": [{"id": 7}, {"id": 8}]})),
+            Some(7)
+        );
+        assert_eq!(parse_first_board_id(&json!({"values": []})), None);
     }
 
     #[test]

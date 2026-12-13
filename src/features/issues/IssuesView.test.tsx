@@ -126,6 +126,31 @@ describe("IssuesView Jira tasks", () => {
     expect(dnd.disabled.lin1).toBe(false);
   });
 
+  it("shows every Jira board column, empty ones too, in the board's order", () => {
+    localStorage.setItem("astryn.issues-view", JSON.stringify({ viewMode: "board", groupBy: "status" }));
+    state.trackers = ["jira"];
+    state.tasks = [
+      jiraTask,
+      task("jr_2", { title: "Shipped ticket", teamId: "jr_10", stateId: "jr_6", stateName: "Released", stateType: "completed" }),
+    ];
+    const s = (id: string, name: string, type: string, column: string, rank: number) => ({
+      id, name, type, color: "#999999", teamId: "jr_10", column, rank,
+    });
+    state.statuses = [
+      s("jr_1", "Open", "unstarted", "Ready", 0),
+      s("jr_9", "In QA", "started", "QA", 1),
+      s("jr_5", "Closed", "completed", "Shipped", 2),
+      s("jr_6", "Released", "completed", "Shipped", 2),
+      s("jr_3", "Doing", "started", "Doing", 3),
+    ];
+    render(<IssuesView />);
+    const headers = screen.getAllByText(/^(Ready|QA|Shipped|Doing)$/).map((el) => el.textContent);
+    expect(headers).toEqual(["Ready", "QA", "Shipped", "Doing"]);
+    // A card lands in the column its status belongs to.
+    const shipped = screen.getByText("Shipped").closest("div")!.parentElement!;
+    expect(within(shipped).getByText("Shipped ticket")).toBeTruthy();
+  });
+
   it("offers Jira as a source of its own", () => {
     state.trackers = ["linear", "jira"];
     state.tasks = [linearTask, jiraTask];

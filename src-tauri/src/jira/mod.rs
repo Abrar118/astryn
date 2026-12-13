@@ -134,7 +134,7 @@ pub enum Method {
 #[derive(Debug, Clone)]
 pub struct JiraRequest {
     pub method: Method,
-    /// An API path such as `/rest/api/3/myself`.
+    /// An API path such as `/rest/api/3/myself`, or `/rest/agile/1.0/...` for boards.
     pub path: String,
     pub body: Option<Value>,
 }
@@ -174,7 +174,9 @@ impl JiraClient {
     }
 
     pub async fn call(&self, conn: &JiraConn, req: JiraRequest) -> Result<Value, JiraError> {
-        if !req.path.starts_with("/rest/api/3/") || req.path.contains("//") {
+        let allowed =
+            req.path.starts_with("/rest/api/3/") || req.path.starts_with("/rest/agile/1.0/");
+        if !allowed || req.path.contains("//") {
             return Err(JiraError::Malformed);
         }
         let url = format!("{}{}", conn.site, req.path);
