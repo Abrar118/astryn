@@ -90,6 +90,8 @@ pub enum FactSource {
     LocalTasks,
     /// Google Tasks: every task is the signed-in user's own.
     GoogleTasks,
+    /// Jira's issue cache, scoped to the viewer's account (`jr_<accountId>`).
+    Jira { viewer_id: String },
 }
 
 /// The task sections one tracker contributes.
@@ -144,6 +146,7 @@ pub async fn assemble(
                 FactSource::Linear { viewer_id } => linear_facts(pool, viewer_id, &window).await?,
                 FactSource::LocalTasks => local_facts(pool, &window).await?,
                 FactSource::GoogleTasks => google_facts(pool, &window).await?,
+                FactSource::Jira { viewer_id } => jira_facts(pool, viewer_id, &window).await?,
             };
             tasks.extend(part);
         }
@@ -399,6 +402,113 @@ async fn google_facts(pool: &SqlitePool, window: &WindowArgs) -> Result<TaskFact
     })
 }
 
+/// Jira issues assigned to the viewer, as fact rows (project = the Jira project key).
+const JIRA_SELECT: &str = "SELECT identifier, title, state_name, team_key AS project_name, due_date
+    FROM jira_issues WHERE assignee_id = ?1";
+
+/// Jira's sections, read from the (read-only) Jira cache.
+async fn jira_facts(
+    pool: &SqlitePool,
+    viewer_id: &str,
+    window: &WindowArgs,
+) -> Result<TaskFacts, sqlx::Error> {
+    let completed = sqlx::query_as(&format!(
+        "{JIRA_SELECT} AND state_type = 'completed' AND COALESCE(completed_at, updated_at) >= ?2
+         ORDER BY COALESCE(completed_at, updated_at)"
+    ))
+    .bind(viewer_id)
+    .bind(&window.since)
+    .fetch_all(pool)
+    .await?;
+    let in_progress = sqlx::query_as(&format!(
+        "{JIRA_SELECT} AND state_type = 'started' ORDER BY {PRIO_ORDER}"
+    ))
+    .bind(viewer_id)
+    .fetch_all(pool)
+    .await?;
+    let due_today = match window.kind {
+        ReportKind::Daily => {
+            sqlx::query_as(&format!(
+                "{JIRA_SELECT} AND due_date = ?2 AND state_type NOT IN ('completed','canceled')
+                 ORDER BY {PRIO_ORDER}"
+            ))
+            .bind(viewer_id)
+            .bind(&window.today)
+            .fetch_all(pool)
+            .await?
+        }
+        ReportKind::Weekly => Vec::new(),
+    };
+    let new_this_week = match window.kind {
+        ReportKind::Weekly => {
+            sqlx::query_as(&format!(
+                "{JIRA_SELECT} AND created_at >= ?2 ORDER BY created_at"
+            ))
+            .bind(viewer_id)
+            .bind(&window.since)
+            .fetch_all(pool)
+            .await?
+        }
+        ReportKind::Daily => Vec::new(),
+    };
+
+    // Blocked: an unfinished issue with a `blocked_by` link to an unfinished
+    // issue (the cached link carries the blocker's own state).
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        identifier: String,
+        title: String,
+        state_name: Option<String>,
+        project_name: Option<String>,
+        due_date: Option<String>,
+        related_identifier: Option<String>,
+        related_title: Option<String>,
+    }
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT i.identifier, i.title, i.state_name, i.team_key AS project_name, i.due_date,
+                r.related_identifier, r.related_title
+         FROM jira_issues i JOIN jira_relations r ON r.issue_id = i.id
+         WHERE i.assignee_id = ?1 AND i.state_type NOT IN ('completed','canceled')
+           AND r.type = 'blocked_by'
+           AND COALESCE(r.related_state_type, '') NOT IN ('completed','canceled')
+         ORDER BY i.identifier, r.related_identifier",
+    )
+    .bind(viewer_id)
+    .fetch_all(pool)
+    .await?;
+    let mut blocked: Vec<BlockedIssue> = Vec::new();
+    for r in rows {
+        let blocker = match (&r.related_identifier, &r.related_title) {
+            (Some(id), Some(t)) => format!("{id} ({t})"),
+            (Some(id), None) => id.clone(),
+            _ => "unknown issue".to_string(),
+        };
+        match blocked
+            .last_mut()
+            .filter(|b| b.issue.identifier == r.identifier)
+        {
+            Some(b) => b.blockers.push(blocker),
+            None => blocked.push(BlockedIssue {
+                issue: FactIssue {
+                    identifier: r.identifier,
+                    title: r.title,
+                    state_name: r.state_name,
+                    project_name: r.project_name,
+                    due_date: r.due_date,
+                },
+                blockers: vec![blocker],
+            }),
+        }
+    }
+    Ok(TaskFacts {
+        completed,
+        in_progress,
+        blocked,
+        due_today,
+        new_this_week,
+    })
+}
+
 /// The viewer's unfinished issues that have at least one unfinished blocker
 /// (the relations cache stores both directions, so `blocked_by` rows exist).
 async fn blocked_issues(
@@ -623,6 +733,7 @@ mod tests {
             Linear,
             LocalTasks,
             GoogleTasks,
+            Jira,
             Github,
             Bitbucket,
             Gitlab,
@@ -748,6 +859,85 @@ mod tests {
         assert_eq!(f.completed[0].project_name.as_deref(), Some("Home"));
         assert_eq!(f.due_today.len(), 1);
         assert_eq!(f.due_today[0].title, "task 3");
+    }
+
+    #[tokio::test]
+    async fn jira_feeds_my_completed_in_progress_blocked_and_due_today() {
+        let (_d, pool) = pool().await;
+        let w = daily_window();
+        let issue = |id: &str, assignee: &str, state: &str, due: Option<&str>, done: &str| {
+            let due = due.map(String::from);
+            let done = done.to_string();
+            let (id, assignee, state) = (id.to_string(), assignee.to_string(), state.to_string());
+            let pool = pool.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO jira_issues (id, identifier, title, url, state_name, state_type,
+                        assignee_id, team_key, due_date, created_at, updated_at, completed_at)
+                     VALUES (?1, 'PROJ-' || ?1, 'issue ' || ?1, 'u', ?3, ?3, ?2, 'PROJ', ?4,
+                        '2000-01-01T00:00:00.000Z', ?5, ?5)",
+                )
+                .bind(id)
+                .bind(assignee)
+                .bind(state)
+                .bind(due)
+                .bind(done)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        };
+        let old = "2000-01-01T00:00:00.000Z";
+        // Mine: done now, done long ago, started (blocked), due today.
+        issue("1", "jr_me", "completed", None, "2099-01-01T00:00:00.000Z").await;
+        issue("2", "jr_me", "completed", None, old).await;
+        issue("3", "jr_me", "started", None, old).await;
+        issue("4", "jr_me", "unstarted", Some(w.today.as_str()), old).await;
+        // Someone else's issue never shows.
+        issue(
+            "5",
+            "jr_other",
+            "completed",
+            None,
+            "2099-01-01T00:00:00.000Z",
+        )
+        .await;
+        for (blocker_state, blocker) in [("started", "PROJ-9"), ("completed", "PROJ-8")] {
+            sqlx::query(
+                "INSERT INTO jira_relations (issue_id, type, related_id, related_identifier,
+                    related_title, related_state_type)
+                 VALUES ('3', 'blocked_by', 'x' || ?1, ?1, 'blocker', ?2)",
+            )
+            .bind(blocker)
+            .bind(blocker_state)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let f = assemble(
+            &pool,
+            scope(
+                &[FactSource::Jira {
+                    viewer_id: "jr_me".into(),
+                }],
+                false,
+                ReportKind::Daily,
+            ),
+            "Me",
+            w,
+        )
+        .await
+        .unwrap();
+        assert_eq!(f.completed.len(), 1);
+        assert_eq!(f.completed[0].identifier, "PROJ-1");
+        assert_eq!(f.completed[0].project_name.as_deref(), Some("PROJ"));
+        assert_eq!(f.in_progress.len(), 1);
+        assert_eq!(f.in_progress[0].identifier, "PROJ-3");
+        assert_eq!(f.due_today.len(), 1);
+        assert_eq!(f.due_today[0].identifier, "PROJ-4");
+        // Only the unfinished blocker counts.
+        assert_eq!(f.blocked.len(), 1);
+        assert_eq!(f.blocked[0].blockers, vec!["PROJ-9 (blocker)".to_string()]);
     }
 
     #[tokio::test]

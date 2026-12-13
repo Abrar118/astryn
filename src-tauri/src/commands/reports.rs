@@ -382,6 +382,15 @@ pub async fn generate_report(
     if state.module_active(ModuleId::GoogleTasks) {
         sources.push(facts::FactSource::GoogleTasks);
     }
+    if state.module_active(ModuleId::Jira) {
+        // Jira's identity is cached by sync; before the first sync there is nothing to report.
+        if let Some((viewer_id, _)) = db::jira::load_viewer(&state.pool)
+            .await
+            .map_err(|_| CmdError::Internal)?
+        {
+            sources.push(facts::FactSource::Jira { viewer_id });
+        }
+    }
     if sources.is_empty() {
         return Err(CmdError::NotConfigured);
     }

@@ -38,6 +38,7 @@ const TRACKERS: &[ModuleId] = &[
     ModuleId::Linear,
     ModuleId::LocalTasks,
     ModuleId::GoogleTasks,
+    ModuleId::Jira,
 ];
 const CODE_HOSTS: &[ModuleId] = &[ModuleId::Github, ModuleId::Bitbucket, ModuleId::Gitlab];
 /// Each code host's PR cache tables (same columns in all three).
