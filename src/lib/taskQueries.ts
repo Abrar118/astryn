@@ -12,6 +12,7 @@ import { applyPatchToCalendarIssue, calendarIssueFromList, inRange, matchesFilte
 import {
   ME,
   TRACKER_ADAPTERS,
+  isReadOnly,
   resolveAllFilters,
   trackerOf,
   type Task,
@@ -258,6 +259,8 @@ export function useUpdateTask() {
   return useMutation({
     mutationFn: ({ id, patch }: UpdateVars) => TRACKER_ADAPTERS[trackerOf(id)].update(id, patch),
     onMutate: async ({ id, patch }) => {
+      // Read-only trackers (Jira): nothing moves optimistically; the adapter rejects the write.
+      if (isReadOnly(id)) return { snapshot: [] };
       const tracker = trackerOf(id);
       await qc.cancelQueries({ queryKey: ["calendar"] });
       await qc.cancelQueries({ queryKey: ["unscheduled"] });
@@ -377,6 +380,7 @@ export function useDeleteTask() {
   return useMutation({
     mutationFn: (id: string) => TRACKER_ADAPTERS[trackerOf(id)].remove(id),
     onMutate: async (id) => {
+      if (isReadOnly(id)) return { snapshot: [] };
       await Promise.all([
         qc.cancelQueries({ queryKey: ["calendar"] }),
         qc.cancelQueries({ queryKey: ["unscheduled"] }),

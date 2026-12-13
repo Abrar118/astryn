@@ -46,6 +46,14 @@ export function TeamsIcon({ className }: { className?: string }) {
   );
 }
 
+export function JiraIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden focusable="false" className={cn("brand-jira", className)}>
+      <path d="M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001zM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z" />
+    </svg>
+  );
+}
+
 export function ClickUpIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden focusable="false" className={cn("brand-clickup", className)}>
@@ -63,6 +71,15 @@ export function GoogleIcon({ className }: { className?: string }) {
   );
 }
 
+/* Google Drive triangle (Simple Icons, CC0). */
+export function GoogleDriveIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden focusable="false" className={cn("brand-google", className)}>
+      <path d="M12.01 1.485c-2.082 0-3.754.02-3.743.047.01.02 1.708 3.001 3.774 6.62l3.76 6.574h3.76c2.081 0 3.753-.02 3.742-.047-.005-.02-1.708-3.001-3.775-6.62l-3.76-6.574zm-4.76 1.73a789.828 789.861 0 0 0-3.63 6.319L0 15.868l1.89 3.298 1.885 3.297 3.62-6.335 3.618-6.33-1.88-3.287C8.1 4.704 7.255 3.22 7.25 3.214zm2.259 12.653-.203.348c-.114.198-.96 1.672-1.88 3.287a423.93 423.93 0 0 1-1.698 2.97c-.01.026 3.24.042 7.222.042h7.244l1.796-3.157c.992-1.734 1.85-3.23 1.906-3.323l.104-.167h-7.249z" />
+    </svg>
+  );
+}
+
 export function GoogleCalendarIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden focusable="false" className={cn("brand-google", className)}>
@@ -75,6 +92,23 @@ export function GoogleTasksIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden focusable="false" className={cn("brand-google", className)}>
       <path fillRule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.7 7.7-5.4 5.6a1 1 0 0 1-1.4 0l-2.6-2.6a1 1 0 1 1 1.4-1.4l1.9 1.9 4.7-4.9a1 1 0 0 1 1.4 1.4Z" />
+    </svg>
+  );
+}
+
+/* Simple chat-bubble and envelope marks drawn for Google Chat and Gmail. */
+export function GoogleChatIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden focusable="false" className={cn("brand-google", className)}>
+      <path fillRule="evenodd" d="M6 3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-6.2L6.9 21.6A.8.8 0 0 1 5.6 21v-3.1A3 3 0 0 1 3 15V6a3 3 0 0 1 3-3Zm2 5.5a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2H8Zm0 3.5a1 1 0 1 0 0 2h5a1 1 0 1 0 0-2H8Z" />
+    </svg>
+  );
+}
+
+export function GmailIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden focusable="false" className={cn("brand-google", className)}>
+      <path fillRule="evenodd" d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm.5 2.6v.2l7.5 5.6 7.5-5.6v-.2a.6.6 0 0 0-.6-.6H5.1a.6.6 0 0 0-.6.6Zm15 2.9-7.1 5.3a.7.7 0 0 1-.8 0L4.5 9.5V17c0 .3.3.5.5.5h14c.3 0 .5-.2.5-.5V9.5Z" />
     </svg>
   );
 }

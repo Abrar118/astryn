@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { GOOGLE_ME, LOCAL_ME, ME, TRACKER_ADAPTERS, patchGoogleDetail, resolveAllFilters, resolveFilters, trackerOf } from "./tracker";
+import {
+  GOOGLE_ME,
+  LOCAL_ME,
+  ME,
+  READ_ONLY_MESSAGE,
+  TRACKER_ADAPTERS,
+  isReadOnly,
+  patchGoogleDetail,
+  resolveAllFilters,
+  resolveFilters,
+  trackerOf,
+} from "./tracker";
 import { TRACKER_MODULES, trackerModulesActive } from "./modules";
 
 describe("trackerOf", () => {
@@ -55,6 +66,22 @@ describe("google-tasks adapter", () => {
     expect(next.stateType).toBe("completed");
     expect(next.dueDate).toBe("2026-12-05");
     expect(next.priority).toBe(0);
+  });
+});
+
+describe("jira adapter", () => {
+  it("routes jr_ ids to Jira", () => {
+    expect(trackerOf("jr_10001")).toBe("jira");
+    expect(isReadOnly("jr_10001")).toBe(true);
+    expect(isReadOnly("lt_1")).toBe(false);
+    expect(isReadOnly("0b6c7c4e")).toBe(false);
+  });
+  it("is read-only: every write rejects without touching a command", async () => {
+    const a = TRACKER_ADAPTERS.jira;
+    expect(a.readOnly).toBe(true);
+    await expect(a.update("jr_1", { title: "x" })).rejects.toBe(READ_ONLY_MESSAGE);
+    await expect(a.remove("jr_1")).rejects.toBe(READ_ONLY_MESSAGE);
+    await expect(a.createRelation("jr_1", "jr_2", "related")).rejects.toBe(READ_ONLY_MESSAGE);
   });
 });
 

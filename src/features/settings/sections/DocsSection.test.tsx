@@ -33,7 +33,10 @@ vi.mock("@/lib/queries", () => ({
   useDocsIndexStatus: () => ({ data: [{ sourceId: SOURCE.id, files: 2, chunks: 5, embedded: 3, indexedAt: "now" }] }),
   useSemanticSearch: () => ({ data: semantic.current }),
 }));
-vi.mock("@/lib/modules", () => ({ useModules: () => ({ isActive: () => true }) }));
+vi.mock("@/lib/modules", async (orig) => ({
+  ...(await orig<typeof import("@/lib/modules")>()),
+  useModules: () => ({ isActive: () => true }),
+}));
 
 import { DocsSection } from "./DocsSection";
 

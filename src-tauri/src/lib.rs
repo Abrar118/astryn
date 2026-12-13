@@ -9,6 +9,7 @@ mod github;
 mod gitlab;
 mod google;
 mod issue_ref;
+mod jira;
 mod linear;
 mod link_preview;
 mod local_docs;
@@ -146,6 +147,13 @@ pub fn run() {
                 google::client::GoogleApi::new().expect("failed to build Google HTTP client"),
                 pool.clone(),
             );
+            let jira = jira::JiraState::new(
+                Arc::new(jira::KeychainTokenProvider::new(
+                    store.clone(),
+                    commands::jira::JIRA_TOKEN_ACCOUNT,
+                )),
+                jira::JiraClient::new().expect("failed to build Jira HTTP client"),
+            );
             let clickup_credentials: Arc<dyn clickup::ClickUpCredentialProvider> =
                 Arc::new(clickup::PersonalTokenProvider::new(
                     store.clone(),
@@ -196,6 +204,7 @@ pub fn run() {
                 bitbucket,
                 gitlab,
                 google,
+                jira,
             });
 
             // macOS: replace the default app menu with one that OMITS "Close
@@ -385,7 +394,33 @@ pub fn run() {
             commands::google_tasks::get_google_task_detail,
             commands::google_tasks::create_google_task,
             commands::google_tasks::update_google_task,
-            commands::google_tasks::delete_google_task
+            commands::google_tasks::delete_google_task,
+            commands::jira::get_jira_status,
+            commands::jira::set_jira_credentials,
+            commands::jira::clear_jira_credentials,
+            commands::jira::test_jira_connection,
+            commands::jira::list_jira_projects,
+            commands::jira::set_jira_projects,
+            commands::jira::sync_jira,
+            commands::jira::list_jira_tasks,
+            commands::jira::list_jira_calendar,
+            commands::jira::list_jira_unscheduled,
+            commands::jira::list_jira_relations,
+            commands::jira::list_jira_filter_options,
+            commands::jira::list_jira_statuses,
+            commands::jira::list_jira_users,
+            commands::jira::get_jira_me,
+            commands::jira::get_jira_issue_detail,
+            commands::google_drive::list_google_drive_folders,
+            commands::google_drive::add_gdrive_docs_source,
+            commands::google_drive::get_gdrive_doc_link,
+            commands::google_chat::sync_google_chat,
+            commands::google_chat::get_google_chat_catchup,
+            commands::google_chat::get_google_chat_messages,
+            commands::google_chat::google_chat_open_link,
+            commands::gmail::sync_gmail,
+            commands::gmail::list_gmail_inbox,
+            commands::gmail::gmail_open_link
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

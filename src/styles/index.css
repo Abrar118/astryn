@@ -1607,6 +1607,8 @@
 .dark .brand-teams { color: #8d93f0; }
 .dark .brand-clickup { color: #a396f5; }
 .dark .brand-google { color: #8ab4f8; }
+.brand-jira { color: #0052cc; }
+.dark .brand-jira { color: #4c9aff; }
 
 /* ── Icon tints ───────────────────────────────────────────────────────────
    The owner wants every Settings icon in color: one hue per screen,

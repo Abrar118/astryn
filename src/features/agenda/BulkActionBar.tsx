@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { gooeyToast } from "goey-toast";
 import { CalendarClock, Check, SignalHigh, User as UserIcon, X } from "lucide-react";
 import { useTaskUsers, useUpdateTask } from "@/lib/taskQueries";
-import { trackerOf, type TaskPatch } from "@/lib/tracker";
+import { isReadOnly, trackerOf, type TaskPatch } from "@/lib/tracker";
 import { dhakaToday } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { PRIORITIES, STATE_RANK, DUE_PRESETS } from "@/features/issues/issueFields";
@@ -40,11 +40,14 @@ export function BulkActionBar({
     return [...seen.values()].sort((a, b) => (STATE_RANK[a.type] ?? 9) - (STATE_RANK[b.type] ?? 9));
   }, [teamId, index]);
 
+  // Read-only tasks (Jira) are skipped; a selection of only those gets no edit actions.
+  const editableIds = selectedIds.filter((id) => !isReadOnly(id));
+
   const apply = async (patch: TaskPatch, label: string) => {
     setOpen(null);
-    const n = selectedIds.length;
+    const n = editableIds.length;
     let failed = 0;
-    for (const id of selectedIds) {
+    for (const id of editableIds) {
       try {
         await update.mutateAsync({ id, patch });
       } catch {
@@ -59,6 +62,26 @@ export function BulkActionBar({
   };
 
   const toggle = (k: MenuKey) => setOpen((cur) => (cur === k ? null : k));
+
+  const clear = (
+    <button
+      type="button"
+      aria-label="Clear selection"
+      onClick={onClear}
+      className="dash-control rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
+    >
+      <X className="size-3.5" />
+    </button>
+  );
+  if (editableIds.length === 0) {
+    return (
+      <div className="flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 text-xs shadow-[0_4px_16px_var(--overlay-shadow)]">
+        <span className="px-1 font-medium text-foreground">{selectedIds.length} selected</span>
+        <span className="px-1 text-muted-foreground">read-only</span>
+        {clear}
+      </div>
+    );
+  }
 
   return (
     <div className="flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 text-xs shadow-[0_4px_16px_var(--overlay-shadow)]">
@@ -109,14 +132,7 @@ export function BulkActionBar({
       </BarButton>
 
       <span className="mx-0.5 h-4 w-px bg-border" />
-      <button
-        type="button"
-        aria-label="Clear selection"
-        onClick={onClear}
-        className="dash-control rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <X className="size-3.5" />
-      </button>
+      {clear}
     </div>
   );
 }

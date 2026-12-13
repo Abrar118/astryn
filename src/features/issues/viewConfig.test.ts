@@ -13,7 +13,7 @@ describe("parseViewConfig", () => {
       expect(parseViewConfig(JSON.stringify({ viewMode })).viewMode).toBe(viewMode);
     }
     expect(parseViewConfig(JSON.stringify({ source: "local-tasks" })).source).toBe("local-tasks");
-    expect(parseViewConfig(JSON.stringify({ source: "jira" })).source).toBe("all");
+    expect(parseViewConfig(JSON.stringify({ source: "bogus" })).source).toBe("all");
     expect(parseViewConfig(null).source).toBe("all");
   });
 

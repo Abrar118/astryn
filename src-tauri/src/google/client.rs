@@ -262,7 +262,8 @@ impl GoogleState {
 
     /// GET a Google API URL as JSON with the account's access token.
     pub async fn get_json(&self, url: &str) -> Result<Value, GoogleError> {
-        self.request_json(reqwest::Method::GET, url, None).await
+        let text = self.request_body(reqwest::Method::GET, url, None).await?;
+        serde_json::from_str(&text).map_err(|_| GoogleError::Malformed)
     }
 
     /// POST/PATCH/DELETE a Google API URL with an optional JSON body. A body-less
@@ -273,15 +274,31 @@ impl GoogleState {
         url: &str,
         body: Option<&Value>,
     ) -> Result<Value, GoogleError> {
-        self.request_json(method, url, body).await
+        let text = self.request_body(method, url, body).await?;
+        if text.trim().is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_str(&text).map_err(|_| GoogleError::Malformed)
     }
 
-    async fn request_json(
+    /// GET a Google API URL as text (an export or media download), cut to
+    /// `max_bytes`. The flag says whether it was cut.
+    pub async fn get_text(
+        &self,
+        url: &str,
+        max_bytes: usize,
+    ) -> Result<(String, bool), GoogleError> {
+        let body = self.request_body(reqwest::Method::GET, url, None).await?;
+        Ok(cap_text(body, max_bytes))
+    }
+
+    /// The shared request loop (401 -> refresh once, 429/5xx backoff).
+    async fn request_body(
         &self,
         method: reqwest::Method,
         url: &str,
         body: Option<&Value>,
-    ) -> Result<Value, GoogleError> {
+    ) -> Result<String, GoogleError> {
         if !is_google_api_url(url) {
             return Err(GoogleError::Malformed);
         }
@@ -306,10 +323,7 @@ impl GoogleState {
                 .and_then(|v| v.trim().parse::<u64>().ok());
             let text = resp.text().await.map_err(|_| GoogleError::Network)?;
             match classify(status, retry_after, &text) {
-                Verdict::Ok if text.trim().is_empty() => return Ok(Value::Null),
-                Verdict::Ok => {
-                    return serde_json::from_str(&text).map_err(|_| GoogleError::Malformed)
-                }
+                Verdict::Ok => return Ok(text),
                 Verdict::Unauthorized if !refreshed => {
                     refreshed = true;
                     self.invalidate(&token).await;
@@ -332,10 +346,30 @@ impl GoogleState {
     }
 }
 
+/// Cut `text` to at most `max_bytes` on a character boundary.
+pub fn cap_text(mut text: String, max_bytes: usize) -> (String, bool) {
+    if text.len() <= max_bytes {
+        return (text, false);
+    }
+    let mut end = max_bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    (text, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn text_is_cut_on_a_character_boundary() {
+        assert_eq!(cap_text("abc".into(), 3), ("abc".to_string(), false));
+        // "é" is two bytes: a cut inside it backs up to the boundary.
+        assert_eq!(cap_text("aé".into(), 2), ("a".to_string(), true));
+    }
 
     #[test]
     fn classifies_statuses() {

@@ -3,14 +3,19 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { gooeyToast } from "goey-toast";
 import {
   errorText,
+  getGoogleChatCatchup,
   getGoogleStatus,
   getGoogleTaskDetail,
+  listGmailInbox,
   listGoogleCalendars,
   listGoogleEvents,
   listGoogleTasks,
+  syncGmail,
   syncGoogleCalendar,
+  syncGoogleChat,
   syncGoogleTasks,
   type IssueFilters,
+  type ModuleId,
 } from "./commands";
 import { GOOGLE_MODULES, useModules } from "./modules";
 
@@ -94,7 +99,9 @@ export function useGoogleTasksSync() {
   return useQuery({
     queryKey: ["google-tasks-sync"],
     queryFn: async () => {
-      if ((await getGoogleStatus()).state === "not_configured") return null;
+      const status = await getGoogleStatus();
+      // Not signed in, or the grant predates the tasks scope: Settings, Google asks to reconnect.
+      if (status.state === "not_configured" || status.reconnect.includes("google-tasks")) return null;
       try {
         const r = await syncGoogleTasks();
         invalidateGoogleTaskReads(qc);
@@ -128,4 +135,66 @@ export function useGoogleTaskDetail(id: string | null) {
     queryFn: () => getGoogleTaskDetail(id as string),
     enabled: on && !!id,
   });
+}
+
+/** Signed in, and the grant covers `module`'s scopes: the module may read Google. */
+export function useGoogleReady(module: ModuleId): { ready: boolean; needsReconnect: boolean; loaded: boolean } {
+  const { data: status } = useGoogleStatus();
+  const signedIn = status?.state === "connected" || status?.state === "unverified";
+  const needsReconnect = !!status?.reconnect.includes(module);
+  return { ready: signedIn && !needsReconnect, needsReconnect, loaded: !!status };
+}
+
+export function useGoogleChatCatchup() {
+  const on = useModules().isActive("google-chat");
+  return useQuery({ queryKey: ["google-chat-catchup"], queryFn: getGoogleChatCatchup, enabled: on });
+}
+
+/** Background Google Chat sync: on mount and every 5 min while ready, then re-read the cached board. */
+export function useGoogleChatSync(enabled: boolean) {
+  const qc = useQueryClient();
+  const on = useModules().isActive("google-chat");
+  const sync = useQuery({
+    queryKey: ["google-chat-sync"],
+    enabled: enabled && on,
+    refetchInterval: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+    queryFn: async () => {
+      const r = await syncGoogleChat();
+      await qc.invalidateQueries({ queryKey: ["google-chat-catchup"] });
+      return r;
+    },
+  });
+  useEffect(() => {
+    if (sync.error) gooeyToast.error("Couldn't refresh Google Chat", { description: errorText(sync.error) });
+  }, [sync.error]);
+  return sync;
+}
+
+export function useGmailInbox() {
+  const on = useModules().isActive("gmail");
+  return useQuery({ queryKey: ["gmail-inbox"], queryFn: listGmailInbox, enabled: on });
+}
+
+/** Background Gmail sync (incremental after the first): on mount and every 5 min while ready. */
+export function useGmailSync(enabled: boolean) {
+  const qc = useQueryClient();
+  const on = useModules().isActive("gmail");
+  const sync = useQuery({
+    queryKey: ["gmail-sync"],
+    enabled: enabled && on,
+    refetchInterval: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+    queryFn: async () => {
+      const r = await syncGmail();
+      await qc.invalidateQueries({ queryKey: ["gmail-inbox"] });
+      return r;
+    },
+  });
+  useEffect(() => {
+    if (sync.error) gooeyToast.error("Couldn't refresh Gmail", { description: errorText(sync.error) });
+  }, [sync.error]);
+  return sync;
 }

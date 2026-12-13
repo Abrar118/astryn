@@ -43,7 +43,7 @@ describe("view registry", () => {
     expect(screenListedUnder("inbox", "local-tasks")).toBe(false);
   });
   it("derives the missing-capability hint from the providers", () => {
-    expect(CAPABILITY_PROVIDERS.tracker).toBe("a task tracker — turn on Linear, Local tasks or Google Tasks");
+    expect(CAPABILITY_PROVIDERS.tracker).toBe("a task tracker — turn on Linear, Local tasks, Jira or Google Tasks");
     expect(CAPABILITY_PROVIDERS["code-host"]).toBe("a code host — turn on GitHub, Bitbucket or GitLab");
   });
   it("issue tabs follow their own tracker", () => {
@@ -89,6 +89,10 @@ describe("MODULES", () => {
       clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
       "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [] },
       "google-tasks": { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
+      jira: { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
+      "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
+      "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [] },
+      gmail: { kind: "provider", provides: ["mail"], requires: [], optional: [] },
     });
   });
 });

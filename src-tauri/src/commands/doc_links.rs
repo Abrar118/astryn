@@ -293,7 +293,7 @@ mod tests {
         assert!(validate_task("local-tasks", "lt_abc").is_ok());
         for (tracker, task) in [
             ("docs", "x"),     // a module, but not a tracker
-            ("jira", "x"),     // not a module
+            ("bogus", "x"),    // not a module
             ("linear", ""),    // no task
             ("linear", "a b"), // not an id
             ("linear", &"x".repeat(MAX_TASK_ID + 1)),
@@ -399,7 +399,7 @@ mod tests {
             .unwrap();
         assert_eq!(listed, [a]);
         assert!(matches!(
-            list_doc_links_logic(&pool, "jira", "issue-1").await,
+            list_doc_links_logic(&pool, "bogus", "issue-1").await,
             Err(CmdError::InvalidDocLink)
         ));
     }

@@ -8,13 +8,17 @@
 //! - `scopes`: module -> scopes table and the "needs reconnect" rule.
 //! - `calendar`: Google Calendar parsing and sync planning.
 //! - `tasks`: Google Tasks parsing, request bodies and URL building.
+//! - `chat`, `gmail`: Google Chat and Gmail parsing and URL building (read-only).
 //!
 //! The client secret and refresh token live only in the OS keychain
 //! (`google_client_secret`, `google_refresh_token`); the access token lives in
 //! memory with its expiry and is never persisted or returned to TypeScript.
 
 pub mod calendar;
+pub mod chat;
 pub mod client;
+pub mod drive;
+pub mod gmail;
 pub mod oauth;
 pub mod scopes;
 pub mod tasks;
@@ -152,6 +156,18 @@ pub struct GoogleState {
     pub tasks_lock: Mutex<()>,
     /// Bumped by every Google Tasks cache wipe or module disable; guards late writes.
     pub tasks_generation: AtomicU64,
+    /// Serializes Google Drive source checks and syncs.
+    pub drive_lock: Mutex<()>,
+    /// Bumped by every Drive cache wipe or module disable; guards late writes.
+    pub drive_generation: AtomicU64,
+    /// Serializes Google Chat syncs.
+    pub chat_lock: Mutex<()>,
+    /// Bumped by every Chat cache wipe or module disable; guards late writes.
+    pub chat_generation: AtomicU64,
+    /// Serializes Gmail syncs.
+    pub gmail_lock: Mutex<()>,
+    /// Bumped by every Gmail cache wipe or module disable; guards late writes.
+    pub gmail_generation: AtomicU64,
 }
 
 impl GoogleState {
@@ -172,6 +188,12 @@ impl GoogleState {
             calendar_generation: AtomicU64::new(0),
             tasks_lock: Mutex::new(()),
             tasks_generation: AtomicU64::new(0),
+            drive_lock: Mutex::new(()),
+            drive_generation: AtomicU64::new(0),
+            chat_lock: Mutex::new(()),
+            chat_generation: AtomicU64::new(0),
+            gmail_lock: Mutex::new(()),
+            gmail_generation: AtomicU64::new(0),
         }
     }
 }

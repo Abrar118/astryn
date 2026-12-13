@@ -12,6 +12,14 @@ use crate::modules::ModuleId;
 
 pub const CALENDAR_READONLY: &str = "https://www.googleapis.com/auth/calendar.readonly";
 pub const TASKS: &str = "https://www.googleapis.com/auth/tasks";
+pub const DRIVE_READONLY: &str = "https://www.googleapis.com/auth/drive.readonly";
+
+const CHAT_SPACES_READONLY: &str = "https://www.googleapis.com/auth/chat.spaces.readonly";
+const CHAT_MESSAGES_READONLY: &str = "https://www.googleapis.com/auth/chat.messages.readonly";
+const CHAT_READSTATE_READONLY: &str =
+    "https://www.googleapis.com/auth/chat.users.readstate.readonly";
+const CHAT_MEMBERSHIPS_READONLY: &str = "https://www.googleapis.com/auth/chat.memberships.readonly";
+pub const GMAIL_READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
 
 /// Requested with every sign-in so the account email can be shown.
 pub const IDENTITY_SCOPES: [&str; 2] = ["openid", "email"];
@@ -20,6 +28,17 @@ pub const IDENTITY_SCOPES: [&str; 2] = ["openid", "email"];
 const MODULE_SCOPES: &[(ModuleId, &[&str])] = &[
     (ModuleId::GoogleCalendar, &[CALENDAR_READONLY]),
     (ModuleId::GoogleTasks, &[TASKS]),
+    (ModuleId::GoogleDrive, &[DRIVE_READONLY]),
+    (
+        ModuleId::GoogleChat,
+        &[
+            CHAT_SPACES_READONLY,
+            CHAT_MESSAGES_READONLY,
+            CHAT_READSTATE_READONLY,
+            CHAT_MEMBERSHIPS_READONLY,
+        ],
+    ),
+    (ModuleId::Gmail, &[GMAIL_READONLY]),
 ];
 
 pub fn module_scopes(id: ModuleId) -> &'static [&'static str] {
@@ -110,8 +129,17 @@ mod tests {
     }
 
     #[test]
+    fn chat_and_mail_ask_only_read_only_scopes() {
+        for m in [ModuleId::GoogleChat, ModuleId::Gmail] {
+            assert!(module_scopes(m).iter().all(|s| s.ends_with(".readonly")));
+        }
+        assert_eq!(module_scopes(ModuleId::GoogleChat).len(), 4);
+    }
+
+    #[test]
     fn only_table_modules_have_scopes() {
         assert_eq!(module_scopes(ModuleId::GoogleCalendar), [CALENDAR_READONLY]);
+        assert_eq!(module_scopes(ModuleId::GoogleDrive), [DRIVE_READONLY]);
         assert!(module_scopes(ModuleId::Teams).is_empty());
     }
 }

@@ -54,6 +54,8 @@ import {
 } from "@/lib/queries";
 import { useCreateTaskRelation, useDeleteTask, useUpdateTask } from "@/lib/taskQueries";
 import { useLocalTasks } from "@/lib/localTaskQueries";
+import { useJiraTasks } from "@/lib/jiraQueries";
+import { JiraTaskMenu } from "@/features/jira/JiraTaskMenu";
 import { trackerOf } from "@/lib/tracker";
 import { LocalTaskMenu } from "@/features/local-tasks/LocalTaskMenu";
 import { GoogleTaskMenu } from "@/features/google-tasks/GoogleTaskMenu";
@@ -104,6 +106,7 @@ export function IssueMenuProvider({ children }: { children: ReactNode }) {
   const { data: issues } = useIssues({});
   const { data: localTasks } = useLocalTasks({});
   const { data: googleTasks } = useGoogleTasks({});
+  const { data: jiraTasks } = useJiraTasks();
   const { data: users } = useUsers();
   const [menu, setMenu] = useState<MenuState | null>(null);
 
@@ -115,6 +118,7 @@ export function IssueMenuProvider({ children }: { children: ReactNode }) {
 
   // Each tracker brings its own menu; local tasks get the ClickUp-style one.
   const owner = menu ? trackerOf(menu.id) : null;
+  const jiraTask = menu && owner === "jira" ? (jiraTasks ?? []).find((t) => t.id === menu.id) ?? null : null;
   const issue = menu && owner === "linear" ? (issues ?? []).find((i) => i.id === menu.id) ?? null : null;
   const localTask = menu && owner === "local-tasks" ? (localTasks ?? []).find((t) => t.id === menu.id) ?? null : null;
   const googleTask = menu && owner === "google-tasks" ? (googleTasks ?? []).find((t) => t.id === menu.id) ?? null : null;
@@ -122,6 +126,7 @@ export function IssueMenuProvider({ children }: { children: ReactNode }) {
   return (
     <MenuCtx.Provider value={{ openMenu }}>
       {children}
+      {menu && jiraTask && <JiraTaskMenu task={jiraTask} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
       {menu && localTask && <LocalTaskMenu task={localTask} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
       {menu && googleTask && <GoogleTaskMenu task={googleTask} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
       {menu && issue && (

@@ -12,6 +12,7 @@ import {
   deleteGoogleTask,
   deleteIssue,
   deleteLocalTask,
+  getJiraMe,
   getMe,
   listGoogleTasks,
   listGoogleTasksCalendar,
@@ -19,6 +20,13 @@ import {
   listGoogleTasksStatuses,
   listGoogleTasksUnscheduled,
   listCalendarIssues,
+  listJiraCalendar,
+  listJiraFilterOptions,
+  listJiraRelations,
+  listJiraStatuses,
+  listJiraTasks,
+  listJiraUnscheduled,
+  listJiraUsers,
   listFilterOptions,
   listIssues,
   listLocalCalendar,
@@ -57,7 +65,7 @@ import {
  * capability (`TRACKER_MODULES` in modules.ts, checked against the adapters by
  * a test). Ids of non-Linear trackers carry a prefix (see `trackerOf`).
  */
-export type TrackerId = Extract<ModuleId, "linear" | "local-tasks" | "google-tasks">;
+export type TrackerId = Extract<ModuleId, "linear" | "local-tasks" | "jira" | "google-tasks">;
 
 /** Local-task ids (tasks, lists, statuses, …) start with this. */
 export const LOCAL_PREFIX = "lt_";
@@ -65,7 +73,8 @@ export const LOCAL_PREFIX = "lt_";
 export const GOOGLE_PREFIX = "gt_";
 /** The Google Tasks viewer: every Google task is the signed-in user's own and carries this assignee id. */
 export const GOOGLE_ME = "gt_me";
-
+/** Jira ids (issues, projects, statuses, users) start with this; the display identifier stays the Jira key. */
+export const JIRA_PREFIX = "jr_";
 /** The local tracker's viewer: local tasks "assigned to me" carry this assignee id. */
 export const LOCAL_ME = "lt_me";
 
@@ -92,8 +101,15 @@ export const ME = "@me";
 /** The tracker that owns a task (or user/status) id. Linear ids are bare; other trackers prefix theirs. */
 export function trackerOf(id: string): TrackerId {
   if (id.startsWith(LOCAL_PREFIX)) return "local-tasks";
-  return id.startsWith(GOOGLE_PREFIX) ? "google-tasks" : "linear";
+  if (id.startsWith(GOOGLE_PREFIX)) return "google-tasks";
+  return id.startsWith(JIRA_PREFIX) ? "jira" : "linear";
 }
+
+/** True for tasks whose tracker is view-only (Jira): no editing affordance, nothing optimistic. */
+export const isReadOnly = (id: string): boolean => TRACKER_ADAPTERS[trackerOf(id)].readOnly;
+
+/** The rejection a read-only tracker gives any write that slips past the UI. */
+export const READ_ONLY_MESSAGE = "This tracker is read-only. Make changes in the tracker itself.";
 
 /**
  * Concrete filters for one tracker: `ME` becomes that tracker's viewer id.
@@ -145,6 +161,8 @@ export type TrackerCapabilities = {
 };
 
 export type TrackerAdapter = {
+  /** View-only tracker: the UI offers no edits and the write methods reject. */
+  readOnly: boolean;
   capabilities: TrackerCapabilities;
   listTasks: (filters: TaskFilters) => Promise<Task[]>;
   listCalendar: (args: { start: string; end: string } & TaskFilters) => Promise<TaskSummary[]>;
@@ -232,6 +250,7 @@ export function patchLocalDetail(cached: unknown, patch: TaskPatch): LocalTaskDe
 // Bindings are wrapped so the commands are only touched when called (tests mock them partially).
 export const TRACKER_ADAPTERS: Record<TrackerId, TrackerAdapter> = {
   linear: {
+    readOnly: false,
     capabilities: { reorder: false, nestSubtasks: false, create: false, richFields: true },
     create: () => Promise.reject("Linear issues are created from Linear."),
     listTasks: (f) => listIssues(f),
@@ -249,7 +268,27 @@ export const TRACKER_ADAPTERS: Record<TrackerId, TrackerAdapter> = {
     detailKey: (id) => ["issue", id],
     patchDetail: patchLinearDetail,
   },
+  jira: {
+    readOnly: true,
+    capabilities: { reorder: false, nestSubtasks: false, create: false, richFields: true },
+    create: () => Promise.reject(READ_ONLY_MESSAGE),
+    listTasks: (f) => listJiraTasks(f),
+    listCalendar: (a) => listJiraCalendar(a),
+    listUnscheduled: (f) => listJiraUnscheduled(f),
+    listRelations: () => listJiraRelations(),
+    listFilterOptions: () => listJiraFilterOptions(),
+    listStatuses: () => listJiraStatuses(),
+    listUsers: () => listJiraUsers(),
+    viewerKey: ["jira", "viewer"],
+    getViewer: () => getJiraMe(),
+    update: () => Promise.reject(READ_ONLY_MESSAGE),
+    remove: () => Promise.reject(READ_ONLY_MESSAGE),
+    createRelation: () => Promise.reject(READ_ONLY_MESSAGE),
+    detailKey: (id) => ["jira-issue", id],
+    patchDetail: (cached) => cached,
+  },
   "local-tasks": {
+    readOnly: false,
     capabilities: { reorder: true, nestSubtasks: true, create: true, richFields: true },
     create: (input) => createLocalTask(input),
     listTasks: (f) => listLocalTasks(f),
@@ -272,6 +311,7 @@ export const TRACKER_ADAPTERS: Record<TrackerId, TrackerAdapter> = {
     patchDetail: patchLocalDetail,
   },
   "google-tasks": {
+    readOnly: false,
     // Google orders by an opaque key and `tasks.move` needs a sibling id, not a position.
     capabilities: { reorder: false, nestSubtasks: true, create: true, richFields: false },
     listTasks: (f) => listGoogleTasks(f),
