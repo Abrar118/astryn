@@ -3,12 +3,14 @@
 //!
 //! Shape: the agent launches `astryn --mcp` (the stdio shim in `shim.rs`),
 //! which forwards each JSON-RPC line to this server, listening on loopback
-//! inside the running app. A connection carries one request: the access token,
-//! a newline, the request line; the reply is one line. The token lives in the
-//! OS keychain (`mcp_token`); the shim reads it there, so it is never in the
-//! agent's config, in SQLite, or in the webview. The tool allowlist is
+//! inside the running app. A connection carries one request, after a mutual
+//! challenge-response (`auth.rs`) so the token is never sent over the socket;
+//! the reply is one line. The token lives in the OS keychain (`mcp_token`);
+//! the shim reads it there, so it is never in the agent's config, in SQLite,
+//! or in the webview. The tool allowlist is
 //! `tools.rs`; nothing here exposes credentials or provider connections.
 
+mod auth;
 mod protocol;
 pub mod shim;
 mod tools;
@@ -19,7 +21,6 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncBufRead, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -59,8 +60,8 @@ pub struct McpStatus {
 
 pub struct McpState {
     settings: RwLock<McpSettings>,
-    /// SHA-256 of the current token; requests carry the token itself.
-    token_hash: RwLock<Option<[u8; 32]>>,
+    /// The current token, for the challenge-response. In memory only.
+    token: RwLock<Option<String>>,
     server: tokio::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     listening: Mutex<bool>,
 }
@@ -69,7 +70,7 @@ impl McpState {
     pub fn new(settings: McpSettings) -> Self {
         Self {
             settings: RwLock::new(settings),
-            token_hash: RwLock::new(None),
+            token: RwLock::new(None),
             server: tokio::sync::Mutex::new(None),
             listening: Mutex::new(false),
         }
@@ -114,14 +115,10 @@ async fn save_settings(pool: &SqlitePool, s: McpSettings) -> Result<(), sqlx::Er
     db::save_setting(pool, READ_WRITE_KEY, &s.read_write.to_string()).await
 }
 
-fn hash(token: &str) -> [u8; 32] {
-    Sha256::digest(token.as_bytes()).into()
-}
-
 fn new_token() -> Result<String, CmdError> {
     let mut buf = [0u8; 32];
     getrandom::fill(&mut buf).map_err(|_| CmdError::Internal)?;
-    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+    Ok(auth::to_hex(&buf))
 }
 
 /// The keychain token, created on first use. Keychain calls run off the executor.
@@ -153,11 +150,12 @@ async fn reconcile(app: &AppHandle) -> Result<(), CmdError> {
     }
     *mcp.listening.lock().unwrap_or_else(|e| e.into_inner()) = false;
     if !mcp.settings().enabled {
+        *mcp.token.write().unwrap_or_else(|e| e.into_inner()) = None;
         return Ok(());
     }
     let store = app.state::<AppState>().secret_store.clone();
     let token = load_or_create_token(store).await?;
-    *mcp.token_hash.write().unwrap_or_else(|e| e.into_inner()) = Some(hash(&token));
+    *mcp.token.write().unwrap_or_else(|e| e.into_inner()) = Some(token);
     // Loopback only: never reachable from another machine.
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, DEFAULT_PORT))
         .await
@@ -208,7 +206,7 @@ pub async fn regenerate_token(app: &AppHandle) -> Result<McpStatus, CmdError> {
         .map_err(|_| CmdError::Internal)?
         .map_err(|_| CmdError::SecretStore)?;
     let mcp = app.state::<McpState>();
-    *mcp.token_hash.write().unwrap_or_else(|e| e.into_inner()) = Some(hash(&token));
+    *mcp.token.write().unwrap_or_else(|e| e.into_inner()) = Some(token);
     Ok(mcp.status())
 }
 
@@ -229,36 +227,50 @@ async fn accept_loop(app: AppHandle, listener: TcpListener) {
     }
 }
 
-/// One request per connection. A wrong or missing token closes it silently.
+/// One request per connection, after both sides prove they know the token. A
+/// failed proof closes the connection without a word.
 async fn handle_connection(app: &AppHandle, stream: TcpStream) {
-    let (reader, mut writer) = stream.into_split();
-    let mut reader = BufReader::new(reader);
-    let Some(given) = timeout(READ_TIMEOUT, read_line(&mut reader, 256))
-        .await
-        .ok()
-        .flatten()
+    let Some(token) = app
+        .state::<McpState>()
+        .token
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
     else {
         return;
     };
-    let expected = *app
-        .state::<McpState>()
-        .token_hash
-        .read()
-        .unwrap_or_else(|e| e.into_inner());
-    if expected != Some(hash(given.trim())) {
-        return;
-    }
-    let Some(request) = timeout(READ_TIMEOUT, read_line(&mut reader, MAX_LINE))
-        .await
-        .ok()
-        .flatten()
-    else {
+    let (reader, mut writer) = stream.into_split();
+    let mut reader = BufReader::new(reader);
+    let Some(request) = authenticated_request(&mut reader, &mut writer, &token).await else {
         return;
     };
     if let Some(reply) = protocol::handle(app, request.trim()).await {
         let _ = writer.write_all(reply.as_bytes()).await;
         let _ = writer.write_all(b"\n").await;
     }
+}
+
+/// The server half of the handshake, then the request line.
+async fn authenticated_request<R, W>(reader: &mut R, writer: &mut W, token: &str) -> Option<String>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWriteExt + Unpin,
+{
+    let ns = auth::nonce()?;
+    writer.write_all(format!("{ns}\n").as_bytes()).await.ok()?;
+    let hello = timeout(READ_TIMEOUT, read_line(reader, 256)).await.ok()??;
+    let (nc, given) = hello.trim().split_once(' ')?;
+    if nc.len() > 64 || !auth::verify(token, auth::CLIENT, &ns, nc, given) {
+        return None;
+    }
+    let ours = auth::proof(token, auth::SERVER, &ns, nc);
+    writer
+        .write_all(format!("{ours}\n").as_bytes())
+        .await
+        .ok()?;
+    timeout(READ_TIMEOUT, read_line(reader, MAX_LINE))
+        .await
+        .ok()?
 }
 
 /// One `\n`-terminated line of at most `max` bytes, else `None`.
@@ -277,6 +289,38 @@ async fn read_line<R: AsyncBufRead + Unpin>(reader: &mut R, max: u64) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The real shim exchange against the real server handshake over TCP.
+    async fn serve_one(token: &'static str) -> u16 {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let (r, mut w) = stream.into_split();
+                let mut r = BufReader::new(r);
+                if let Some(req) = authenticated_request(&mut r, &mut w, token).await {
+                    let _ = w
+                        .write_all(format!("echo:{}\n", req.trim()).as_bytes())
+                        .await;
+                }
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn the_shim_and_the_server_agree_on_the_handshake() {
+        let port = serve_one("tok").await;
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let ok = tokio::task::spawn_blocking(move || shim::forward_for_test("tok", port, line))
+            .await
+            .unwrap();
+        assert_eq!(ok.as_deref(), Some(format!("echo:{line}").as_str()));
+        let bad = tokio::task::spawn_blocking(move || shim::forward_for_test("wrong", port, line))
+            .await
+            .unwrap();
+        assert!(bad.unwrap().contains("authenticate"));
+    }
 
     #[tokio::test]
     async fn read_line_returns_one_line() {

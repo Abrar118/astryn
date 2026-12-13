@@ -12,36 +12,68 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::protocol::{error_response, initialize_result};
-use super::TOKEN_ACCOUNT;
+use super::{auth, TOKEN_ACCOUNT};
 use crate::secrets::{KeyringSecretStore, SecretStore};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REPLY: u64 = 4 << 20;
 const DOWN: &str = "Astryn is not running, or agent access is off (Settings → Agent access).";
 
 enum Exchange {
     Reply(Option<String>),
-    /// The app answered nothing: wrong token, or closed on us.
+    /// The other end did not prove it knows the token, or closed on us: a
+    /// replaced token, or another program on the port. Nothing secret was sent.
     Rejected,
     Unreachable,
 }
 
+fn read_handshake_line(reader: &mut impl BufRead) -> Option<String> {
+    let mut line = String::new();
+    match reader.take(256).read_line(&mut line) {
+        Ok(n) if n > 0 && line.ends_with('\n') => Some(line.trim_end().to_string()),
+        _ => None,
+    }
+}
+
+/// Mutual proof first, then the request: a program squatting on the port gets
+/// neither the token nor the request.
 fn exchange(port: u16, token: &str, line: &str, wants_reply: bool) -> Exchange {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) else {
         return Exchange::Unreachable;
     };
-    if stream
-        .write_all(format!("{token}\n{line}\n").as_bytes())
-        .is_err()
-    {
+    let _ = stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
+    let Ok(read_half) = stream.try_clone() else {
+        return Exchange::Rejected;
+    };
+    let mut reader = BufReader::new(read_half);
+    let Some(ns) = read_handshake_line(&mut reader) else {
+        return Exchange::Rejected;
+    };
+    let Some(nc) = auth::nonce() else {
+        return Exchange::Rejected;
+    };
+    let hello = format!("{nc} {}\n", auth::proof(token, auth::CLIENT, &ns, &nc));
+    if stream.write_all(hello.as_bytes()).is_err() {
+        return Exchange::Rejected;
+    }
+    let Some(theirs) = read_handshake_line(&mut reader) else {
+        return Exchange::Rejected;
+    };
+    if !auth::verify(token, auth::SERVER, &ns, &nc, &theirs) {
+        return Exchange::Rejected;
+    }
+    if stream.write_all(format!("{line}\n").as_bytes()).is_err() {
         return Exchange::Rejected;
     }
     if !wants_reply {
         return Exchange::Reply(None);
     }
+    // A tool call (a sync, a model run) can take minutes.
+    let _ = stream.set_read_timeout(None);
     let mut reply = String::new();
-    match BufReader::new(Read::by_ref(&mut stream).take(MAX_REPLY)).read_line(&mut reply) {
+    match reader.take(MAX_REPLY).read_line(&mut reply) {
         Ok(n) if n > 0 => Exchange::Reply(Some(reply.trim_end().to_string())),
         _ => Exchange::Rejected,
     }
@@ -91,7 +123,14 @@ fn forward(
             }
         }
     }
-    fail("Astryn rejected the access token. Restart the agent, or turn agent access off and on.")
+    fail("Could not authenticate with Astryn on this port: the access token changed, or another program is using it. Restart the agent, or turn agent access off and on.")
+}
+
+#[cfg(test)]
+pub(super) fn forward_for_test(token: &str, port: u16, line: &str) -> Option<String> {
+    let store = crate::secrets::fake::FakeSecretStore::default();
+    store.set(TOKEN_ACCOUNT, token).unwrap();
+    forward(&store, port, &Mutex::new(None), line)
 }
 
 /// Run until stdin closes. Each request is handled on its own thread so a slow
@@ -126,7 +165,8 @@ mod tests {
     use crate::secrets::fake::FakeSecretStore;
     use std::net::TcpListener;
 
-    /// Answers `reply` to connections presenting `token`; drops the rest.
+    /// Speaks the app's side of the handshake with `token`, then answers
+    /// `reply`; drops connections whose proof is wrong.
     fn fake_app(token: &'static str, reply: &'static str) -> u16 {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -134,17 +174,46 @@ mod tests {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
                 let mut lines = BufReader::new(stream.try_clone().unwrap());
-                let mut given = String::new();
-                lines.read_line(&mut given).unwrap();
-                if given.trim() != token {
+                let ns = auth::nonce().unwrap();
+                writeln!(stream, "{ns}").unwrap();
+                let mut hello = String::new();
+                lines.read_line(&mut hello).unwrap();
+                let Some((nc, given)) = hello.trim().split_once(' ') else {
+                    continue;
+                };
+                if !auth::verify(token, auth::CLIENT, &ns, nc, given) {
                     continue; // close without a reply
                 }
+                writeln!(stream, "{}", auth::proof(token, auth::SERVER, &ns, nc)).unwrap();
                 let mut request = String::new();
                 lines.read_line(&mut request).unwrap();
                 writeln!(stream, "{reply}").unwrap();
             }
         });
         port
+    }
+
+    /// A program squatting on the port: it sends a challenge, records whatever
+    /// comes back, and cannot prove it knows the token.
+    fn squatter() -> (u16, std::sync::mpsc::Receiver<String>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                writeln!(stream, "{}", auth::nonce().unwrap()).unwrap();
+                let mut seen = String::new();
+                BufReader::new(stream.try_clone().unwrap())
+                    .read_line(&mut seen)
+                    .unwrap();
+                writeln!(stream, "{}", "0".repeat(64)).unwrap(); // a guessed proof
+                let mut more = String::new();
+                let _ = BufReader::new(stream).read_line(&mut more);
+                tx.send(format!("{seen}{more}")).unwrap();
+            }
+        });
+        (port, rx)
     }
 
     fn store_with(token: &str) -> FakeSecretStore {
@@ -174,7 +243,19 @@ mod tests {
     fn a_wrong_token_is_reported_not_retried_forever() {
         let port = fake_app("right", "{}");
         let reply = forward(&store_with("wrong"), port, &Mutex::new(None), LIST).unwrap();
-        assert!(reply.contains("rejected"), "{reply}");
+        assert!(reply.contains("authenticate"), "{reply}");
+    }
+
+    #[test]
+    fn a_squatter_never_sees_the_token_or_the_request() {
+        let (port, seen) = squatter();
+        let reply = forward(&store_with("super-secret"), port, &Mutex::new(None), LIST).unwrap();
+        assert!(reply.contains("authenticate"), "{reply}");
+        // The shim retries once after re-reading the keychain; both attempts leak nothing.
+        for leaked in seen.try_iter() {
+            assert!(!leaked.contains("super-secret"), "{leaked}");
+            assert!(!leaked.contains("tools/list"), "{leaked}");
+        }
     }
 
     #[test]
