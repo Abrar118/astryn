@@ -37,7 +37,7 @@ function DockButton({
       aria-label={label}
       className={`group relative flex size-11 cursor-pointer items-center justify-center rounded-xl transition-colors ${
         active
-          ? "bg-primary/20 text-primary"
+          ? "bg-sidebar-accent text-foreground"
           : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
       }`}
     >
@@ -102,7 +102,7 @@ function DockGroupButton({
     <div className="relative flex items-center" onClick={(e) => e.stopPropagation()}>
       <div
         className={`flex items-center rounded-xl transition-colors ${
-          current ? "bg-primary/20" : ""
+          current ? "bg-sidebar-accent" : ""
         }`}
       >
         <button
@@ -111,7 +111,7 @@ function DockGroupButton({
           onContextMenu={(e) => onContextMenu(current ?? defaultView, e)}
           aria-label={`${group.label}: ${VIEW_META[current ?? defaultView].label}`}
           className={`group relative flex h-11 w-10 cursor-pointer items-center justify-center rounded-l-xl transition-colors ${
-            current ? "text-primary" : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+            current ? "text-foreground" : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
           }`}
         >
           <GroupIcon className="dock-icon size-5" />

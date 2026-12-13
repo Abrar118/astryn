@@ -7,8 +7,24 @@ import type { EventContentArg, EventDropArg, EventMountArg } from "@fullcalendar
 import { useUpdateTask } from "@/lib/taskQueries";
 import { toDateStr } from "@/lib/dates";
 import { hiddenDaysFor, useWorkdays } from "@/lib/workweek";
-import { eventAccent } from "@/features/calendar/eventStyle";
+import { eventAccent, useReadableOn } from "@/features/calendar/eventStyle";
 import type { ViewProps } from "./ViewProps";
+
+/** A chip filled with the task's state color, text black or white for AA contrast against it. */
+function ListChip({ title, color, overdue }: { title: string; color: string; overdue: boolean }) {
+  const text = useReadableOn(color);
+  return (
+    <div
+      className={`lt-chip cal-chip flex items-start gap-1.5 overflow-hidden rounded-md px-1.5 py-1 text-[12px] font-medium leading-snug${overdue ? " cal-chip-overdue" : ""}`}
+      style={{ backgroundColor: color, color: text }}
+    >
+      <span className="line-clamp-2">
+        {overdue && <span className="sr-only">Overdue: </span>}
+        {title}
+      </span>
+    </div>
+  );
+}
 
 /** The list's dated tasks on a month grid; drag a chip to reschedule. Dateless tasks stay in the other views. */
 export function CalendarView(props: ViewProps) {
@@ -37,15 +53,7 @@ export function CalendarView(props: ViewProps) {
 
   const renderEvent = (arg: EventContentArg) => {
     const { color, overdue } = arg.event.extendedProps as { color: string; overdue: boolean };
-    return (
-      <div className="lt-chip flex items-start gap-1.5 overflow-hidden rounded-md bg-muted px-1.5 py-1 text-[12px] font-medium leading-snug">
-        <span aria-hidden className="dash-lamp dash-lamp-lit mt-[4px]" style={{ backgroundColor: color }} />
-        <span className={`line-clamp-2 ${overdue ? "text-destructive" : "text-foreground"}`}>
-          {overdue && <span className="sr-only">Overdue: </span>}
-          {arg.event.title}
-        </span>
-      </div>
-    );
+    return <ListChip title={arg.event.title} color={color} overdue={overdue} />;
   };
 
   // FullCalendar swallows React onContextMenu inside event content; listen natively.
