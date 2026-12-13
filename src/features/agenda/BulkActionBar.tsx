@@ -5,7 +5,7 @@ import { useTaskUsers, useUpdateTask } from "@/lib/taskQueries";
 import { isReadOnly, trackerOf, type TaskPatch } from "@/lib/tracker";
 import { dhakaToday } from "@/lib/dates";
 import { cn } from "@/lib/utils";
-import { PRIORITIES, STATE_RANK, DUE_PRESETS } from "@/features/issues/issueFields";
+import { PRIORITIES, stateRank, DUE_PRESETS } from "@/features/issues/issueFields";
 import { bulkStatusTeamId, type GraphIndex } from "./graphModel";
 
 type MenuKey = "status" | "assignee" | "priority" | "due";
@@ -37,7 +37,7 @@ export function BulkActionBar({
         seen.set(i.stateId, { id: i.stateId, name: i.stateName, type: i.stateType, color: i.stateColor });
       }
     }
-    return [...seen.values()].sort((a, b) => (STATE_RANK[a.type] ?? 9) - (STATE_RANK[b.type] ?? 9));
+    return [...seen.values()].sort((a, b) => stateRank(a.type, a.name) - stateRank(b.type, b.name));
   }, [teamId, index]);
 
   // Read-only tasks (Jira) are skipped; a selection of only those gets no edit actions.

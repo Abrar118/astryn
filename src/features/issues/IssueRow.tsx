@@ -16,6 +16,7 @@ import { Avatar } from "@/components/Avatar";
 import { IndicatorLamp } from "@/components/IndicatorLamp";
 import { cn } from "@/lib/utils";
 import { StatusIcon } from "../drawer/issueGlyphs";
+import { stateRank } from "./issueFields";
 import type { DisplayProps, Ordering } from "./viewConfig";
 
 export const PRIORITY_LABELS = ["No priority", "Urgent", "High", "Medium", "Low"];
@@ -24,13 +25,7 @@ export const PRIORITY_ORDER = [1, 2, 3, 4, 0]; // Urgent → High → Medium →
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-export const STATE_RANK: Record<string, number> = {
-  backlog: 0,
-  unstarted: 1,
-  started: 2,
-  completed: 3,
-  canceled: 4,
-};
+export { STATE_RANK, stateRank } from "./issueFields";
 
 export function fmtDate(d: string): string {
   const [, m, day] = d.split("-").map(Number);
@@ -312,6 +307,6 @@ export function compareIssues(a: IssueListItem, b: IssueListItem, by: Ordering):
       return b.updatedAt.localeCompare(a.updatedAt); // newest first
     case "status":
     default:
-      return (STATE_RANK[a.stateType] ?? 9) - (STATE_RANK[b.stateType] ?? 9);
+      return stateRank(a.stateType, a.stateName) - stateRank(b.stateType, b.stateName);
   }
 }

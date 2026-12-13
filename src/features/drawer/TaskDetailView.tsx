@@ -366,7 +366,7 @@ function ResourceActionsMenu({
     <>
       <PopoverItem icon={<Maximize2 className="size-4" />} label="Expand" onClick={onExpand} />
       <PopoverItem icon={<ExternalLink className="size-4" />} label="Open original" onClick={onOpenOriginal} />
-      {(canRename || canRemove) && <div className="my-1 border-t border-border/60" />}
+      {(canRename || canRemove) && <div className="h-1" />}
       {canRename && <PopoverItem icon={<Pencil className="size-4" />} label="Edit" onClick={() => { setTitle(attachment.title); setMode("edit"); }} />}
       {canRemove && (
         <PopoverItem
@@ -542,9 +542,11 @@ export function TaskDetailView({
   return (
     <>
       {/* Breadcrumb / action header */}
-      <header className="flex min-h-12 items-center gap-2 border-b border-border px-4 py-2 text-[13px]">
+      <header className="flex min-h-12 items-center gap-2 px-4 py-2 text-[13px]">
         <Box className="size-4 shrink-0 text-muted-foreground" />
         <span className="max-w-[12rem] shrink-0 truncate text-muted-foreground">{m.trail}</span>
+        <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="shrink-0 text-muted-foreground">Issues</span>
         <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 font-mono text-xs font-medium text-foreground">{m.identifier}</span>
         <span className="min-w-0 truncate text-muted-foreground">{m.title}</span>
@@ -576,17 +578,6 @@ export function TaskDetailView({
               <Maximize2 className="size-4" />
             </IconBtn>
           )}
-          {m.branchName && (
-            <IconBtn title="Copy git branch name" onClick={() => copyText(m.branchName as string, "Branch name")}>
-              <GitBranch className="size-4" />
-            </IconBtn>
-          )}
-          <IconBtn title="Copy link" onClick={() => copyText(m.url ?? m.identifier, "Link")}>
-            <Link2 className="size-4" />
-          </IconBtn>
-          <IconBtn title="Copy ID" onClick={() => copyText(m.identifier, "ID")}>
-            <Copy className="size-4" />
-          </IconBtn>
           {openProvider && (
             <IconBtn title={`Open in ${m.providerName}`} onClick={openProvider}>
               <ExternalLink className="size-4" />
@@ -607,7 +598,7 @@ export function TaskDetailView({
                 {openProvider && <PopoverItem icon={<ExternalLink className="size-4" />} label={`Open in ${m.providerName}`} onClick={() => (openProvider(), close())} />}
                 {actions?.remove && (
                   <>
-                    <div className="my-1 border-t border-border/60" />
+                    <div className="h-1" />
                     <PopoverItem
                       icon={<Trash2 className="size-4" />}
                       label={confirmingDelete && actions.removeConfirm ? actions.removeConfirm : "Delete"}
@@ -636,7 +627,7 @@ export function TaskDetailView({
       </header>
 
       {m.notice && (
-        <p role="status" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[12px] text-muted-foreground">
+        <p role="status" className="flex items-center gap-2 px-4 py-2 text-[12px] text-muted-foreground">
           <IndicatorLamp tone={m.notice.tone} />
           {m.notice.text}
         </p>
@@ -647,7 +638,7 @@ export function TaskDetailView({
         <div className="drawer-scrollbar min-w-0 flex-1 overflow-y-auto pb-24">
           {/* Page mode centers the reading column (Linear-style full-page);
               drawer mode keeps the original padded full-width layout. */}
-          <div className={mode === "page" ? "mx-auto max-w-3xl px-8 py-8" : "px-7 py-6"}>
+          <div className={mode === "page" ? "mx-auto max-w-[760px] px-12 pt-8" : "px-7 pt-6"}>
           <textarea
             ref={titleRef}
             rows={1}
@@ -667,7 +658,7 @@ export function TaskDetailView({
               }
             }}
             aria-label="Issue title"
-            className="w-full resize-none overflow-hidden bg-transparent text-[22px] font-semibold leading-snug tracking-tight text-foreground focus:outline-none disabled:opacity-100"
+            className="w-full resize-none overflow-hidden bg-transparent text-2xl font-bold leading-snug tracking-tight text-foreground focus:outline-none disabled:opacity-100"
           />
 
           {m.parent && (
@@ -682,7 +673,7 @@ export function TaskDetailView({
             </button>
           )}
 
-          <section className="mt-5">
+          <section className="mt-6">
             <DescriptionEditor
               key={m.id}
               markdown={m.description}
@@ -740,7 +731,7 @@ export function TaskDetailView({
                 const uncachedEntries = entries.filter((e) => e.item === null);
                 const ordered = [...cachedEntries, ...uncachedEntries];
                 return (
-                  <div className="drawer-scrollbar -mx-4 overflow-x-auto border-y border-border">
+                  <div className="drawer-scrollbar -mx-4 overflow-x-auto">
                     {ordered.map(({ child, item }) =>
                       item ? (
                         <IssueRow
@@ -765,7 +756,7 @@ export function TaskDetailView({
                       <p className="px-4 py-2.5 text-[12px] text-muted-foreground">No sub-issues match the current filter.</p>
                     )}
                     {m.hasMoreChildren && (
-                      <p className="border-t border-border px-4 py-2 text-[12px] text-muted-foreground">Showing the first 50 sub-issues.</p>
+                      <p className="px-4 py-2 text-[12px] text-muted-foreground">Showing the first 50 sub-issues.</p>
                     )}
                   </div>
                 );
@@ -784,7 +775,7 @@ export function TaskDetailView({
             >
               {m.attachments.length === 0 && <p className="text-[13px] text-muted-foreground">Nothing attached yet.</p>}
               {m.attachments.length > 0 && (
-              <ul className="-mx-4 border-y border-border">
+              <ul className="-mx-4">
                 {m.attachments.map((attachment) => (
                   <li key={attachment.id} className="issue-row flex min-w-0 items-center transition-colors hover:bg-accent">
                     <button
@@ -830,7 +821,7 @@ export function TaskDetailView({
             </DrawerSection>
           )}
 
-          {docLinks && <div className="mt-8 border-t border-border pt-4">{docLinks}</div>}
+          {docLinks && <div className="mt-8">{docLinks}</div>}
 
           {(m.timeline.length > 0 || !!actions?.comment) && (
           <DrawerSection title="Activity">
@@ -878,10 +869,24 @@ export function TaskDetailView({
         {/* Properties rail — right-click anywhere here for the full issue menu */}
         <aside
           aria-label="Properties"
-          className="drawer-scrollbar flex w-[300px] shrink-0 flex-col overflow-y-auto border-l border-border pb-24 @max-[760px]:w-[232px]"
+          className="drawer-scrollbar flex w-[280px] shrink-0 flex-col overflow-y-auto pb-24 @max-[760px]:w-[232px]"
           onContextMenu={(e) => openMenu(e, m.id)}
         >
-          <RailSection title="properties">
+          <div className="flex items-center justify-end gap-0.5 px-3 pt-1">
+            <IconBtn title="Copy link" onClick={() => copyText(m.url ?? m.identifier, "Link")}>
+              <Link2 className="size-4" />
+            </IconBtn>
+            <IconBtn title="Copy ID" onClick={() => copyText(m.identifier, "ID")}>
+              <Copy className="size-4" />
+            </IconBtn>
+            {m.branchName && (
+              <IconBtn title="Copy git branch name" onClick={() => copyText(m.branchName as string, "Branch name")}>
+                <GitBranch className="size-4" />
+              </IconBtn>
+            )}
+          </div>
+
+          <RailSection title="Properties">
             <RailField
               title="Status"
               icon={<StatusIcon type={m.state.type} color={m.state.color} />}
@@ -898,7 +903,7 @@ export function TaskDetailView({
             <RailField
               title="Priority"
               icon={<PriorityIcon p={m.priority} />}
-              label={PRIORITIES.find((p) => p.value === m.priority)?.label ?? "No priority"}
+              label={m.priority > 0 ? PRIORITIES.find((p) => p.value === m.priority)?.label : <Placeholder>Set priority</Placeholder>}
               disabled={!editable}
               menu={(close) =>
                 PRIORITIES.map((p) => (
@@ -917,7 +922,7 @@ export function TaskDetailView({
             <RailField
               title="Estimate"
               icon={<Gauge className="size-3.5 text-muted-foreground" />}
-              label={m.estimate != null ? `${m.estimate} ${m.estimate === 1 ? "Point" : "Points"}` : "No estimate"}
+              label={m.estimate != null ? `${m.estimate} ${m.estimate === 1 ? "Point" : "Points"}` : <Placeholder>Set estimate</Placeholder>}
               disabled={!editable}
               menu={(close) => (
                 <>
@@ -934,7 +939,7 @@ export function TaskDetailView({
               <RailField
                 title={m.cycle.title}
                 icon={<IterationCcw className="size-3.5 text-muted-foreground" />}
-                label={m.cycle.currentLabel ?? `No ${m.cycle.title.toLowerCase()}`}
+                label={m.cycle.currentLabel ?? <Placeholder>Set {m.cycle.title.toLowerCase()}</Placeholder>}
                 disabled={!editable}
                 menu={(close) => (
                   <>
@@ -952,10 +957,16 @@ export function TaskDetailView({
           </RailSection>
 
           {!m.plain && (
-          <RailSection
-            title="labels"
-            action={
-              editable ? (
+          <RailSection title="Labels">
+            <div className="flex flex-wrap items-center gap-1.5 px-2 pb-1">
+              {m.labels.map((l) => (
+                <span key={l.id} className="flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-[12px] text-foreground">
+                  <span className="size-2 rounded-full" style={{ backgroundColor: l.color ?? "var(--muted-foreground)" }} />
+                  {l.name}
+                </span>
+              ))}
+              {m.labels.length === 0 && !editable && <span className="text-[13px] text-muted-foreground">No labels</span>}
+              {editable && (
                 <Popover
                   align="end"
                   buttonTitle="Add label"
@@ -979,27 +990,17 @@ export function TaskDetailView({
                     );
                   }}
                 </Popover>
-              ) : undefined
-            }
-          >
-            <div className="flex flex-wrap items-center gap-1.5 px-2 pb-1">
-              {m.labels.map((l) => (
-                <span key={l.id} className="flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-[12px] text-foreground">
-                  <span className="size-2 rounded-full" style={{ backgroundColor: l.color ?? "var(--muted-foreground)" }} />
-                  {l.name}
-                </span>
-              ))}
-              {m.labels.length === 0 && <span className="text-[13px] text-muted-foreground">No labels</span>}
+              )}
             </div>
           </RailSection>
           )}
 
           {m.project && (
-            <RailSection title="project">
+            <RailSection title="Project">
               <RailField
                 title="Project"
                 icon={<Box className="size-3.5 text-muted-foreground" />}
-                label={m.project.name ?? "No project"}
+                label={m.project.name ?? <Placeholder>Set project</Placeholder>}
                 disabled={!editable}
                 menu={(close) => (
                   <>
@@ -1014,12 +1015,14 @@ export function TaskDetailView({
           )}
 
           {showRelations && (
-            <RailSection title="relations" action={m.slots?.relationsAction}>
+            <RailSection title="Related" action={m.slots?.relationsAction}>
               <div className="flex flex-col gap-2 pb-1">
-                {m.relations.length === 0 && <p className="px-2 text-[13px] text-muted-foreground">No relations</p>}
+                {m.relations.length === 0 && <p className="px-2 text-[13px] text-muted-foreground">No related issues</p>}
                 {groupRelations(m.relations).map(([type, items]) => (
                   <div key={type} className="flex flex-col">
-                    <span className="px-2 pb-0.5 text-[12px] font-medium text-muted-foreground">{relationGroupLabel(type).toLowerCase()}</span>
+                    {type !== "related" && (
+                      <span className="px-2 pb-0.5 text-[12px] font-medium text-muted-foreground">{relationGroupLabel(type)}</span>
+                    )}
                     {items.map((relation, index) => (
                       <div key={`${relation.issue.id}-${index}`} className="group flex items-center">
                         <button
@@ -1035,7 +1038,6 @@ export function TaskDetailView({
                               <Link2 className="size-3.5 text-muted-foreground" />
                             )}
                           </span>
-                          <span className="shrink-0 font-mono text-xs text-muted-foreground">{relation.issue.identifier}</span>
                           <span className="truncate">{relation.issue.title}</span>
                         </button>
                         {actions?.removeRelation && (
@@ -1136,11 +1138,11 @@ function ResourceModal({
   );
 }
 
-/** A main-column zone: a hairline above, a 13px title with its reading, and an optional action. */
+/** A main-column zone: separated by whitespace only, a 13px title with its reading, and an optional action. */
 export function DrawerSection({ title, meta, aside, children }: { title: string; meta?: string; aside?: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(true);
   return (
-    <section className="mt-8 border-t border-border pt-3">
+    <section className="mt-8">
       <div className="mb-2 flex min-h-8 items-center gap-2">
         <button
           type="button"
@@ -1167,26 +1169,31 @@ function IconBtn({ title, onClick, children }: { title: string; onClick: () => v
   );
 }
 
-/** A rail zone: a lowercase legend that collapses it, an optional action, then its rows. A hairline separates zones. */
+/** A rail zone: a muted heading that collapses it, an optional action, then its rows. Zones are separated by whitespace only. */
 function RailSection({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   const [open, setOpen] = useState(true);
   return (
-    <section className="border-b border-border px-2 pt-2 pb-2.5">
+    <section className="px-3 pt-5">
       <div className="flex min-h-7 items-center gap-1 px-1">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
-          className="dash-control flex flex-1 items-center gap-1 rounded-md px-1 py-0.5 text-left text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          className="dash-control group/heading flex flex-1 items-center gap-1 rounded-md px-1 py-0.5 text-left text-[13px] text-muted-foreground transition-colors hover:text-foreground"
         >
           {title}
-          <ChevronDown className={`size-3.5 transition-transform ${open ? "" : "-rotate-90"}`} />
+          <ChevronDown className={`size-3.5 transition-all group-hover/heading:opacity-100 group-focus-visible/heading:opacity-100 ${open ? "opacity-0" : "-rotate-90 opacity-100"}`} />
         </button>
         {action}
       </div>
       {open && <div className="mt-0.5">{children}</div>}
     </section>
   );
+}
+
+/** Muted placeholder text for an empty property ("Set priority"). */
+function Placeholder({ children }: { children: ReactNode }) {
+  return <span className="text-muted-foreground">{children}</span>;
 }
 
 /** A clickable property row that opens a portal dropdown (read-only when disabled). */

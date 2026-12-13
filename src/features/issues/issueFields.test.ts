@@ -1,5 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { PRIORITIES, DUE_PRESETS } from "./issueFields";
+import { PRIORITIES, DUE_PRESETS, stateRank } from "./issueFields";
+
+describe("stateRank", () => {
+  it("orders In Progress, Todo, Backlog, Done, Canceled, Duplicate", () => {
+    const states: [string, string][] = [
+      ["canceled", "Duplicate"], ["completed", "Done"], ["backlog", "Backlog"],
+      ["canceled", "Canceled"], ["started", "In Progress"], ["unstarted", "Todo"],
+    ];
+    const sorted = states.sort((a, b) => stateRank(...a) - stateRank(...b)).map(([, n]) => n);
+    expect(sorted).toEqual(["In Progress", "Todo", "Backlog", "Done", "Canceled", "Duplicate"]);
+  });
+});
 
 describe("issueFields", () => {
   it("exposes the five priorities with No priority last", () => {

@@ -67,7 +67,7 @@ export function TableView(props: ViewProps) {
               key={t.id}
               onClick={() => props.onOpen(t.id)}
               onContextMenu={(e) => props.onMenu(e, t.id)}
-              className="cursor-pointer border-b border-border/70 hover:bg-accent"
+              className="cursor-pointer hover:bg-accent"
             >
               <td className={cn(CELL, "whitespace-nowrap font-mono text-[12px] text-muted-foreground")}>{t.identifier}</td>
               <td className={cn(CELL, "max-w-0")}>
