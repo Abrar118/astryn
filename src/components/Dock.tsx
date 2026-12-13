@@ -234,8 +234,8 @@ export function Dock({ isSyncing, refresh }: { isSyncing: boolean; refresh: () =
 
   // Both states stay mounted so collapse and expand can animate; the one that
   // is out is inert (no focus, no clicks) and aria-hidden (not announced).
-  // transform/opacity only, ~200ms ease-out; reduced motion keeps just the fade.
-  const motion = "origin-bottom transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-opacity";
+  // transform/opacity only, ~400ms ease-in-out; reduced motion keeps just the fade.
+  const motion = "origin-bottom transition-[transform,opacity] duration-400 ease-in-out motion-reduce:transition-opacity";
   return (
     <>
       <div className="pointer-events-none fixed inset-x-0 bottom-2 z-30 flex justify-center">
