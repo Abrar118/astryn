@@ -15,6 +15,7 @@ mod link_preview;
 mod local_docs;
 mod local_llm;
 mod local_tasks;
+mod mcp;
 mod modules;
 mod secrets;
 mod slack;
@@ -93,6 +94,17 @@ pub fn run() {
         return;
     }
 
+    // `astryn --mcp [--port N]`: the stdio side of agent access (no window, no DB).
+    if args.iter().any(|a| a == "--mcp") {
+        let port = args
+            .windows(2)
+            .find(|w| w[0] == "--port")
+            .and_then(|w| w[1].parse().ok())
+            .unwrap_or(mcp::DEFAULT_PORT);
+        mcp::shim::run(port);
+        return;
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -162,6 +174,9 @@ pub fn run() {
             let clickup =
                 clickup::ClickUpClient::new().expect("failed to build ClickUp HTTP client");
 
+            let mcp_settings = tauri::async_runtime::block_on(mcp::load_settings(&pool))
+                .expect("failed to load agent access settings");
+            app.manage(mcp::McpState::new(mcp_settings));
             app.manage(doc_search::engine::Engine::bge(
                 doc_search::engine::resolve_model_dir(app.path().resource_dir().ok()),
             ));
@@ -206,6 +221,9 @@ pub fn run() {
                 google,
                 jira,
             });
+
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move { mcp::start_on_launch(&handle).await });
 
             // macOS: replace the default app menu with one that OMITS "Close
             // Window" so its Cmd+W accelerator doesn't fire before the webview.
@@ -396,6 +414,9 @@ pub fn run() {
             commands::google_tasks::update_google_task,
             commands::google_tasks::delete_google_task,
             commands::jira::get_jira_status,
+            commands::mcp::get_mcp_status,
+            commands::mcp::set_mcp_access,
+            commands::mcp::regenerate_mcp_token,
             commands::jira::set_jira_credentials,
             commands::jira::clear_jira_credentials,
             commands::jira::test_jira_connection,

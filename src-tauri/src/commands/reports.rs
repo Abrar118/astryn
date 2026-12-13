@@ -341,22 +341,13 @@ pub async fn cancel_report(state: State<'_, AppState>, gen_id: u64) -> Result<()
     Ok(())
 }
 
-/// Assemble facts from the cache (only the sections the user chose, from every
-/// active tracker and code host), then (when AI is configured) stream the
-/// prose to the UI as `report:token` events. The facts always come back even
-/// if the AI pass fails — the report degrades, never errors away.
-#[tauri::command]
-pub async fn generate_report(
-    app: AppHandle,
-    state: State<'_, AppState>,
+/// Assemble the report facts from the cache (only the sections the user
+/// chose, from every active tracker and code host) and render the fact sheet.
+/// Shared by `generate_report` and the MCP `get_report` tool.
+pub(crate) async fn build_facts(
+    state: &AppState,
     args: WindowArgs,
-    gen_id: u64,
-) -> Result<ReportResult, CmdError> {
-    state.require(crate::modules::ModuleId::Reports)?;
-    // Claim the generation slot first: any newer generate_report supersedes us,
-    // and cancel_report can stop us even while facts are being assembled.
-    state.llm_generation.store(gen_id, Ordering::SeqCst);
-
+) -> Result<(facts::ReportFacts, String), CmdError> {
     let enabled = state.modules_read().enabled.clone();
     let chosen = sections::load_selected(&state.pool, args.kind, &enabled)
         .await
@@ -408,6 +399,26 @@ pub async fn generate_report(
     .await
     .map_err(|_| CmdError::Internal)?;
     let fact_sheet = facts::render_fact_sheet(&f);
+    Ok((f, fact_sheet))
+}
+
+/// Assemble facts from the cache (only the sections the user chose, from every
+/// active tracker and code host), then (when AI is configured) stream the
+/// prose to the UI as `report:token` events. The facts always come back even
+/// if the AI pass fails — the report degrades, never errors away.
+#[tauri::command]
+pub async fn generate_report(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    args: WindowArgs,
+    gen_id: u64,
+) -> Result<ReportResult, CmdError> {
+    state.require(crate::modules::ModuleId::Reports)?;
+    // Claim the generation slot first: any newer generate_report supersedes us,
+    // and cancel_report can stop us even while facts are being assembled.
+    state.llm_generation.store(gen_id, Ordering::SeqCst);
+
+    let (f, fact_sheet) = build_facts(&state, args).await?;
 
     let cfg = if state.module_active(ModuleId::Llm) {
         get_llm_config_logic(state.secret_store.clone(), &state.pool).await?

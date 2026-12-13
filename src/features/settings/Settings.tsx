@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ownerActive, useModules } from "@/lib/modules";
 import { SettingsNav } from "./SettingsNav";
 import { DEFAULT_SECTION, SETTINGS_GROUPS, takeRequestedSection, type SettingsSection } from "./settingsSection";
+import { AgentAccessSection } from "./sections/AgentAccessSection";
 import { AiSection } from "./sections/AiSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
 import { JiraSection } from "./sections/JiraSection";
@@ -46,6 +47,8 @@ function SectionBody({ section }: { section: SettingsSection }) {
       return <DocsSection />;
     case "ai":
       return <AiSection />;
+    case "agents":
+      return <AgentAccessSection />;
     case "appearance":
       return <AppearanceSection />;
     case "calendar":

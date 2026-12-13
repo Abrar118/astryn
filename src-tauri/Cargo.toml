@@ -62,3 +62,4 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 [dev-dependencies]
 tempfile = "3"
+time = { version = "0.3", features = ["macros"] }

@@ -1423,6 +1423,19 @@ export type JiraDetailResult = { source: "live" | "cache"; detail: JiraDetail };
 export const setJiraCredentials = (site: string, email: string, token: string): Promise<void> =>
   invoke("set_jira_credentials", { site, email, token });
 export const clearJiraCredentials = (): Promise<void> => invoke("clear_jira_credentials");
+export type McpStatus = {
+  enabled: boolean;
+  readWrite: boolean;
+  port: number;
+  listening: boolean;
+  /** What the agent's MCP config launches (not a secret). */
+  command: string;
+  args: string[];
+};
+export const getMcpStatus = (): Promise<McpStatus> => invoke("get_mcp_status");
+export const setMcpAccess = (enabled: boolean, readWrite: boolean): Promise<McpStatus> =>
+  invoke("set_mcp_access", { enabled, readWrite });
+export const regenerateMcpToken = (): Promise<McpStatus> => invoke("regenerate_mcp_token");
 export const getJiraStatus = (): Promise<JiraStatus> => invoke("get_jira_status");
 export const testJiraConnection = (): Promise<JiraStatus> => invoke("test_jira_connection");
 export const listJiraProjects = (): Promise<JiraProject[]> => invoke("list_jira_projects");
