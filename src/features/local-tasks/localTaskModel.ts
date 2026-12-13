@@ -1,6 +1,7 @@
 /** Pure helpers behind the Issues table and timeline (sorting, timeline geometry) and the local sidebar. */
 import type { LocalStatus, LocalTask, LocalTree } from "@/lib/commands";
 import { addDays } from "@/lib/dates";
+import { stateRank } from "@/features/issues/issueFields";
 import { startDateOf, type Task } from "@/lib/tracker";
 
 /** A list's workflow: its own statuses when it overrides the space's, else the space's. */
@@ -21,7 +22,6 @@ export type SortKey = "identifier" | "title" | "status" | "priority" | "due" | "
 export type SortDir = "asc" | "desc";
 
 const PRIORITY_RANK = (p: number) => (p === 0 ? 5 : p);
-const CATEGORY_RANK: Record<string, number> = { backlog: 0, unstarted: 1, started: 2, completed: 3, canceled: 4 };
 
 /** Sort for the table view; empty values always sort last. */
 export function sortTasks(tasks: Task[], key: SortKey, dir: SortDir): Task[] {
@@ -29,7 +29,7 @@ export function sortTasks(tasks: Task[], key: SortKey, dir: SortDir): Task[] {
     switch (key) {
       case "identifier": return t.identifier;
       case "title": return t.title.toLowerCase();
-      case "status": return (CATEGORY_RANK[t.stateType] ?? 9) * 1000 + (t.stateName ? t.stateName.charCodeAt(0) : 0);
+      case "status": return stateRank(t.stateType, t.stateName) * 1000 + (t.stateName ? t.stateName.charCodeAt(0) : 0);
       case "priority": return PRIORITY_RANK(t.priority);
       case "due": return t.dueDate;
       case "start": return startDateOf(t);

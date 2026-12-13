@@ -62,7 +62,7 @@ import { GoogleTaskMenu } from "@/features/google-tasks/GoogleTaskMenu";
 import { useGoogleTasks } from "@/lib/googleQueries";
 import { useQueryClient } from "@tanstack/react-query";
 import { dhakaToday } from "@/lib/dates";
-import { PRIORITIES, STATE_RANK, DUE_PRESETS } from "@/features/issues/issueFields";
+import { PRIORITIES, stateRank, DUE_PRESETS } from "@/features/issues/issueFields";
 import { useCommandPalette, type CreateSeed } from "@/features/command/CommandPalette";
 import { attachDocumentsToIssue } from "@/features/drawer/attachUpload";
 import type { GithubPr, IssueListItem, UpdateIssuePatch, User } from "@/lib/commands";
@@ -474,7 +474,7 @@ function Menu({
         seen.set(i.stateId, { id: i.stateId, name: i.stateName, type: i.stateType, color: i.stateColor });
       }
     }
-    return [...seen.values()].sort((a, b) => (STATE_RANK[a.type] ?? 9) - (STATE_RANK[b.type] ?? 9));
+    return [...seen.values()].sort((a, b) => stateRank(a.type, a.name) - stateRank(b.type, b.name));
   }, [allIssues, issue.teamId, issue.stateId, issue.stateName, issue.stateType, issue.stateColor]);
 
   const today = dhakaToday();

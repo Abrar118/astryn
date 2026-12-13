@@ -90,7 +90,7 @@ import {
   PRIORITY_COLORS,
   PRIORITY_LABELS,
   PRIORITY_ORDER,
-  STATE_RANK,
+  stateRank,
 } from "./IssueRow";
 import { IndicatorLamp } from "@/components/IndicatorLamp";
 import { StatusIcon } from "../drawer/issueGlyphs";
@@ -144,7 +144,7 @@ function groupIssues(
           color: state.color,
           type: state.type,
           issues: [],
-          rank: STATE_RANK[state.type] ?? 9,
+          rank: stateRank(state.type, state.name),
         });
       }
     }
@@ -160,7 +160,7 @@ function groupIssues(
       label = i.stateName || "No status";
       color = i.stateColor || undefined;
       type = i.stateType;
-      rank = STATE_RANK[i.stateType] ?? 9;
+      rank = stateRank(i.stateType, i.stateName);
     } else if (by === "assignee") {
       key = i.assigneeId ?? "none";
       label = i.assigneeName || (i.assigneeId ? usersById.get(i.assigneeId) ?? "Unknown" : "No assignee");
@@ -944,7 +944,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
                           type="button"
                           aria-expanded={!collapsed[g.key]}
                           onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !c[g.key] }))}
-                          className="issues-group dash-control sticky top-0 z-10 flex w-full items-center gap-2 border-b border-border bg-card px-4 py-2 text-[13px] font-semibold text-foreground"
+                          className="issues-group dash-control sticky top-0 z-10 flex w-full items-center gap-2 bg-card px-4 py-2.5 text-[13px] font-semibold text-foreground"
                         >
                           <ChevronDown className={`size-3.5 text-muted-foreground transition-transform ${collapsed[g.key] ? "-rotate-90" : ""}`} />
                           <GroupHeading group={g} />

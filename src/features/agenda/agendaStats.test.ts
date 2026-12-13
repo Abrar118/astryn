@@ -123,7 +123,7 @@ describe("statusBreakdown", () => {
     expect(result[0]).toMatchObject({ type: "unstarted", name: "Todo", color: "#aaa", count: 1 });
   });
 
-  it("sorts by STATE_RANK: backlog < unstarted < started < completed < canceled", () => {
+  it("sorts by STATE_RANK: started < unstarted < backlog < completed < canceled", () => {
     const items = [
       iss({ id: "1", stateType: "canceled" }),
       iss({ id: "2", stateType: "started" }),
@@ -133,7 +133,7 @@ describe("statusBreakdown", () => {
     ];
     const result = statusBreakdown(items);
     expect(result.map((r) => r.type)).toEqual([
-      "backlog", "unstarted", "started", "completed", "canceled",
+      "started", "unstarted", "backlog", "completed", "canceled",
     ]);
   });
 
