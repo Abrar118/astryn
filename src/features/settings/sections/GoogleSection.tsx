@@ -132,8 +132,8 @@ export function GoogleSection() {
     void qc.invalidateQueries({ queryKey: ["google-calendars"] });
     void qc.invalidateQueries({ queryKey: ["google-events"] });
     void qc.invalidateQueries({ queryKey: ["google-calendar-sync"] });
-    // Signing out or switching account wipes cached Drive documents.
-    for (const key of ["docs-sources", "docs-tree", "doc-content", "docs-sync", "docs-search", "docs-index-status", "gdrive-doc-link"]) {
+    // Signing out or switching account wipes cached Drive documents, Chat and Gmail.
+    for (const key of ["docs-sources", "docs-tree", "doc-content", "docs-sync", "docs-search", "docs-index-status", "gdrive-doc-link", "google-chat-catchup", "google-chat-sync", "gmail-inbox", "gmail-sync"]) {
       void qc.invalidateQueries({ queryKey: [key] });
     }
   };

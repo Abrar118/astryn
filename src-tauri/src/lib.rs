@@ -403,7 +403,14 @@ pub fn run() {
             commands::jira::get_jira_issue_detail,
             commands::google_drive::list_google_drive_folders,
             commands::google_drive::add_gdrive_docs_source,
-            commands::google_drive::get_gdrive_doc_link
+            commands::google_drive::get_gdrive_doc_link,
+            commands::google_chat::sync_google_chat,
+            commands::google_chat::get_google_chat_catchup,
+            commands::google_chat::get_google_chat_messages,
+            commands::google_chat::google_chat_open_link,
+            commands::gmail::sync_gmail,
+            commands::gmail::list_gmail_inbox,
+            commands::gmail::gmail_open_link
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

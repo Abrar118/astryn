@@ -87,3 +87,20 @@ export function GoogleCalendarIcon({ className }: { className?: string }) {
     </svg>
   );
 }
+
+/* Simple chat-bubble and envelope marks drawn for Google Chat and Gmail. */
+export function GoogleChatIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden focusable="false" className={cn("brand-google", className)}>
+      <path fillRule="evenodd" d="M6 3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-6.2L6.9 21.6A.8.8 0 0 1 5.6 21v-3.1A3 3 0 0 1 3 15V6a3 3 0 0 1 3-3Zm2 5.5a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2H8Zm0 3.5a1 1 0 1 0 0 2h5a1 1 0 1 0 0-2H8Z" />
+    </svg>
+  );
+}
+
+export function GmailIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden focusable="false" className={cn("brand-google", className)}>
+      <path fillRule="evenodd" d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm.5 2.6v.2l7.5 5.6 7.5-5.6v-.2a.6.6 0 0 0-.6-.6H5.1a.6.6 0 0 0-.6.6Zm15 2.9-7.1 5.3a.7.7 0 0 1-.8 0L4.5 9.5V17c0 .3.3.5.5.5h14c.3 0 .5-.2.5-.5V9.5Z" />
+    </svg>
+  );
+}

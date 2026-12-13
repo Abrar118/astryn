@@ -1,0 +1,163 @@
+import { useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { ExternalLink, Star } from "lucide-react";
+import { gmailOpenLink, type GmailCategory, type GmailThread } from "@/lib/commands";
+import { useWorkspace } from "@/lib/tabs";
+import { cn } from "@/lib/utils";
+import { requestSettingsSection } from "@/features/settings/settingsSection";
+import { useGmailInbox, useGmailSync, useGoogleReady, useGoogleStatus } from "@/lib/googleQueries";
+import { IndicatorLamp } from "@/components/IndicatorLamp";
+import { SetupState } from "@/components/SetupState";
+import { SyncHeader, syncLamp } from "@/components/SyncHeader";
+import { relativeTime } from "@/features/inbox/notifications";
+
+const CATEGORIES: { id: GmailCategory; label: string }[] = [
+  { id: "primary", label: "Primary" },
+  { id: "updates", label: "Updates" },
+  { id: "promotions", label: "Promotions" },
+  { id: "social", label: "Social" },
+  { id: "forums", label: "Forums" },
+];
+
+type Filter = GmailCategory | "all";
+
+/** Received time: relative inside a day, else the Asia/Dhaka calendar date. */
+export function mailTime(dateMs: number, nowMs: number = Date.now()): string {
+  if (nowMs - dateMs < 24 * 60 * 60 * 1000) return relativeTime(new Date(dateMs).toISOString(), nowMs);
+  return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "Asia/Dhaka" }).format(dateMs);
+}
+
+async function openThread(threadId: string) {
+  try {
+    await openUrl(await gmailOpenLink(threadId));
+  } catch {
+    /* sanitized: nothing to open just no-ops */
+  }
+}
+
+function sender(t: GmailThread): string {
+  return t.fromName ?? t.fromAddr ?? "Unknown sender";
+}
+
+function MailRow({ thread }: { thread: GmailThread }) {
+  const who = sender(thread);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => void openThread(thread.threadId)}
+        aria-label={`Open in Gmail: ${thread.subject}, from ${who}`}
+        className="dash-control grid w-full grid-cols-[8px_minmax(0,1fr)_auto] items-start gap-x-3 py-3 pr-3 pl-4 text-left transition-colors hover:bg-accent"
+      >
+        <IndicatorLamp tone={thread.important ? "warning" : "neutral"} className="mt-1.5" />
+        <span className="min-w-0">
+          <span className="flex min-w-0 items-baseline gap-2 text-[12px] text-muted-foreground">
+            <span className="truncate font-medium text-foreground">{who}</span>
+            {thread.messageCount > 1 && <span className="shrink-0 tabular-nums">{thread.messageCount} messages</span>}
+            {thread.important && <span className="shrink-0 text-foreground">important</span>}
+          </span>
+          <span className="mt-0.5 block truncate text-[14px] text-foreground">{thread.subject}</span>
+          {thread.snippet && <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">{thread.snippet}</span>}
+        </span>
+        <span className="flex shrink-0 items-center gap-2 pt-0.5 text-[12px] text-muted-foreground">
+          {thread.starred && <Star aria-label="starred" className="size-3.5 fill-current" />}
+          <span className="tabular-nums">{mailTime(thread.dateMs)}</span>
+          <ExternalLink aria-hidden className="size-3.5" />
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/**
+ * Gmail: the unread inbox, newest first, filtered by Gmail's tabs (Primary,
+ * Updates, Promotions, Social, Forums). Read-only; replying and archiving
+ * happen in Gmail.
+ */
+export function GmailPage() {
+  const { setActiveView } = useWorkspace();
+  const { data: status } = useGoogleStatus();
+  const { ready, needsReconnect, loaded } = useGoogleReady("gmail");
+  const { data: inbox } = useGmailInbox();
+  const sync = useGmailSync(ready);
+  const [filter, setFilter] = useState<Filter>("all");
+
+  if (loaded && !ready) {
+    return (
+      <SetupState
+        title="Gmail"
+        message={needsReconnect ? "Reconnect Google to grant read access to Gmail." : "Sign in with Google to see your unread inbox."}
+        action="Open Google settings"
+        onAction={() => {
+          requestSettingsSection("google");
+          setActiveView("settings");
+        }}
+      />
+    );
+  }
+
+  const threads = inbox?.threads ?? [];
+  const counts = (id: Filter) => (id === "all" ? threads.length : threads.filter((t) => t.category === id).length);
+  const shown = filter === "all" ? threads : threads.filter((t) => t.category === filter);
+  const filters: { id: Filter; label: string }[] = [
+    { id: "all", label: "All" },
+    ...CATEGORIES.filter((c) => counts(c.id) > 0 || c.id === filter),
+  ];
+
+  return (
+    <main className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+      <SyncHeader
+        title="Gmail"
+        status={syncLamp({
+          state: status?.state,
+          syncFailed: sync.isError,
+          connectedDetail: status?.email ? `gmail · ${status.email}` : "gmail",
+        })}
+        refreshing={sync.isFetching}
+        onRefresh={() => void sync.refetch()}
+      />
+      <div className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-[920px] px-6 pt-5 pb-28">
+          <section aria-label="Unread mail" className="dash-panel dash-face">
+            <div role="group" aria-label="Category" className="dash-zone flex flex-wrap gap-1 px-4 py-3">
+              {filters.map((f) => {
+                const on = f.id === filter;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setFilter(f.id)}
+                    className={cn(
+                      "dash-control flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[13px] transition-colors",
+                      on ? "border-input bg-card font-medium text-foreground" : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+                    )}
+                  >
+                    {f.label}
+                    <span className="tabular-nums text-muted-foreground">{counts(f.id)}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <section aria-label="Threads" className="dash-zone">
+              {shown.length === 0 ? (
+                <div className="flex items-center gap-3 px-4 py-4">
+                  <IndicatorLamp tone="off" />
+                  <p className="text-[13px] text-muted-foreground">
+                    {threads.length === 0 ? "No unread mail." : "No unread mail in this category."}
+                  </p>
+                </div>
+              ) : (
+                <ul aria-label="Unread threads" className="divide-y divide-border/70">
+                  {shown.map((t) => (
+                    <MailRow key={t.threadId} thread={t} />
+                  ))}
+                </ul>
+              )}
+            </section>
+          </section>
+        </div>
+      </div>
+    </main>
+  );
+}

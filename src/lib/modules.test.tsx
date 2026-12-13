@@ -89,6 +89,8 @@ describe("MODULES", () => {
       "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [] },
       jira: { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
       "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
+      "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [] },
+      gmail: { kind: "provider", provides: ["mail"], requires: [], optional: [] },
     });
   });
 });

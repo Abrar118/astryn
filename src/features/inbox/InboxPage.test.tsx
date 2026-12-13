@@ -11,6 +11,8 @@ vi.mock("@/lib/modules", async (orig) => ({
 vi.mock("./InboxView", () => ({ InboxView: () => <p>linear page</p> }));
 vi.mock("@/features/slack/SlackPage", () => ({ SlackPage: () => <p>slack page</p> }));
 vi.mock("@/features/teams/TeamsPage", () => ({ TeamsPage: () => <p>teams page</p> }));
+vi.mock("@/features/google-chat/GoogleChatPage", () => ({ GoogleChatPage: () => <p>google chat page</p> }));
+vi.mock("@/features/gmail/GmailPage", () => ({ GmailPage: () => <p>gmail page</p> }));
 
 import { InboxPage } from "./InboxPage";
 
@@ -26,6 +28,16 @@ describe("InboxPage", () => {
     render(<InboxPage />);
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Slack", "Teams"]);
     expect(screen.getByText("slack page")).toBeTruthy();
+  });
+
+  it("adds Google Chat and Gmail tabs, in order, when those modules are active", () => {
+    active.ids = ["linear", "slack", "teams", "google-chat", "gmail"];
+    render(<InboxPage />);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Linear", "Slack", "Teams", "Google Chat", "Gmail"]);
+    fireEvent.click(screen.getByRole("tab", { name: "Gmail" }));
+    expect(screen.getByText("gmail page")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Google Chat" }));
+    expect(screen.getByText("google chat page")).toBeTruthy();
   });
 
   it("switches with the arrow keys and remembers the source", () => {
