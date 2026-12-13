@@ -58,6 +58,8 @@ import { useJiraTasks } from "@/lib/jiraQueries";
 import { JiraTaskMenu } from "@/features/jira/JiraTaskMenu";
 import { trackerOf } from "@/lib/tracker";
 import { LocalTaskMenu } from "@/features/local-tasks/LocalTaskMenu";
+import { GoogleTaskMenu } from "@/features/google-tasks/GoogleTaskMenu";
+import { useGoogleTasks } from "@/lib/googleQueries";
 import { useQueryClient } from "@tanstack/react-query";
 import { dhakaToday } from "@/lib/dates";
 import { PRIORITIES, STATE_RANK, DUE_PRESETS } from "@/features/issues/issueFields";
@@ -103,6 +105,7 @@ type MenuState = { id: string; x: number; y: number; extra: MenuExtraAction | nu
 export function IssueMenuProvider({ children }: { children: ReactNode }) {
   const { data: issues } = useIssues({});
   const { data: localTasks } = useLocalTasks({});
+  const { data: googleTasks } = useGoogleTasks({});
   const { data: jiraTasks } = useJiraTasks();
   const { data: users } = useUsers();
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -114,17 +117,18 @@ export function IssueMenuProvider({ children }: { children: ReactNode }) {
   };
 
   // Each tracker brings its own menu; local tasks get the ClickUp-style one.
-  const tracker = menu ? trackerOf(menu.id) : null;
-  const local = tracker === "local-tasks";
-  const jiraTask = menu && tracker === "jira" ? (jiraTasks ?? []).find((t) => t.id === menu.id) ?? null : null;
-  const issue = menu && tracker === "linear" ? (issues ?? []).find((i) => i.id === menu.id) ?? null : null;
-  const localTask = menu && local ? (localTasks ?? []).find((t) => t.id === menu.id) ?? null : null;
+  const owner = menu ? trackerOf(menu.id) : null;
+  const jiraTask = menu && owner === "jira" ? (jiraTasks ?? []).find((t) => t.id === menu.id) ?? null : null;
+  const issue = menu && owner === "linear" ? (issues ?? []).find((i) => i.id === menu.id) ?? null : null;
+  const localTask = menu && owner === "local-tasks" ? (localTasks ?? []).find((t) => t.id === menu.id) ?? null : null;
+  const googleTask = menu && owner === "google-tasks" ? (googleTasks ?? []).find((t) => t.id === menu.id) ?? null : null;
 
   return (
     <MenuCtx.Provider value={{ openMenu }}>
       {children}
       {menu && jiraTask && <JiraTaskMenu task={jiraTask} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
       {menu && localTask && <LocalTaskMenu task={localTask} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
+      {menu && googleTask && <GoogleTaskMenu task={googleTask} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
       {menu && issue && (
         <Menu
           issue={issue}

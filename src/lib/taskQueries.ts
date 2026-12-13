@@ -5,7 +5,8 @@
  */
 import { useMutation, useQueries, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 import { gooeyToast } from "goey-toast";
-import { errorText, type FilterOptions, type Me, type RelationType, type User } from "./commands";
+import { errorText, type FilterOptions, type Me, type NewTask, type RelationType, type User } from "./commands";
+import { useGoogleTasksSync } from "./googleQueries";
 import { TRACKER_MODULES, useModules } from "./modules";
 import { applyPatchToCalendarIssue, calendarIssueFromList, inRange, matchesFilters, reconcileList } from "./optimistic";
 import {
@@ -99,6 +100,8 @@ function useTrackerList<T>(
 ): Merged<T> {
   const trackers = useActiveTrackers();
   const viewer = useViewer();
+  // Google Tasks is a remote cache: any screen that reads tasks keeps it fresh.
+  useGoogleTasksSync();
   const waiting = filters.assigneeId === ME && viewer.isLoading;
   const queries = waiting
     ? []
@@ -348,6 +351,26 @@ export function useUpdateTask() {
       qc.invalidateQueries({ queryKey: TRACKER_ADAPTERS[trackerOf(id)].detailKey(id) });
       qc.invalidateQueries({ queryKey: ["filter-options"] });
     },
+  });
+}
+
+/**
+ * Create a task in the tracker that owns `listId` (the inline add). The tracker
+ * stores it (Google Tasks: at Google first), so reads refetch on success.
+ */
+export function useCreateTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: NewTask) => TRACKER_ADAPTERS[trackerOf(input.listId)].create(input),
+    onSuccess: (_data, input) => {
+      const tracker = trackerOf(input.listId);
+      for (const root of ["issues", "calendar", "unscheduled", "relations", "filter-options", "workflow-states"]) {
+        void qc.invalidateQueries({ queryKey: [root, tracker] });
+      }
+      // The parent's detail lists its sub-tasks.
+      void qc.invalidateQueries({ queryKey: TRACKER_ADAPTERS[tracker].detailKey("").slice(0, 1) });
+    },
+    onError: (err) => gooeyToast.error("Couldn't create task", { description: errorText(err) }),
   });
 }
 

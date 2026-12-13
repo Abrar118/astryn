@@ -32,6 +32,7 @@ pub mod gmail;
 pub mod google;
 pub mod google_chat;
 pub mod google_drive;
+pub mod google_tasks;
 pub mod jira;
 pub mod local_llm;
 pub mod local_tasks;

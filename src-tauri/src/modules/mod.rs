@@ -26,6 +26,7 @@ pub enum ModuleId {
     Teams,
     Gitlab,
     GoogleCalendar,
+    GoogleTasks,
     Jira,
     GoogleDrive,
     GoogleChat,
@@ -84,7 +85,7 @@ pub struct ModuleState {
 use Capability as C;
 use ModuleKind as K;
 
-static MANIFEST: [ModuleSpec; 17] = [
+static MANIFEST: [ModuleSpec; 18] = [
     ModuleSpec {
         id: ModuleId::Linear,
         kind: K::Provider,
@@ -167,6 +168,13 @@ static MANIFEST: [ModuleSpec; 17] = [
         id: ModuleId::GoogleCalendar,
         kind: K::Provider,
         provides: &[C::Calendar],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::GoogleTasks,
+        kind: K::Provider,
+        provides: &[C::Tracker],
         requires: &[],
         optional: &[],
     },
@@ -505,6 +513,16 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "set_google_calendars"
         | "sync_google_calendar"
         | "list_google_events" => Some(ModuleId::GoogleCalendar),
+        "sync_google_tasks"
+        | "list_google_tasks"
+        | "list_google_tasks_calendar"
+        | "list_google_tasks_unscheduled"
+        | "list_google_tasks_filter_options"
+        | "list_google_tasks_statuses"
+        | "get_google_task_detail"
+        | "create_google_task"
+        | "update_google_task"
+        | "delete_google_task" => Some(ModuleId::GoogleTasks),
         "set_jira_credentials"
         | "clear_jira_credentials"
         | "test_jira_connection"
@@ -579,6 +597,10 @@ mod tests {
             ("bitbucket.rs", include_str!("../commands/bitbucket.rs")),
             ("gitlab.rs", include_str!("../commands/gitlab.rs")),
             ("google.rs", include_str!("../commands/google.rs")),
+            (
+                "google_tasks.rs",
+                include_str!("../commands/google_tasks.rs"),
+            ),
             ("jira.rs", include_str!("../commands/jira.rs")),
             (
                 "google_drive.rs",
@@ -706,6 +728,18 @@ mod tests {
         assert!(!has_capability(Capability::Tracker, &on));
         assert!(is_active(ModuleId::GoogleCalendar, &on));
         assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleCalendar));
+    }
+
+    #[test]
+    fn google_tasks_is_a_tracker_provider_and_not_a_legacy_default() {
+        assert_eq!(
+            serde_json::to_string(&ModuleId::GoogleTasks).unwrap(),
+            "\"google-tasks\""
+        );
+        let on = set(&[ModuleId::GoogleTasks, ModuleId::Reports]);
+        assert!(has_capability(Capability::Tracker, &on));
+        assert!(is_active(ModuleId::Reports, &on));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleTasks));
     }
 
     #[test]

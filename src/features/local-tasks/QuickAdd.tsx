@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
-import { useCreateLocalTask } from "@/lib/localTaskQueries";
-import type { CreateLocalTaskInput } from "@/lib/commands";
+import { useCreateTask } from "@/lib/taskQueries";
+import type { NewTask } from "@/lib/commands";
 import { cn } from "@/lib/utils";
 
 /**
@@ -14,8 +14,8 @@ export function QuickAdd({
   className,
   autoOpen = 0,
 }: {
-  /** Fields every task created here gets (list, status, parent, …). */
-  base: Omit<CreateLocalTaskInput, "title">;
+  /** Fields every task created here gets (list, status, parent, …); the list decides the tracker. */
+  base: Omit<NewTask, "title">;
   label?: string;
   className?: string;
   /** Bump to open the input from outside (e.g. the N shortcut). */
@@ -23,7 +23,7 @@ export function QuickAdd({
 }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
-  const create = useCreateLocalTask();
+  const create = useCreateTask();
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {

@@ -88,6 +88,14 @@ export function GoogleCalendarIcon({ className }: { className?: string }) {
   );
 }
 
+export function GoogleTasksIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden focusable="false" className={cn("brand-google", className)}>
+      <path fillRule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.7 7.7-5.4 5.6a1 1 0 0 1-1.4 0l-2.6-2.6a1 1 0 1 1 1.4-1.4l1.9 1.9 4.7-4.9a1 1 0 0 1 1.4 1.4Z" />
+    </svg>
+  );
+}
+
 /* Simple chat-bubble and envelope marks drawn for Google Chat and Gmail. */
 export function GoogleChatIcon({ className }: { className?: string }) {
   return (

@@ -1,5 +1,18 @@
 import type { ComponentType } from "react";
-import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, GmailIcon, GoogleCalendarIcon, GoogleChatIcon, GoogleDriveIcon, JiraIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
+import {
+  BitbucketIcon,
+  ClickUpIcon,
+  GitHubIcon,
+  GitLabIcon,
+  GmailIcon,
+  GoogleCalendarIcon,
+  GoogleChatIcon,
+  GoogleDriveIcon,
+  GoogleTasksIcon,
+  JiraIcon,
+  LinearIcon,
+  TeamsIcon,
+} from "@/components/BrandIcons";
 import { useQuery } from "@tanstack/react-query";
 import {
   BookText,
@@ -44,6 +57,7 @@ export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; mo
   dashboard: { label: "Dashboard", icon: LayoutDashboard, module: "core" },
   calendar: { label: "Calendar", icon: Calendar, module: PLANNER },
   list: { label: "Issues", icon: List, module: TRACKER },
+  "google-tasks": { label: "Google Tasks", icon: GoogleTasksIcon, module: "google-tasks" },
   "this-week": { label: "This Week", icon: CalendarRange, module: PLANNER },
   graph: { label: "Dependencies", icon: Network, module: TRACKER },
   inbox: { label: "Inbox", icon: Inbox, module: { anyOf: ["notifications", "chat", "mail"] } },
@@ -74,7 +88,7 @@ export function ownerActive(owner: ViewOwner, isActive: IsActive): boolean {
 export type DockGroup = { id: string; label: string; icon: IconComponent; views: NavView[] };
 
 export const DOCK_GROUPS: DockGroup[] = [
-  { id: "issues", label: "Issues", icon: SquareCheck, views: ["list"] },
+  { id: "issues", label: "Issues", icon: SquareCheck, views: ["list", "google-tasks"] },
   { id: "planning", label: "Planning", icon: CalendarRange, views: ["this-week", "graph"] },
   { id: "code", label: "Pull requests", icon: GitPullRequest, views: ["prs", "bitbucket-prs", "gitlab-mrs"] },
 ];
@@ -161,6 +175,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   gitlab: { kind: "provider", provides: ["code-host"], requires: [], optional: [], name: "GitLab", icon: GitLabIcon, description: "Merge requests from GitLab, read through the glab CLI.", removes: ["favorite repositories", "cached merge requests", "the chosen GitLab host (glab keeps its own login)"] },
   clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "ClickUp", icon: ClickUpIcon, description: "ClickUp Docs as a documentation source.", removes: ["ClickUp token", "cached ClickUp Doc pages"] },
   teams: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Microsoft Teams", icon: TeamsIcon, description: "Unread chats and mentions from Teams.", removes: ["Teams sign-in", "app registration settings", "cached Teams messages"] },
+  "google-tasks": { kind: "provider", provides: ["tracker"], requires: [], optional: [], name: "Google Tasks", icon: GoogleTasksIcon, description: "Your Google Tasks lists as an editable tracker: Issues, Calendar and This Week.", removes: ["cached task lists and tasks (they stay in Google; your Google sign-in is kept, sign out in Settings, Google)"] },
   "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [], name: "Google Calendar", icon: GoogleCalendarIcon, description: "Your Google Calendar events beside tasks on Calendar and This Week.", removes: ["cached events", "which calendars are shown (your Google sign-in is kept; sign out in Settings, Google)"] },
   "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "Google Drive", icon: GoogleDriveIcon, description: "Google Docs in the Drive folders you pick, as a documentation source.", removes: ["cached Google Docs and their search index (the folders you picked stay; your Google sign-in is kept)"] },
   "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Google Chat", icon: GoogleChatIcon, description: "Unread spaces, DMs, mentions and threads from Google Chat.", removes: ["cached Google Chat messages (your Google sign-in is kept; sign out in Settings, Google)"] },
@@ -232,7 +247,7 @@ const CAPABILITY_NOUN: Record<Capability, string> = {
 };
 
 /** Modules that share the one Google account (Settings, Google). Add a module here when it joins it. */
-export const GOOGLE_MODULES: ModuleId[] = ["google-calendar", "google-drive", "google-chat", "gmail"];
+export const GOOGLE_MODULES: ModuleId[] = ["google-calendar", "google-drive", "google-chat", "gmail", "google-tasks"];
 
 /** "A or B", "A, B or C". */
 const orList = (names: string[]) => (names.length > 2 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names.join(" or "));

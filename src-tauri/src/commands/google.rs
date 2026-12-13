@@ -159,9 +159,10 @@ fn bump_account_caches(g: &GoogleState) {
     g.chat_generation.fetch_add(1, Ordering::SeqCst);
     g.gmail_generation.fetch_add(1, Ordering::SeqCst);
     g.drive_generation.fetch_add(1, Ordering::SeqCst);
+    g.tasks_generation.fetch_add(1, Ordering::SeqCst);
 }
 
-/// Every cache derived from the signed-in account (Calendar, Chat, Gmail, Drive).
+/// Every cache derived from the signed-in account (Calendar, Chat, Gmail, Tasks, Drive).
 async fn wipe_account_caches(pool: &SqlitePool) -> Result<(), CmdError> {
     let e = |_| CmdError::Internal;
     gdb::wipe_calendar_cache(pool).await.map_err(e)?;
@@ -169,6 +170,9 @@ async fn wipe_account_caches(pool: &SqlitePool) -> Result<(), CmdError> {
         .await
         .map_err(e)?;
     crate::db::gmail::wipe_gmail_cache(pool).await.map_err(e)?;
+    crate::db::google_tasks::wipe_tasks_cache(pool)
+        .await
+        .map_err(e)?;
     crate::db::docs::wipe_gdrive_cache(pool).await.map_err(e)
 }
 
@@ -738,10 +742,26 @@ mod tests {
         let a = gdb::load_account(&g.pool).await.unwrap();
         assert_eq!(a.email.as_deref(), Some("me@corp.example"));
         assert_eq!(a.scopes.len(), 2);
+        // A cached Google task belongs to the account that is signing out.
+        let tasks_gen0 = g.tasks_generation.load(Ordering::SeqCst);
+        crate::db::google_tasks::upsert_lists(
+            &g.pool,
+            &[crate::google::tasks::ParsedList {
+                id: "L1".into(),
+                title: "Home".into(),
+            }],
+        )
+        .await
+        .unwrap();
         clear_account_logic(&g).await.unwrap();
         assert_eq!(g.creds.refresh_token().unwrap(), None);
         assert!(g.token.lock().await.is_none());
         assert_eq!(gdb::load_account(&g.pool).await.unwrap().email, None);
+        assert!(g.tasks_generation.load(Ordering::SeqCst) > tasks_gen0);
+        assert!(crate::db::google_tasks::list_options(&g.pool)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     fn now() -> OffsetDateTime {

@@ -262,8 +262,23 @@ impl GoogleState {
 
     /// GET a Google API URL as JSON with the account's access token.
     pub async fn get_json(&self, url: &str) -> Result<Value, GoogleError> {
-        let body = self.get_body(url).await?;
-        serde_json::from_str(&body).map_err(|_| GoogleError::Malformed)
+        let text = self.request_body(reqwest::Method::GET, url, None).await?;
+        serde_json::from_str(&text).map_err(|_| GoogleError::Malformed)
+    }
+
+    /// POST/PATCH/DELETE a Google API URL with an optional JSON body. A body-less
+    /// success (204) is `Value::Null`.
+    pub async fn send_json(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, GoogleError> {
+        let text = self.request_body(method, url, body).await?;
+        if text.trim().is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_str(&text).map_err(|_| GoogleError::Malformed)
     }
 
     /// GET a Google API URL as text (an export or media download), cut to
@@ -273,12 +288,17 @@ impl GoogleState {
         url: &str,
         max_bytes: usize,
     ) -> Result<(String, bool), GoogleError> {
-        let body = self.get_body(url).await?;
+        let body = self.request_body(reqwest::Method::GET, url, None).await?;
         Ok(cap_text(body, max_bytes))
     }
 
     /// The shared request loop (401 -> refresh once, 429/5xx backoff).
-    async fn get_body(&self, url: &str) -> Result<String, GoogleError> {
+    async fn request_body(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        body: Option<&Value>,
+    ) -> Result<String, GoogleError> {
         if !is_google_api_url(url) {
             return Err(GoogleError::Malformed);
         }
@@ -286,30 +306,35 @@ impl GoogleState {
         let mut attempt = 0u32;
         loop {
             let token = self.access_token().await?;
-            let resp = self
+            let mut req = self
                 .api
                 .http
-                .get(url)
-                .bearer_auth(&token)
-                .send()
-                .await
-                .map_err(|_| GoogleError::Network)?;
+                .request(method.clone(), url)
+                .bearer_auth(&token);
+            if let Some(b) = body {
+                req = req.json(b);
+            }
+            let resp = req.send().await.map_err(|_| GoogleError::Network)?;
             let status = resp.status().as_u16();
             let retry_after = resp
                 .headers()
                 .get(reqwest::header::RETRY_AFTER)
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse::<u64>().ok());
-            let body = resp.text().await.map_err(|_| GoogleError::Network)?;
-            match classify(status, retry_after, &body) {
-                Verdict::Ok => return Ok(body),
+            let text = resp.text().await.map_err(|_| GoogleError::Network)?;
+            match classify(status, retry_after, &text) {
+                Verdict::Ok => return Ok(text),
                 Verdict::Unauthorized if !refreshed => {
                     refreshed = true;
                     self.invalidate(&token).await;
                 }
                 Verdict::Unauthorized => return Err(GoogleError::Auth),
                 Verdict::Backoff { retry_after, then } => {
-                    if attempt >= MAX_RETRIES {
+                    // A POST that hit a server error may have been applied;
+                    // only a rate limit (not processed) is safe to repeat.
+                    let repeatable = method != reqwest::Method::POST
+                        || matches!(then, GoogleError::RateLimited(_));
+                    if !repeatable || attempt >= MAX_RETRIES {
                         return Err(then);
                     }
                     tokio::time::sleep(retry_delay(attempt, retry_after)).await;

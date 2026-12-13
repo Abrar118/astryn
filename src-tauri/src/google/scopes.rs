@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use crate::modules::ModuleId;
 
 pub const CALENDAR_READONLY: &str = "https://www.googleapis.com/auth/calendar.readonly";
+pub const TASKS: &str = "https://www.googleapis.com/auth/tasks";
 pub const DRIVE_READONLY: &str = "https://www.googleapis.com/auth/drive.readonly";
 
 const CHAT_SPACES_READONLY: &str = "https://www.googleapis.com/auth/chat.spaces.readonly";
@@ -26,6 +27,7 @@ pub const IDENTITY_SCOPES: [&str; 2] = ["openid", "email"];
 /// module -> scopes. Only modules that exist belong here.
 const MODULE_SCOPES: &[(ModuleId, &[&str])] = &[
     (ModuleId::GoogleCalendar, &[CALENDAR_READONLY]),
+    (ModuleId::GoogleTasks, &[TASKS]),
     (ModuleId::GoogleDrive, &[DRIVE_READONLY]),
     (
         ModuleId::GoogleChat,
@@ -111,6 +113,19 @@ mod tests {
         assert!(needs_reconnect(&full, &on).is_empty());
         // A module that is off never asks.
         assert!(needs_reconnect(&identity_only, &set(&[ModuleId::Slack])).is_empty());
+    }
+
+    #[test]
+    fn google_tasks_needs_the_read_write_tasks_scope() {
+        assert_eq!(module_scopes(ModuleId::GoogleTasks), [TASKS]);
+        let on = set(&[ModuleId::GoogleTasks]);
+        assert_eq!(
+            needs_reconnect(&["openid".to_string()], &on),
+            vec![ModuleId::GoogleTasks]
+        );
+        // A grant of calendar alone does not cover tasks.
+        let cal = vec![CALENDAR_READONLY.to_string()];
+        assert_eq!(needs_reconnect(&cal, &on), vec![ModuleId::GoogleTasks]);
     }
 
     #[test]

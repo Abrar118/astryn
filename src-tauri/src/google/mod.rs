@@ -7,6 +7,7 @@
 //!   (401 -> refresh once -> retry, 429/5xx backoff, pagination helper).
 //! - `scopes`: module -> scopes table and the "needs reconnect" rule.
 //! - `calendar`: Google Calendar parsing and sync planning.
+//! - `tasks`: Google Tasks parsing, request bodies and URL building.
 //! - `chat`, `gmail`: Google Chat and Gmail parsing and URL building (read-only).
 //!
 //! The client secret and refresh token live only in the OS keychain
@@ -20,6 +21,7 @@ pub mod drive;
 pub mod gmail;
 pub mod oauth;
 pub mod scopes;
+pub mod tasks;
 
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
@@ -149,6 +151,11 @@ pub struct GoogleState {
     pub calendar_lock: Mutex<()>,
     /// Bumped by every calendar cache wipe or module disable; guards late writes.
     pub calendar_generation: AtomicU64,
+    /// Serializes Google Tasks syncs and writes (the cache is the offline copy
+    /// of a remote source of truth).
+    pub tasks_lock: Mutex<()>,
+    /// Bumped by every Google Tasks cache wipe or module disable; guards late writes.
+    pub tasks_generation: AtomicU64,
     /// Serializes Google Drive source checks and syncs.
     pub drive_lock: Mutex<()>,
     /// Bumped by every Drive cache wipe or module disable; guards late writes.
@@ -179,6 +186,8 @@ impl GoogleState {
             sign_in: Mutex::new(None),
             calendar_lock: Mutex::new(()),
             calendar_generation: AtomicU64::new(0),
+            tasks_lock: Mutex::new(()),
+            tasks_generation: AtomicU64::new(0),
             drive_lock: Mutex::new(()),
             drive_generation: AtomicU64::new(0),
             chat_lock: Mutex::new(()),

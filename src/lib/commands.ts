@@ -1081,6 +1081,40 @@ export const syncGoogleCalendar = (): Promise<{ calendars: number; events: numbe
 export const listGoogleEvents = (start: string, end: string): Promise<GoogleEvent[]> =>
   invoke("list_google_events", { start, end });
 
+// ── Google Tasks (a tracker cached in SQLite, edited at Google) ──────────────
+
+/** A Google task in the neutral row shape (team = task list; two statuses; no assignee, priority or labels). */
+export type GoogleTask = IssueListItem & { position: number; listName: string };
+export type GoogleTaskDetail = GoogleTask & {
+  statuses: WorkflowState[];
+  subtasks: GoogleTask[];
+  parent: { id: string; identifier: string; title: string } | null;
+};
+/** What a new task needs; the fields Google Tasks has. `listId` is a task list id. */
+export type NewTask = {
+  listId: string;
+  title: string;
+  description?: string | null;
+  dueDate?: string | null;
+  statusId?: string | null;
+  parentId?: string | null;
+};
+
+export const syncGoogleTasks = (): Promise<{ lists: number; tasks: number }> => invoke("sync_google_tasks");
+export const listGoogleTasks = (args: IssueFilters): Promise<GoogleTask[]> => invoke("list_google_tasks", { args });
+export const listGoogleTasksCalendar = (args: { start: string; end: string } & IssueFilters): Promise<GoogleTask[]> =>
+  invoke("list_google_tasks_calendar", { args });
+export const listGoogleTasksUnscheduled = (args: IssueFilters): Promise<GoogleTask[]> =>
+  invoke("list_google_tasks_unscheduled", { args });
+export const listGoogleTasksFilterOptions = (): Promise<FilterOptions> => invoke("list_google_tasks_filter_options");
+export const listGoogleTasksStatuses = (): Promise<WorkflowState[]> => invoke("list_google_tasks_statuses");
+export const getGoogleTaskDetail = (id: string): Promise<GoogleTaskDetail> => invoke("get_google_task_detail", { id });
+export const createGoogleTask = (input: NewTask): Promise<GoogleTask> => invoke("create_google_task", { input });
+/** The neutral patch is accepted; Rust applies only the fields Google Tasks has. */
+export const updateGoogleTask = (id: string, patch: UpdateIssuePatch): Promise<GoogleTask> =>
+  invoke("update_google_task", { id, patch });
+export const deleteGoogleTask = (id: string): Promise<void> => invoke("delete_google_task", { id });
+
 /** A Drive folder or shared drive the user can pick as a docs source. `location` is `folder/<id>` or `drive/<id>`. */
 export type GoogleDriveFolder = { location: string; name: string };
 
@@ -1150,7 +1184,8 @@ export type ModuleId =
   | "jira"
   | "google-drive"
   | "google-chat"
-  | "gmail";
+  | "gmail"
+  | "google-tasks";
 
 export type Capability =
   | "tracker"

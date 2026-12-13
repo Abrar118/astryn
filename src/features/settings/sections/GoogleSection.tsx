@@ -15,7 +15,7 @@ import {
   syncGoogleCalendar,
 } from "@/lib/commands";
 import { MODULES, useModules } from "@/lib/modules";
-import { useGoogleCalendars, useGoogleStatus } from "@/lib/googleQueries";
+import { invalidateGoogleTaskReads, useGoogleCalendars, useGoogleStatus } from "@/lib/googleQueries";
 import { ConnectionReadout, SettingsPanel, SettingsZone } from "../SettingsPanel";
 import { SectionHeader } from "../SectionHeader";
 import { GoogleDrivePanel } from "./GoogleDrivePanel";
@@ -132,6 +132,8 @@ export function GoogleSection() {
     void qc.invalidateQueries({ queryKey: ["google-calendars"] });
     void qc.invalidateQueries({ queryKey: ["google-events"] });
     void qc.invalidateQueries({ queryKey: ["google-calendar-sync"] });
+    void qc.invalidateQueries({ queryKey: ["google-tasks-sync"] });
+    invalidateGoogleTaskReads(qc);
     // Signing out or switching account wipes cached Drive documents, Chat and Gmail.
     for (const key of ["docs-sources", "docs-tree", "doc-content", "docs-sync", "docs-search", "docs-index-status", "gdrive-doc-link", "google-chat-catchup", "google-chat-sync", "gmail-inbox", "gmail-sync"]) {
       void qc.invalidateQueries({ queryKey: [key] });
