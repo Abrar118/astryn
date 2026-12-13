@@ -11,6 +11,7 @@ import {
   GoogleTasksIcon,
   JiraIcon,
   LinearIcon,
+  SlackIcon,
   TeamsIcon,
 } from "@/components/BrandIcons";
 import { useQuery } from "@tanstack/react-query";
@@ -25,7 +26,6 @@ import {
   Link2,
   List,
   ListTodo,
-  MessageSquare,
   Network,
   NotebookPen,
   Settings as SettingsIcon,
@@ -154,7 +154,7 @@ type ModuleDef = {
 export const MODULES: Record<ModuleId, ModuleDef> = {
   linear: { kind: "provider", provides: ["tracker", "notifications"], requires: [], optional: [], name: "Linear", icon: LinearIcon, description: "Issues, calendar, dependencies and inbox.", removes: ["Linear API key", "cached issues"] },
   github: { kind: "provider", provides: ["code-host", "docs-source"], requires: [], optional: [], name: "GitHub", icon: GitHubIcon, description: "Pull requests and repository documentation.", removes: ["GitHub token", "favorite repositories", "cached pull requests", "cached docs files"] },
-  slack: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Slack", icon: MessageSquare, description: "Messages and mentions from your workspace.", removes: ["Slack token and cookie", "cached Slack messages"] },
+  slack: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Slack", icon: SlackIcon, description: "Messages and mentions from your workspace.", removes: ["Slack token and cookie", "cached Slack messages"] },
   llm: { kind: "provider", provides: ["llm"], requires: [], optional: [], name: "AI", icon: BrainCircuit, description: "Summaries and polish for reports.", removes: ["AI endpoint URL", "model name", "API key"] },
   docs: { kind: "feature", provides: [], requires: [], optional: ["docs-source"], name: "Docs", icon: BookText, description: "Docs from GitHub repositories, ClickUp Docs, Google Drive and local folders, and doc links on tasks.", removes: ["documentation sources (your local files are kept)", "cached docs", "doc links on tasks"] },
   reports: { kind: "feature", provides: [], requires: ["tracker"], optional: ["code-host", "llm"], name: "Reports", icon: NotebookPen, description: "Daily scrum and weekly review.", removes: [] },

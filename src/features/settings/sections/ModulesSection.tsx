@@ -84,7 +84,12 @@ export function ModulesSection() {
       <li key={m.id} className="dash-zone px-4 py-3.5">
         <div className="flex items-center gap-4">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-[14px] font-medium text-foreground">{copy.name}</span>
+            <span className="flex items-center gap-2 text-[14px] font-medium text-foreground">
+              <span aria-hidden className="flex shrink-0 text-muted-foreground">
+                <copy.icon className="size-5" />
+              </span>
+              {copy.name}
+            </span>
             <span className="text-[13px] text-muted-foreground">{copy.description}</span>
             {m.enabled &&
               m.missing.map((cap) => (

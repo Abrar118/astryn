@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode, type Ref } from "react";
 import { ChevronUp, PanelBottomClose, PanelBottomOpen, Plus, RefreshCw } from "lucide-react";
 import { useWorkspace, type ViewKind } from "@/lib/tabs";
 import { VIEW_META, dockEntries, visibleViews, useModules, type DockGroup } from "@/lib/modules";
@@ -18,16 +18,19 @@ function DockButton({
   active,
   onClick,
   onContextMenu,
+  buttonRef,
   children,
 }: {
   label: string;
   active: boolean;
   onClick: () => void;
   onContextMenu?: (e: MouseEvent) => void;
+  buttonRef?: Ref<HTMLButtonElement>;
   children: ReactNode;
 }) {
   return (
     <button
+      ref={buttonRef}
       type="button"
       onClick={onClick}
       onContextMenu={onContextMenu}
@@ -185,8 +188,18 @@ export function Dock({ isSyncing, refresh }: { isSyncing: boolean; refresh: () =
   const [menu, setMenu] = useState<{ view: NavView; x: number; y: number } | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [hidden, setHidden] = useState(readDockHidden);
+  const showRef = useRef<HTMLButtonElement>(null);
+  const hideRef = useRef<HTMLButtonElement>(null);
+  const toggled = useRef(false);
+
+  // After a toggle, keyboard focus follows to the control that now stands in for the one just used.
+  useEffect(() => {
+    if (!toggled.current) return;
+    (hidden ? showRef : hideRef).current?.focus();
+  }, [hidden]);
 
   const setDockHidden = (value: boolean) => {
+    toggled.current = true;
     setHidden(value);
     setOpenGroup(null);
     setMenu(null);
@@ -219,26 +232,38 @@ export function Dock({ isSyncing, refresh }: { isSyncing: boolean; refresh: () =
     setMenu({ view, x: e.clientX, y: e.clientY });
   };
 
-  if (hidden) {
-    return (
+  // Both states stay mounted so collapse and expand can animate; the one that
+  // is out is inert (no focus, no clicks) and aria-hidden (not announced).
+  // transform/opacity only, ~200ms ease-out; reduced motion keeps just the fade.
+  const motion = "origin-bottom transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-opacity";
+  return (
+    <>
       <div className="pointer-events-none fixed inset-x-0 bottom-2 z-30 flex justify-center">
         <button
+          ref={showRef}
           type="button"
           onClick={() => setDockHidden(false)}
           aria-label="Show menu bar"
           title="Show menu bar"
-          className="pointer-events-auto flex h-6 w-12 cursor-pointer items-center justify-center rounded-full border border-foreground/15 bg-sidebar/30 text-muted-foreground shadow-[inset_0_1px_0_color-mix(in_oklab,var(--foreground)_22%,transparent)] backdrop-blur-3xl backdrop-saturate-200 transition-colors hover:text-foreground"
+          aria-hidden={!hidden}
+          inert={!hidden}
+          className={`flex h-6 w-12 cursor-pointer items-center justify-center rounded-full border border-foreground/15 bg-sidebar/30 text-muted-foreground shadow-[inset_0_1px_0_color-mix(in_oklab,var(--foreground)_22%,transparent)] backdrop-blur-3xl backdrop-saturate-200 hover:text-foreground ${motion} ${
+            hidden ? "pointer-events-auto" : "pointer-events-none scale-50 opacity-0 motion-reduce:scale-100"
+          }`}
         >
           <PanelBottomOpen className="size-4" />
         </button>
       </div>
-    );
-  }
-
-  return (
-    <>
       <div className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center">
-        <div className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-foreground/15 bg-sidebar/30 p-1.5 shadow-[0_12px_40px_var(--overlay-shadow),inset_0_1px_0_color-mix(in_oklab,var(--foreground)_22%,transparent),inset_0_-1px_0_color-mix(in_oklab,var(--foreground)_6%,transparent),inset_0_0_14px_color-mix(in_oklab,var(--foreground)_6%,transparent)] backdrop-blur-3xl backdrop-brightness-110 backdrop-saturate-200">
+        <div
+          aria-hidden={hidden}
+          inert={hidden}
+          className={`flex items-center gap-1 rounded-2xl border border-foreground/15 bg-sidebar/30 p-1.5 shadow-[0_12px_40px_var(--overlay-shadow),inset_0_1px_0_color-mix(in_oklab,var(--foreground)_22%,transparent),inset_0_-1px_0_color-mix(in_oklab,var(--foreground)_6%,transparent),inset_0_0_14px_color-mix(in_oklab,var(--foreground)_6%,transparent)] backdrop-blur-3xl backdrop-brightness-110 backdrop-saturate-200 ${motion} ${
+            hidden
+              ? "pointer-events-none translate-y-3 scale-x-[0.3] scale-y-50 opacity-0 motion-reduce:translate-y-0 motion-reduce:scale-100"
+              : "pointer-events-auto"
+          }`}
+        >
           {dockEntries(visibleViews(isActive, disabledScreens)).map((entry) => {
             if (entry.kind === "group") {
               return (
@@ -278,7 +303,7 @@ export function Dock({ isSyncing, refresh }: { isSyncing: boolean; refresh: () =
           <DockButton label={isSyncing ? "Syncing…" : "Refresh"} active={false} onClick={refresh}>
             <RefreshCw className={`dock-icon size-5 ${isSyncing ? "animate-spin" : ""}`} />
           </DockButton>
-          <DockButton label="Hide menu bar" active={false} onClick={() => setDockHidden(true)}>
+          <DockButton label="Hide menu bar" active={false} onClick={() => setDockHidden(true)} buttonRef={hideRef}>
             <PanelBottomClose className="dock-icon size-5" />
           </DockButton>
         </div>

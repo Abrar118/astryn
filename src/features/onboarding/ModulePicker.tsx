@@ -79,12 +79,17 @@ export function ModulePicker() {
                 const on = selected.has(id);
                 const missing = on ? previewMissing(id, selected) : [];
                 const screens = on ? SWITCHABLE_SCREENS.filter((s) => screenListedUnder(s, id)) : [];
-                const { name, description } = MODULES[id];
+                const { name, description, icon: ModuleIcon } = MODULES[id];
                 return (
                   <li key={id} className="dash-zone">
                     <label className="flex cursor-pointer items-center gap-4 px-4 py-3.5 transition-colors hover:bg-accent/60">
                       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="text-[14px] font-medium">{name}</span>
+                        <span className="flex items-center gap-2 text-[14px] font-medium">
+                          <span aria-hidden className="flex shrink-0 text-muted-foreground">
+                            <ModuleIcon className="size-5" />
+                          </span>
+                          {name}
+                        </span>
                         <span className="text-[13px] text-muted-foreground">{description}</span>
                         {missing.length > 0 && (
                           <span className="mt-1 flex items-center gap-2 text-[12px]">
