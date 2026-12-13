@@ -18,11 +18,14 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useGoogleCalendarSync, useGoogleEvents } from "@/lib/googleQueries";
 import type { GoogleEvent } from "@/lib/commands";
-import { eventAccent } from "./eventStyle";
+import { eventAccent, useReadableOn } from "./eventStyle";
 import { GoogleEventDetail, type EventAnchor } from "./GoogleEventDetail";
-import { eventStartLabel, toCalendarEvent } from "./googleEvents";
+import { dhakaWallClock, eventStartLabel, toCalendarEvent } from "./googleEvents";
 import { FilterBar } from "./FilterBar";
 import { UnscheduledRail } from "./UnscheduledRail";
+
+/** FullCalendar's clock: now as an Asia/Dhaka wall time, so "today" and the now-line follow the product zone. */
+const dhakaNow = () => dhakaWallClock(new Date().toISOString());
 
 // Native contextmenu handlers per FullCalendar event element (for cleanup).
 const ctxHandlers = new WeakMap<HTMLElement, (e: MouseEvent) => void>();
@@ -42,9 +45,11 @@ function toMentionTarget(i: Task): MentionTarget {
 }
 
 /**
- * A calendar event chip: a matte plate with the task's state (or priority) lamp,
- * plus the same rich issue hover-card used by editor mention pills. Overdue
- * titles read in the destructive tone. The right-click menu is wired
+ * A calendar event chip filled with the task's state (or priority) color, its
+ * text black or white for AA contrast against that fill, plus the same rich
+ * issue hover-card used by editor mention pills. Overdue chips carry a
+ * destructive ring (plus an sr-only label, so color is not the only cue).
+ * The right-click menu is wired
  * separately on the FullCalendar element (see `eventDidMount`) because a React
  * `onContextMenu` inside FullCalendar's custom event content does not fire.
  */
@@ -62,6 +67,7 @@ function CalendarChip({
   const ref = useRef<HTMLDivElement>(null);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cleanup = useRef<(() => void) | null>(null);
+  const text = useReadableOn(color);
 
   const close = () => {
     if (openTimer.current) {
@@ -85,12 +91,15 @@ function CalendarChip({
   return (
     <div
       ref={ref}
-      className="cal-chip flex items-start gap-1.5 overflow-hidden rounded-md px-1.5 py-1 text-[12px] font-medium leading-[1.35]"
+      className={cn(
+        "cal-chip flex items-start gap-1.5 overflow-hidden rounded-md px-1.5 py-1 text-[12px] font-medium leading-[1.35]",
+        overdue && "cal-chip-overdue",
+      )}
+      style={{ backgroundColor: color, color: text }}
       onMouseEnter={scheduleOpen}
       onMouseLeave={close}
     >
-      <span className="dash-lamp dash-lamp-lit mt-[4px]" style={{ backgroundColor: color }} />
-      <span className={cn("line-clamp-2", overdue ? "text-destructive" : "text-foreground")}>
+      <span className="line-clamp-2">
         {overdue && <span className="sr-only">Overdue: </span>}
         {title}
       </span>
@@ -99,17 +108,19 @@ function CalendarChip({
 }
 
 /**
- * A Google Calendar event: plain text on the faceplate with a thin calendar-colour
- * rule, so it reads as an appointment (time first) rather than a task chip.
+ * A Google Calendar event: filled with the calendar's colour, time first so it
+ * reads as an appointment rather than a task chip.
  */
 function GoogleChip({ event }: { event: GoogleEvent }) {
   const start = eventStartLabel(event);
+  const fill = event.calendarColor ?? "var(--muted-foreground)";
+  const text = useReadableOn(fill);
   return (
     <div
-      className="flex items-start gap-1.5 overflow-hidden rounded-sm border-l-2 px-1.5 py-0.5 text-[12px] leading-[1.35] text-foreground"
-      style={{ borderLeftColor: event.calendarColor ?? "var(--muted-foreground)" }}
+      className="cal-chip flex h-full items-start gap-1.5 overflow-hidden rounded-md px-1.5 py-0.5 text-[12px] leading-[1.35]"
+      style={{ backgroundColor: fill, color: text }}
     >
-      {start && <span className="shrink-0 tabular-nums text-muted-foreground">{start}</span>}
+      {start && <span className="shrink-0 tabular-nums">{start}</span>}
       <span className="line-clamp-2 min-w-0">{event.title}</span>
     </div>
   );
@@ -275,7 +286,8 @@ export function CalendarPage() {
             initialView="dayGridMonth"
             firstDay={0}
             hiddenDays={hiddenDays}
-            now={today}
+            now={dhakaNow}
+            nowIndicator
             editable={true}
             droppable={true}
             height="100%"

@@ -58,7 +58,7 @@ function SortableTab({
       onClick={() => selectTab(tab.id)}
       onContextMenu={(e) => onMenu(e, tab.id)}
       className={`group flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors ${
-        isActive ? "bg-card text-foreground" : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+        isActive ? "bg-sidebar-accent text-foreground" : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
       }`}
     >
       <span className="flex shrink-0">{icon}</span>
@@ -112,9 +112,7 @@ export function PaneTabStrip({
   return (
     <div
       onMouseDown={() => focusPane(pane.id)}
-      className={`flex items-center gap-1 border-b bg-sidebar px-2 py-1.5 ${
-        focused ? "border-b-border" : "border-b-border/60"
-      }`}
+      className="flex items-center gap-1 bg-sidebar px-2 py-1.5"
     >
       {focused && <span className="mr-0.5 h-4 w-0.5 shrink-0 rounded-full bg-primary" aria-hidden />}
       <SortableContext items={pane.tabs.map((t) => t.id)} strategy={horizontalListSortingStrategy}>

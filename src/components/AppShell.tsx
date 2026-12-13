@@ -20,7 +20,7 @@ function Shell() {
   useLocalBackup({ notify: true });
 
   return (
-    <div className="relative flex h-screen flex-col bg-background text-foreground">
+    <div className="relative flex h-screen flex-col bg-sidebar text-foreground">
       <SplitLayout />
       <Dock isSyncing={isSyncing} refresh={refresh} />
       <TaskDrawer />

@@ -208,7 +208,8 @@ export function SplitLayout() {
                 canClose={pane.tabs.length > 1 || isSplit}
                 isSplit={isSplit}
               />
-              <div className="min-h-0 flex-1 overflow-hidden">
+              {/* The pane is a raised panel inset from the chrome: tone, not lines, separates it. */}
+              <div className="mx-1.5 mb-1.5 min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-background">
                 <PaneContent key={pane.activeTabId} tab={activeTab} />
               </div>
             </div>
@@ -225,7 +226,7 @@ export function SplitLayout() {
             tabIndex={0}
             onPointerDown={startResize}
             onKeyDown={onDividerKey}
-            className="group absolute top-0 bottom-0 z-10 flex w-1.5 -translate-x-1/2 cursor-col-resize items-center justify-center bg-border/60 outline-none hover:bg-primary/40 focus-visible:bg-primary/60"
+            className="group absolute top-0 bottom-0 z-10 flex w-1.5 -translate-x-1/2 cursor-col-resize items-center justify-center bg-transparent outline-none hover:bg-primary/40 focus-visible:bg-primary/60"
             style={{ left: `${ratio * 100}%` }}
           >
             <button
