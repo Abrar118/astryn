@@ -20,7 +20,7 @@ pub fn build_repository_catalog_path(page: usize) -> Result<String, GitHubError>
         return Err(GitHubError::Malformed);
     }
     Ok(format!(
-        "/user/repos?visibility=all&affiliation=owner%2Corganization_member&sort=full_name&direction=asc&per_page={REPOSITORY_CATALOG_PAGE_SIZE}&page={page}"
+        "/user/repos?visibility=all&affiliation=owner%2Ccollaborator%2Corganization_member&sort=full_name&direction=asc&per_page={REPOSITORY_CATALOG_PAGE_SIZE}&page={page}"
     ))
 }
 
@@ -81,10 +81,10 @@ mod tests {
     }
 
     #[test]
-    fn repository_catalog_path_requests_owned_and_organization_repositories() {
+    fn repository_catalog_path_requests_owned_collaborator_and_organization_repositories() {
         assert_eq!(
             build_repository_catalog_path(3).unwrap(),
-            "/user/repos?visibility=all&affiliation=owner%2Corganization_member&sort=full_name&direction=asc&per_page=100&page=3"
+            "/user/repos?visibility=all&affiliation=owner%2Ccollaborator%2Corganization_member&sort=full_name&direction=asc&per_page=100&page=3"
         );
         assert!(build_repository_catalog_path(0).is_err());
         assert!(build_repository_catalog_path(101).is_err());
