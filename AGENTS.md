@@ -24,11 +24,21 @@ backend.
   (visual system, once written) at the repo root are read by the `impeccable`
   design skill. Keep them current when product direction or the visual system
   changes.
-- Module rule: new provider or feature code must declare a `ModuleId` (and its
-  capabilities) in `src-tauri/src/modules/mod.rs` and in the TS `MODULE_MANIFEST`
-  in `src/lib/modules.ts`; call `state.require(ModuleId::X)?` first in every
-  owned Tauri command (the guard-coverage test enforces this); gate its query
-  hooks with `useModules().isActive(...)`; and add its screens to `VIEW_META`.
+- Module rule: adding a module touches only these places.
+  1. Rust: a `ModuleId` variant and its `MANIFEST` entry (kind, capabilities)
+     in `src-tauri/src/modules/mod.rs`; call `state.require(ModuleId::X)?`
+     first in every owned Tauri command (the guard-coverage test enforces it).
+  2. TS: the `ModuleId` union in `src/lib/commands.ts` and one entry in
+     `MODULES` in `src/lib/modules.ts` (kind, capabilities, name, icon, copy,
+     what removal deletes). Picker, Settings and "Needs …" hints derive from it.
+  3. Screens: add a `VIEW_META` entry owned by the module, or by capabilities
+     (`{ anyOf: [...] }`) so every provider gets it (plus `ViewKind`/`VIEWS` in
+     `paneModel.ts` and a `PaneContent` case). A user-switchable screen also
+     goes in `ScreenId` (`modules/screens.rs`) and `SWITCHABLE_SCREENS`.
+  4. A new "needs my attention" source (chat, mail) is one row in `SOURCES` in
+     `src/features/inbox/InboxPage.tsx`; a new capability is added to
+     `Capability` in Rust and TS plus a noun in `CAPABILITY_NOUN`.
+  5. Gate query hooks with `useModules().isActive(...)`.
   See `requirements.md` §3 Module architecture.
 - Inspect `git status --short --branch` before editing. The working tree may
   contain another agent's changes; preserve them and keep your diff scoped.

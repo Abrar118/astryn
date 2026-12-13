@@ -5,12 +5,14 @@
  */
 import { useMutation, useQueries, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 import { gooeyToast } from "goey-toast";
-import { errorText, type FilterOptions, type Me, type RelationType, type User } from "./commands";
+import { errorText, type FilterOptions, type Me, type NewTask, type RelationType, type User } from "./commands";
+import { useGoogleTasksSync } from "./googleQueries";
 import { TRACKER_MODULES, useModules } from "./modules";
 import { applyPatchToCalendarIssue, calendarIssueFromList, inRange, matchesFilters, reconcileList } from "./optimistic";
 import {
   ME,
   TRACKER_ADAPTERS,
+  isReadOnly,
   resolveAllFilters,
   trackerOf,
   type Task,
@@ -98,6 +100,8 @@ function useTrackerList<T>(
 ): Merged<T> {
   const trackers = useActiveTrackers();
   const viewer = useViewer();
+  // Google Tasks is a remote cache: any screen that reads tasks keeps it fresh.
+  useGoogleTasksSync();
   const waiting = filters.assigneeId === ME && viewer.isLoading;
   const queries = waiting
     ? []
@@ -161,7 +165,8 @@ export function useTaskUsers(): Merged<TaskUser> {
 }
 
 function combineFilterOptions(results: UseQueryResult<FilterOptions>[]): { data: FilterOptions | undefined } {
-  if (!results.some((r) => r.data)) return { data: undefined };
+  // Like `mergeResults`: wait for every tracker to settle, so a persisted filter is never pruned against half the options.
+  if (!results.some((r) => r.data) || !results.every((r) => r.data || r.isError)) return { data: undefined };
   return {
     data: {
       teams: results.flatMap((r) => r.data?.teams ?? []),
@@ -254,6 +259,8 @@ export function useUpdateTask() {
   return useMutation({
     mutationFn: ({ id, patch }: UpdateVars) => TRACKER_ADAPTERS[trackerOf(id)].update(id, patch),
     onMutate: async ({ id, patch }) => {
+      // Read-only trackers (Jira): nothing moves optimistically; the adapter rejects the write.
+      if (isReadOnly(id)) return { snapshot: [] };
       const tracker = trackerOf(id);
       await qc.cancelQueries({ queryKey: ["calendar"] });
       await qc.cancelQueries({ queryKey: ["unscheduled"] });
@@ -347,12 +354,33 @@ export function useUpdateTask() {
   });
 }
 
+/**
+ * Create a task in the tracker that owns `listId` (the inline add). The tracker
+ * stores it (Google Tasks: at Google first), so reads refetch on success.
+ */
+export function useCreateTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: NewTask) => TRACKER_ADAPTERS[trackerOf(input.listId)].create(input),
+    onSuccess: (_data, input) => {
+      const tracker = trackerOf(input.listId);
+      for (const root of ["issues", "calendar", "unscheduled", "relations", "filter-options", "workflow-states"]) {
+        void qc.invalidateQueries({ queryKey: [root, tracker] });
+      }
+      // The parent's detail lists its sub-tasks.
+      void qc.invalidateQueries({ queryKey: TRACKER_ADAPTERS[tracker].detailKey("").slice(0, 1) });
+    },
+    onError: (err) => gooeyToast.error("Couldn't create task", { description: errorText(err) }),
+  });
+}
+
 /** Delete a task in its own tracker, then drop it from the renderer caches. */
 export function useDeleteTask() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => TRACKER_ADAPTERS[trackerOf(id)].remove(id),
     onMutate: async (id) => {
+      if (isReadOnly(id)) return { snapshot: [] };
       await Promise.all([
         qc.cancelQueries({ queryKey: ["calendar"] }),
         qc.cancelQueries({ queryKey: ["unscheduled"] }),

@@ -15,6 +15,8 @@ pub enum LlmError {
     Malformed,
     /// Superseded by a newer generation request.
     Canceled,
+    /// The on-device model is missing or couldn't run.
+    LocalModel,
 }
 
 /// Normalize a user-pasted base URL into the chat-completions endpoint.
@@ -27,9 +29,27 @@ pub fn chat_completions_url(base: &str) -> String {
     format!("{}/v1/chat/completions", b.trim_end_matches('/'))
 }
 
-/// Sibling endpoint used by the Settings "Test" button.
-pub fn models_url(base: &str) -> String {
-    chat_completions_url(base).replace("/chat/completions", "/models")
+/// A preset's base URL taken as exact: only `/chat/completions` is appended, so
+/// versioned paths that aren't `/v1` (Zhipu `…/api/paas/v4/`, Gemini
+/// `…/v1beta/openai/`) are kept as given.
+fn exact_base(base: &str) -> &str {
+    let b = base.trim().trim_end_matches('/');
+    b.strip_suffix("/chat/completions").unwrap_or(b)
+}
+
+/// The chat-completions endpoint for `provider`. Presets that carry an exact
+/// path append to it as-is; Ollama, OpenAI and Custom keep the `/v1`
+/// normalization.
+pub fn chat_url(provider: &str, base: &str) -> String {
+    match super::presets::preset(provider).map(|p| p.url_style) {
+        Some(super::presets::UrlStyle::Exact) => format!("{}/chat/completions", exact_base(base)),
+        _ => chat_completions_url(base),
+    }
+}
+
+/// The models-list endpoint for `provider` (same URL rules as [`chat_url`]).
+pub fn models_url_for(provider: &str, base: &str) -> String {
+    chat_url(provider, base).replace("/chat/completions", "/models")
 }
 
 /// Incremental SSE parser for OpenAI-style streams: buffers partial lines
@@ -145,7 +165,8 @@ impl ThinkFilter {
 
 /// Everything one chat call needs (config + the two messages).
 pub struct ChatRequest<'a> {
-    pub base_url: &'a str,
+    /// The full chat-completions URL (see [`chat_url`]).
+    pub chat_url: &'a str,
     pub api_key: Option<&'a str>,
     pub model: &'a str,
     pub system: &'a str,
@@ -193,7 +214,7 @@ impl LlmClient {
             ],
         });
         let mut resp = self
-            .request(&chat_completions_url(req.base_url), req.api_key)
+            .request(req.chat_url, req.api_key)
             .json(&body)
             .send()
             .await
@@ -230,16 +251,13 @@ impl LlmClient {
         Ok(text.trim().to_string())
     }
 
-    /// GET `{base}/v1/models` — the Settings "Test" probe. Returns model ids.
+    /// GET the models list — the Settings "Test" probe. Returns model ids.
     pub async fn list_models(
         &self,
-        base_url: &str,
+        models_url: &str,
         api_key: Option<&str>,
     ) -> Result<Vec<String>, LlmError> {
-        let mut req = self
-            .http
-            .get(models_url(base_url))
-            .header("User-Agent", "astryn");
+        let mut req = self.http.get(models_url).header("User-Agent", "astryn");
         if let Some(k) = api_key {
             req = req.header("Authorization", format!("Bearer {k}"));
         }
@@ -257,6 +275,32 @@ impl LlmClient {
             .map(str::to_string)
             .collect();
         Ok(models)
+    }
+
+    /// One 1-token chat call — the Test probe for providers without a models
+    /// list (Zhipu, Anthropic's compatibility layer).
+    pub async fn ping_chat(
+        &self,
+        chat_url: &str,
+        api_key: Option<&str>,
+        model: &str,
+    ) -> Result<(), LlmError> {
+        let body = json!({
+            "model": model,
+            "max_tokens": 1,
+            "messages": [{ "role": "user", "content": "Hi" }],
+        });
+        let resp = self
+            .request(chat_url, api_key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|_| LlmError::Network)?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            Err(LlmError::Api)
+        }
     }
 }
 
@@ -280,9 +324,56 @@ mod tests {
             );
         }
         assert_eq!(
-            models_url("https://api.openai.com/v1"),
+            models_url_for("openai", "https://api.openai.com/v1"),
             "https://api.openai.com/v1/models"
         );
+    }
+
+    #[test]
+    fn presets_keep_their_exact_chat_path() {
+        // Zhipu is /v4, Gemini /v1beta/openai — neither may be forced to /v1.
+        assert_eq!(
+            chat_url("glm", "https://open.bigmodel.cn/api/paas/v4/"),
+            "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+        );
+        assert_eq!(
+            chat_url(
+                "gemini",
+                "https://generativelanguage.googleapis.com/v1beta/openai/"
+            ),
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        );
+        assert_eq!(
+            chat_url("anthropic", "https://api.anthropic.com/v1/"),
+            "https://api.anthropic.com/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_url("deepseek", "https://api.deepseek.com"),
+            "https://api.deepseek.com/chat/completions"
+        );
+        // A pasted full path isn't doubled.
+        assert_eq!(
+            chat_url(
+                "glm",
+                "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+            ),
+            "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+        );
+        assert_eq!(
+            models_url_for("deepseek", "https://api.deepseek.com"),
+            "https://api.deepseek.com/models"
+        );
+    }
+
+    #[test]
+    fn custom_ollama_and_openai_keep_the_v1_normalization() {
+        for provider in ["custom", "ollama", "openai", "something-unknown"] {
+            assert_eq!(
+                chat_url(provider, "http://localhost:11434/v1/"),
+                "http://localhost:11434/v1/chat/completions",
+                "{provider}"
+            );
+        }
     }
 
     fn frame(content: &str) -> String {

@@ -25,19 +25,21 @@ export function DatePicker({
   onChange,
   disabled,
   placeholder = "No due date",
+  title = "Due date",
   triggerClassName,
 }: {
   value: string | null;
   onChange: (v: string | null) => void;
   disabled?: boolean;
   placeholder?: string;
+  title?: string;
   triggerClassName?: string;
 }) {
   const selected = value ? new Date(`${value}T00:00:00`) : undefined;
   return (
     <Popover
       disabled={disabled}
-      buttonTitle="Due date"
+      buttonTitle={title}
       buttonClassName={
         triggerClassName ??
         "flex items-center gap-2 rounded-md px-1.5 py-1.5 text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-70"

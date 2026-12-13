@@ -6,25 +6,36 @@
 
 use sqlx::SqlitePool;
 
-use crate::code_host::{parse_repo_name, ParsedPr, RepositoryName, Reviewer};
+use crate::code_host::{parse_project_path, parse_repo_name, ParsedPr, RepositoryName, Reviewer};
 
 #[derive(Debug, Clone, Copy)]
 pub struct PrTables {
     pub prs: &'static str,
     pub meta: &'static str,
     pub favorites_key: &'static str,
+    /// Validates a repository name for this provider (GitLab admits nested groups).
+    pub parse: fn(&str) -> Option<RepositoryName>,
 }
 
 pub const GITHUB: PrTables = PrTables {
     prs: "github_prs",
     meta: "github_sync_meta",
     favorites_key: "github_favorite_repos",
+    parse: parse_repo_name,
 };
 
 pub const BITBUCKET: PrTables = PrTables {
     prs: "bitbucket_prs",
     meta: "bitbucket_sync_meta",
     favorites_key: "bitbucket_favorite_repos",
+    parse: parse_repo_name,
+};
+
+pub const GITLAB: PrTables = PrTables {
+    prs: "gitlab_mrs",
+    meta: "gitlab_sync_meta",
+    favorites_key: "gitlab_favorite_repos",
+    parse: parse_project_path,
 };
 
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
@@ -204,7 +215,7 @@ pub async fn load_favorites(pool: &SqlitePool, t: PrTables) -> Result<Vec<String
     let values: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
     let mut favorites = Vec::new();
     for value in values {
-        let Some(repo) = parse_repo_name(&value) else {
+        let Some(repo) = (t.parse)(&value) else {
             continue;
         };
         if !favorites

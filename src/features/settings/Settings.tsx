@@ -4,11 +4,14 @@ import { SettingsNav } from "./SettingsNav";
 import { DEFAULT_SECTION, SETTINGS_GROUPS, takeRequestedSection, type SettingsSection } from "./settingsSection";
 import { AiSection } from "./sections/AiSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
+import { JiraSection } from "./sections/JiraSection";
 import { BitbucketSection } from "./sections/BitbucketSection";
 import { CalendarSection } from "./sections/CalendarSection";
 import { ClickupSection } from "./sections/ClickupSection";
 import { DocsSection } from "./sections/DocsSection";
 import { GithubSection } from "./sections/GithubSection";
+import { GitlabSection } from "./sections/GitlabSection";
+import { GoogleSection } from "./sections/GoogleSection";
 import { LinearSection } from "./sections/LinearSection";
 import { LocalTasksSection } from "./sections/LocalTasksSection";
 import { ModulesSection } from "./sections/ModulesSection";
@@ -23,14 +26,20 @@ function SectionBody({ section }: { section: SettingsSection }) {
       return <LinearSection />;
     case "github":
       return <GithubSection />;
+    case "jira":
+      return <JiraSection />;
     case "bitbucket":
       return <BitbucketSection />;
+    case "gitlab":
+      return <GitlabSection />;
     case "slack":
       return <SlackSection />;
     case "local-tasks":
       return <LocalTasksSection />;
     case "teams":
       return <TeamsSection />;
+    case "google":
+      return <GoogleSection />;
     case "clickup":
       return <ClickupSection />;
     case "documentation":

@@ -11,6 +11,8 @@ import { buildHeatmap, agendaCounts, type AgendaCounts, type HeatWeek } from "./
 import { HeatMap } from "./HeatMap";
 import { LampMessage } from "./LampMessage";
 import { WeekBoard } from "./WeekBoard";
+import { useGoogleCalendarSync, useGoogleEvents } from "@/lib/googleQueries";
+import { GoogleEventDetail, type EventAnchor } from "@/features/calendar/GoogleEventDetail";
 import { boardColumns } from "./weekColumns";
 import { Button } from "@/components/ui/button";
 import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
@@ -122,6 +124,9 @@ export function AgendaView() {
   const update = useUpdateTask();
   const { openMenu } = useIssueMenu();
   const [, setParams] = useSearchParams();
+  useGoogleCalendarSync();
+  const { data: googleEvents } = useGoogleEvents({ start: win.weekStart, end: win.weekEnd });
+  const [eventDetail, setEventDetail] = useState<EventAnchor | null>(null);
 
   const open = (id: string) => setParams({ issue: id });
   const byId = new Map((issues ?? []).map((i) => [i.id, i]));
@@ -165,7 +170,7 @@ export function AgendaView() {
     : [];
   const columns = boardColumns(groups, win, workdays, includeOverdue);
 
-  const isEmpty = groups.every((g) => g.items.length === 0);
+  const isEmpty = groups.every((g) => g.items.length === 0) && (googleEvents ?? []).length === 0;
 
   // Week-number label: use Thursday of the Sun-started week for ISO week number
   const thursday = addDays(win.weekStart, 4);
@@ -231,11 +236,14 @@ export function AgendaView() {
                 onOpen={open}
                 onMenu={(e, id) => openMenu(e, id)}
                 onMove={(id, date) => update.mutate({ id, patch: { dueDate: date } })}
+                events={googleEvents}
+                onOpenEvent={(event, rect) => setEventDetail({ event, rect })}
               />
             </div>
           </>
         )}
       </main>
+      {eventDetail && <GoogleEventDetail anchor={eventDetail} onClose={() => setEventDetail(null)} />}
     </div>
   );
 }

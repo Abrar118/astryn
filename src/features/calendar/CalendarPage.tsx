@@ -8,7 +8,7 @@ import interactionPlugin from "@fullcalendar/interaction";
 import type { DatesSetArg, EventClickArg, EventContentArg, EventDropArg, EventMountArg } from "@fullcalendar/core";
 import type { DropArg } from "@fullcalendar/interaction";
 import { useCalendarTasks, useTasks, useUnscheduledTasks, useUpdateTask } from "@/lib/taskQueries";
-import { ME, type Task, type TaskFilters } from "@/lib/tracker";
+import { ME, isReadOnly, type Task, type TaskFilters } from "@/lib/tracker";
 import { dhakaToday, rangeFromDates, toDateStr } from "@/lib/dates";
 import { hiddenDaysFor, useWorkdays } from "@/lib/workweek";
 import { useIssueMenu } from "@/features/issues/IssueContextMenu";
@@ -16,9 +16,16 @@ import { mountIssueMentionHoverCard } from "@/features/drawer/comments/IssueMent
 import type { MentionTarget } from "@/features/drawer/markdownComponents";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { eventAccent } from "./eventStyle";
+import { useGoogleCalendarSync, useGoogleEvents } from "@/lib/googleQueries";
+import type { GoogleEvent } from "@/lib/commands";
+import { eventAccent, useReadableOn } from "./eventStyle";
+import { GoogleEventDetail, type EventAnchor } from "./GoogleEventDetail";
+import { dhakaWallClock, eventStartLabel, toCalendarEvent } from "./googleEvents";
 import { FilterBar } from "./FilterBar";
 import { UnscheduledRail } from "./UnscheduledRail";
+
+/** FullCalendar's clock: now as an Asia/Dhaka wall time, so "today" and the now-line follow the product zone. */
+const dhakaNow = () => dhakaWallClock(new Date().toISOString());
 
 // Native contextmenu handlers per FullCalendar event element (for cleanup).
 const ctxHandlers = new WeakMap<HTMLElement, (e: MouseEvent) => void>();
@@ -38,9 +45,11 @@ function toMentionTarget(i: Task): MentionTarget {
 }
 
 /**
- * A calendar event chip: a matte plate with the task's state (or priority) lamp,
- * plus the same rich issue hover-card used by editor mention pills. Overdue
- * titles read in the destructive tone. The right-click menu is wired
+ * A calendar event chip filled with the task's state (or priority) color, its
+ * text black or white for AA contrast against that fill, plus the same rich
+ * issue hover-card used by editor mention pills. Overdue chips carry a
+ * destructive ring (plus an sr-only label, so color is not the only cue).
+ * The right-click menu is wired
  * separately on the FullCalendar element (see `eventDidMount`) because a React
  * `onContextMenu` inside FullCalendar's custom event content does not fire.
  */
@@ -58,6 +67,7 @@ function CalendarChip({
   const ref = useRef<HTMLDivElement>(null);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cleanup = useRef<(() => void) | null>(null);
+  const text = useReadableOn(color);
 
   const close = () => {
     if (openTimer.current) {
@@ -81,15 +91,37 @@ function CalendarChip({
   return (
     <div
       ref={ref}
-      className="cal-chip flex items-start gap-1.5 overflow-hidden rounded-md px-1.5 py-1 text-[12px] font-medium leading-[1.35]"
+      className={cn(
+        "cal-chip flex items-start gap-1.5 overflow-hidden rounded-md px-1.5 py-1 text-[12px] font-medium leading-[1.35]",
+        overdue && "cal-chip-overdue",
+      )}
+      style={{ backgroundColor: color, color: text }}
       onMouseEnter={scheduleOpen}
       onMouseLeave={close}
     >
-      <span className="dash-lamp dash-lamp-lit mt-[4px]" style={{ backgroundColor: color }} />
-      <span className={cn("line-clamp-2", overdue ? "text-destructive" : "text-foreground")}>
+      <span className="line-clamp-2">
         {overdue && <span className="sr-only">Overdue: </span>}
         {title}
       </span>
+    </div>
+  );
+}
+
+/**
+ * A Google Calendar event: filled with the calendar's colour, time first so it
+ * reads as an appointment rather than a task chip.
+ */
+function GoogleChip({ event }: { event: GoogleEvent }) {
+  const start = eventStartLabel(event);
+  const fill = event.calendarColor ?? "var(--muted-foreground)";
+  const text = useReadableOn(fill);
+  return (
+    <div
+      className="cal-chip flex h-full items-start gap-1.5 overflow-hidden rounded-md px-1.5 py-0.5 text-[12px] leading-[1.35]"
+      style={{ backgroundColor: fill, color: text }}
+    >
+      {start && <span className="shrink-0 tabular-nums">{start}</span>}
+      <span className="line-clamp-2 min-w-0">{event.title}</span>
     </div>
   );
 }
@@ -131,6 +163,10 @@ export function CalendarPage() {
   const { data: scheduled } = useCalendarTasks(range, filters);
   const { data: unscheduled } = useUnscheduledTasks(filters);
   const { data: allIssues } = useTasks({});
+  useGoogleCalendarSync();
+  const { data: googleEvents } = useGoogleEvents(range);
+  const [detail, setDetail] = useState<EventAnchor | null>(null);
+  const closeDetail = useCallback(() => setDetail(null), []);
 
   // FullCalendar caches its size and only re-measures on window resize, so it
   // won't reclaim space when the unscheduled rail collapses. Nudge it directly.
@@ -143,9 +179,12 @@ export function CalendarPage() {
   // assignee/project/state names).
   const issuesById = useMemo(() => new Map((allIssues ?? []).map((i) => [i.id, i])), [allIssues]);
 
+  const googleInputs = useMemo(() => (googleEvents ?? []).map(toCalendarEvent), [googleEvents]);
+
   const events = useMemo(
-    () =>
-      (scheduled ?? [])
+    () => [
+      ...googleInputs,
+      ...(scheduled ?? [])
         .filter((i) => i.dueDate)
         .map((i) => {
           const { color, overdue } = eventAccent(i, colorBy, today);
@@ -154,18 +193,23 @@ export function CalendarPage() {
             title: i.title,
             start: i.dueDate as string,
             allDay: true,
+            // Read-only trackers (Jira) show on the calendar but never drag.
+            editable: !isReadOnly(i.id),
             // Rendered entirely by renderEvent; keep FC's own chrome invisible.
             backgroundColor: "transparent",
             borderColor: "transparent",
             extendedProps: { identifier: i.identifier, color, overdue },
           };
         }),
-    [scheduled, colorBy, today],
+    ],
+    [googleInputs, scheduled, colorBy, today],
   );
 
   // Matte lamp chip with the shared issue hover-card. (Right-click is wired via
   // eventDidMount below.)
   const renderEvent = (arg: EventContentArg) => {
+    const google = arg.event.extendedProps.google as GoogleEvent | undefined;
+    if (google) return <GoogleChip event={google} />;
     const { color, overdue } = arg.event.extendedProps as { color: string; overdue: boolean };
     const issue = issuesById.get(arg.event.id);
     return (
@@ -181,6 +225,7 @@ export function CalendarPage() {
   // FullCalendar swallows React onContextMenu on custom event content, so attach
   // a native contextmenu listener directly on each rendered event element.
   const onEventDidMount = (arg: EventMountArg) => {
+    if (arg.event.extendedProps.google) return; // read-only: no task menu
     const handler = (e: MouseEvent) => {
       e.preventDefault();
       openMenu(e as unknown as ReactMouseEvent, arg.event.id);
@@ -241,7 +286,8 @@ export function CalendarPage() {
             initialView="dayGridMonth"
             firstDay={0}
             hiddenDays={hiddenDays}
-            now={today}
+            now={dhakaNow}
+            nowIndicator
             editable={true}
             droppable={true}
             height="100%"
@@ -260,14 +306,18 @@ export function CalendarPage() {
                 showsToday: today >= toDateStr(arg.view.currentStart) && today < toDateStr(arg.view.currentEnd),
               });
             }}
-            eventClick={(arg: EventClickArg) => setParams({ issue: arg.event.id })}
+            eventClick={(arg: EventClickArg) => {
+              const google = arg.event.extendedProps.google as GoogleEvent | undefined;
+              if (google) setDetail({ event: google, rect: arg.el.getBoundingClientRect() });
+              else setParams({ issue: arg.event.id });
+            }}
             eventDrop={(arg: EventDropArg) => {
               if (!arg.event.start) return;
               update.mutate({ id: arg.event.id, patch: { dueDate: toDateStr(arg.event.start) } });
             }}
             drop={(arg: DropArg) => {
               const id = arg.draggedEl.getAttribute("data-id");
-              if (id) update.mutate({ id, patch: { dueDate: toDateStr(arg.date) } });
+              if (id && !isReadOnly(id)) update.mutate({ id, patch: { dueDate: toDateStr(arg.date) } });
             }}
           />
         </div>
@@ -278,6 +328,7 @@ export function CalendarPage() {
           onCollapseChange={handleRailLayout}
         />
       </div>
+      {detail && <GoogleEventDetail anchor={detail} onClose={closeDetail} />}
     </div>
   );
 }

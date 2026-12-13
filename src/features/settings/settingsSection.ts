@@ -1,5 +1,5 @@
-import type { IconComponent } from "@/lib/modules";
-import { BitbucketIcon, ClickUpIcon, GitHubIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
+import { GOOGLE_MODULES, type IconComponent, type ViewOwner } from "@/lib/modules";
+import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, GoogleIcon, JiraIcon, LinearIcon, TeamsIcon } from "@/components/BrandIcons";
 import {
   Blocks,
   BookText,
@@ -9,15 +9,17 @@ import {
   MessageSquare,
   Palette,
 } from "lucide-react";
-import type { ModuleId } from "@/lib/commands";
 
 export type SettingsSection =
   | "modules"
   | "linear"
   | "github"
+  | "jira"
   | "bitbucket"
+  | "gitlab"
   | "slack"
   | "teams"
+  | "google"
   | "clickup"
   | "documentation"
   | "local-tasks"
@@ -27,7 +29,7 @@ export type SettingsSection =
 
 export type SettingsGroup = {
   label: string;
-  items: { id: SettingsSection; label: string; icon: IconComponent; module: ModuleId | "core"; tint?: string }[];
+  items: { id: SettingsSection; label: string; icon: IconComponent; module: ViewOwner; tint?: string }[];
 };
 
 /**
@@ -46,9 +48,12 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     items: [
       { id: "linear", label: "Linear", icon: LinearIcon, module: "linear" },
       { id: "github", label: "GitHub", icon: GitHubIcon, module: "github" },
+      { id: "jira", label: "Jira", icon: JiraIcon, module: "jira" },
       { id: "bitbucket", label: "Bitbucket", icon: BitbucketIcon, module: "bitbucket" },
+      { id: "gitlab", label: "GitLab", icon: GitLabIcon, module: "gitlab" },
       { id: "slack", label: "Slack", icon: MessageSquare, module: "slack", tint: "tint-pink" },
       { id: "teams", label: "Teams", icon: TeamsIcon, module: "teams" },
+      { id: "google", label: "Google", icon: GoogleIcon, module: GOOGLE_MODULES },
       { id: "clickup", label: "ClickUp", icon: ClickUpIcon, module: "clickup" },
     ],
   },

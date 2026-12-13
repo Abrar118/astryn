@@ -26,9 +26,9 @@ afterEach(() => {
 
 describe("dockEntries", () => {
   it("folds related screens into one entry at the first member's position", () => {
-    const entries = dockEntries(["dashboard", "calendar", "list", "this-week", "graph", "inbox", "prs", "bitbucket-prs", "slack", "teams", "settings"]);
+    const entries = dockEntries(["dashboard", "calendar", "list", "this-week", "graph", "inbox", "prs", "bitbucket-prs", "settings"]);
     expect(entries.map((e) => (e.kind === "group" ? `group:${e.group.id}` : e.view))).toEqual([
-      "dashboard", "calendar", "group:linear", "group:planning", "group:code", "group:chat", "settings",
+      "dashboard", "calendar", "list", "group:planning", "inbox", "group:code", "settings",
     ]);
   });
 
@@ -45,21 +45,21 @@ describe("dockEntries", () => {
 describe("Dock groups", () => {
   it("opens the group's default screen from its icon", () => {
     render(<Dock isSyncing={false} refresh={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Linear: Issues" }));
-    expect(setActiveView).toHaveBeenCalledWith("list");
+    fireEvent.click(screen.getByRole("button", { name: "Pull requests: GitHub PRs" }));
+    expect(setActiveView).toHaveBeenCalledWith("prs");
   });
 
   it("lists the other screens in a drop-up from the chevron", () => {
     render(<Dock isSyncing={false} refresh={() => {}} />);
-    const chevron = screen.getByRole("button", { name: "More Linear screens" });
+    const chevron = screen.getByRole("button", { name: "More Pull requests screens" });
     expect(chevron.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(chevron);
-    const menu = screen.getByRole("menu", { name: "Linear" });
+    const menu = screen.getByRole("menu", { name: "Pull requests" });
     expect(chevron.getAttribute("aria-expanded")).toBe("true");
     const items = Array.from(menu.querySelectorAll("[role=menuitem]")).map((el) => el.textContent);
-    expect(items).toEqual(["Issuesdefault", "Inbox"]);
-    fireEvent.click(screen.getByRole("menuitem", { name: /Inbox/ }));
-    expect(setActiveView).toHaveBeenCalledWith("inbox");
+    expect(items).toEqual(["GitHub PRsdefault", "Bitbucket PRs", "GitLab MRs"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Bitbucket PRs/ }));
+    expect(setActiveView).toHaveBeenCalledWith("bitbucket-prs");
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
@@ -86,9 +86,9 @@ describe("Dock groups", () => {
   });
 
   it("keeps the group's icon on the screen you are on", () => {
-    activeView.current = "inbox";
+    activeView.current = "bitbucket-prs";
     render(<Dock isSyncing={false} refresh={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Linear: Inbox" }));
-    expect(setActiveView).toHaveBeenCalledWith("inbox");
+    fireEvent.click(screen.getByRole("button", { name: "Pull requests: Bitbucket PRs" }));
+    expect(setActiveView).toHaveBeenCalledWith("bitbucket-prs");
   });
 });

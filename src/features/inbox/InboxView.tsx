@@ -1,15 +1,20 @@
 import { useWorkspace } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
 import { SetupState } from "@/components/SetupState";
-import { useRef, useState, type ComponentType, type KeyboardEvent } from "react";
+import { useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 import {
   AtSign,
   Check,
+  Inbox,
   MessageSquare,
   Plus,
+  RefreshCw,
   RotateCw,
+  UserPlus,
+  X,
   type LucideProps,
 } from "lucide-react";
+import { MODULES } from "@/lib/modules";
 import { useConnectionStatus, useIssueDetail, useNotifications } from "@/lib/queries";
 import type { Notification } from "@/lib/commands";
 import { Avatar } from "@/components/Avatar";
@@ -24,7 +29,11 @@ function kindGlyph(n: Notification): ComponentType<LucideProps> {
   const k = n.kind.toLowerCase();
   if (k.includes("mention")) return AtSign;
   if (k.includes("comment")) return MessageSquare;
-  if ((k.includes("status") || k.includes("state")) && n.issueStateType === "completed") return Check;
+  if (k.includes("assign")) return UserPlus;
+  if (k.includes("status") || k.includes("state")) {
+    if (n.issueStateType === "completed") return Check;
+    if (n.issueStateType === "canceled") return X;
+  }
   return Plus;
 }
 
@@ -44,45 +53,48 @@ function NotificationRow({
   rowRef: (el: HTMLButtonElement | null) => void;
 }) {
   const Glyph = kindGlyph(n);
+  const SourceIcon = MODULES.linear.icon;
   return (
     <button
       ref={rowRef}
       type="button"
+      role="option"
+      aria-selected={active}
       tabIndex={tabIndex}
       onFocus={onFocus}
       onClick={onClick}
-      aria-current={active}
       aria-label={`${n.read ? "" : "Unread: "}${n.issueIdentifier} ${n.issueTitle}. ${notificationLabel(n)}`}
-      className={`dash-control grid w-full grid-cols-[8px_28px_minmax(0,1fr)_auto] items-start gap-x-3 px-4 py-3 text-left transition-colors ${
-        active ? "bg-accent" : "hover:bg-accent"
+      className={`dash-control grid w-full grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg px-2.5 py-2 text-left transition-colors ${
+        active ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
       }`}
     >
-      <span className="flex h-7 items-center">
-        {!n.read && <IndicatorLamp tone="neutral" />}
-      </span>
-
-      <span className="relative">
-        <Avatar name={n.actorName ?? "?"} size={28} />
-        <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground">
-          <Glyph className="size-2.5" strokeWidth={2.5} />
-        </span>
+      {/* No actor (a system notification): the source icon stands in for the avatar, with no action badge. */}
+      <span className="relative flex size-8 items-center justify-center">
+        {n.actorName ? (
+          <>
+            <Avatar name={n.actorName} size={32} />
+            <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full bg-sidebar text-muted-foreground">
+              <Glyph aria-hidden className="size-2.5" strokeWidth={2.5} />
+            </span>
+          </>
+        ) : (
+          <span className="flex size-8 items-center justify-center rounded-full bg-sidebar-accent text-muted-foreground">
+            <SourceIcon aria-hidden className="size-4" />
+          </span>
+        )}
       </span>
 
       <span className="min-w-0">
-        <span className="flex items-baseline gap-2">
-          <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
-            {n.issueIdentifier}
-          </span>
-          <span className={`min-w-0 truncate text-[13px] ${n.read ? "text-muted-foreground" : "font-medium text-foreground"}`}>
-            {n.issueTitle}
-          </span>
+        <span className={`flex items-baseline gap-1.5 text-[13px] ${n.read ? "text-muted-foreground" : "font-semibold text-foreground"}`}>
+          <span className="shrink-0">{n.issueIdentifier}</span>
+          <span className="min-w-0 truncate">{n.issueTitle}</span>
         </span>
         <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
           {notificationLabel(n)}
         </span>
       </span>
 
-      <span className="flex shrink-0 flex-col items-end gap-1.5 pt-0.5">
+      <span className="flex shrink-0 flex-col items-end gap-1">
         <StatusIcon type={n.issueStateType} color={n.issueStateColor} />
         <span className="text-[12px] tabular-nums text-muted-foreground">{relativeTime(n.createdAt)}</span>
       </span>
@@ -147,15 +159,17 @@ function NotificationDetail({ issueId, onClose }: { issueId: string; onClose: ()
   }
   return (
     <div className="flex h-full w-full flex-col">
-      <IssueDetail id={issueId} result={result} mode="drawer" onClose={onClose} />
+      <IssueDetail id={issueId} result={result} mode="page" onClose={onClose} />
     </div>
   );
 }
 
-export function InboxView() {
+/** The Linear inbox: a chrome list column beside a raised detail pane. `sourceTabs` is the
+ *  Inbox page's source switcher, hosted in the list header so it reads as part of this column. */
+export function InboxView({ sourceTabs }: { sourceTabs?: ReactNode } = {}) {
   const linearStatus = useConnectionStatus();
   const { setActiveView } = useWorkspace();
-  const { data, isLoading, isError, refetch } = useNotifications();
+  const { data, isLoading, isError, isFetching, refetch } = useNotifications();
   const list = data?.notifications ?? [];
   const hasMore = data?.hasMore ?? false;
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -180,32 +194,52 @@ export function InboxView() {
 
   if (linearStatus.data?.state === "not_configured") {
     return (
-      <SetupState
-        title="Inbox"
-        message="Connect Linear to read your notifications here."
-        action="Connect Linear"
-        onAction={() => {
-          requestSettingsSection("linear");
-          setActiveView("settings");
-        }}
-      />
+      <div className="flex h-full min-h-0 flex-col">
+        {sourceTabs && <div className="shrink-0 border-b border-border px-4 py-2">{sourceTabs}</div>}
+        <div className="min-h-0 flex-1">
+          <SetupState
+            title="Inbox"
+            message="Connect Linear to read your notifications here."
+            action="Connect Linear"
+            onAction={() => {
+              requestSettingsSection("linear");
+              setActiveView("settings");
+            }}
+          />
+        </div>
+      </div>
     );
   }
 
   return (
-    <div className="flex h-full min-h-0 bg-background">
-      {/* Left rail — notification list */}
-      <aside aria-label="Notifications" className="flex w-[360px] shrink-0 flex-col border-r border-border">
-        <header className="flex items-baseline gap-3 border-b border-border px-4 py-3">
-          <h1 className="text-[20px] font-semibold tracking-tight text-foreground">Inbox</h1>
+    <div className="flex h-full min-h-0 bg-sidebar">
+      {/* Left column: chrome surface with the header, source tabs and notification list */}
+      <aside aria-label="Notifications" className="flex w-[440px] shrink-0 flex-col">
+        <header className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-1">
+          <h1 className="text-[14px] font-medium text-foreground">Inbox</h1>
           {list.length > 0 && (
             <span className="text-[12px] tabular-nums text-muted-foreground">
               {unread > 0 ? `${unread} unread` : "all read"}
             </span>
           )}
+          <button
+            type="button"
+            aria-label="Refresh"
+            title="Refresh"
+            disabled={isFetching}
+            onClick={() => void refetch()}
+            className="dash-control ml-auto flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground disabled:opacity-60"
+          >
+            <RefreshCw aria-hidden className={`size-4 ${isFetching ? "animate-spin motion-reduce:animate-none" : ""}`} />
+          </button>
         </header>
+        {sourceTabs && <div className="shrink-0 px-3 pb-2">{sourceTabs}</div>}
 
-        <div className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto">
+        {/* The tabpanel the source tabs control (the Linear tab's panel) */}
+        <div
+          {...(sourceTabs ? { role: "tabpanel", id: "inbox-panel", "aria-labelledby": "inbox-tab-linear" } : {})}
+          className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-24"
+        >
           {isError && list.length === 0 ? (
             <InboxMessage
               tone="warning"
@@ -218,7 +252,7 @@ export function InboxView() {
             <InboxMessage tone="success" title="You're all caught up" body="Linear has no notifications for you." />
           ) : (
             <>
-              <div onKeyDown={onListKeyDown} className="divide-y divide-border/70">
+              <div role="listbox" aria-label="Notifications" onKeyDown={onListKeyDown} className="flex flex-col gap-0.5">
                 {list.map((n, index) => (
                   <NotificationRow
                     key={n.id}
@@ -232,7 +266,7 @@ export function InboxView() {
                 ))}
               </div>
               {hasMore && (
-                <p className="border-t border-border/70 px-4 py-3 text-[12px] text-muted-foreground">
+                <p className="px-2.5 py-3 text-[12px] text-muted-foreground">
                   Showing your most recent notifications
                 </p>
               )}
@@ -241,20 +275,17 @@ export function InboxView() {
         </div>
       </aside>
 
-      {/* Right pane — selected issue (reused drawer) or the unread reading */}
-      <section aria-label="Notification detail" className="min-w-0 flex-1">
+      {/* Right pane: raised surface holding the selected issue in the shared task detail */}
+      <section
+        aria-label="Notification detail"
+        className="my-2 mr-2 min-w-0 flex-1 overflow-hidden rounded-xl border border-border bg-background"
+      >
         {selected ? (
-          <NotificationDetail issueId={selected.issueId} onClose={() => setSelectedId(null)} />
+          <NotificationDetail key={selected.issueId} issueId={selected.issueId} onClose={() => setSelectedId(null)} />
         ) : (
-          <div className="px-8 pt-8">
-            <span className={`dash-numeral text-[32px] ${unread ? "text-foreground" : "text-muted-foreground"}`}>
-              {data ? unread : "—"}
-            </span>
-            <span className="mt-2 flex items-center gap-1.5 text-[12px] text-muted-foreground">
-              <IndicatorLamp tone={unread ? "neutral" : "off"} />
-              unread
-            </span>
-            <p className="mt-6 max-w-[52ch] text-[13px] text-pretty text-muted-foreground">
+          <div className="flex h-full flex-col items-center justify-center gap-2 px-8 text-center">
+            <Inbox aria-hidden className="size-6 text-muted-foreground" />
+            <p className="max-w-[44ch] text-[13px] text-pretty text-muted-foreground">
               {list.length > 0
                 ? "Select a notification to read its issue here. j / k to move, enter to open."
                 : "Notifications from Linear land here."}

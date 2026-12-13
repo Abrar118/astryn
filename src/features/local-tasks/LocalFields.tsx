@@ -1,13 +1,11 @@
-/** Small shared controls for local tasks: status, priority, assignee and sprint pickers, and row metadata. */
-import { CheckSquare, ChevronDown, GitFork, IterationCcw, User } from "lucide-react";
+/** Small shared controls for local tasks: status, priority, assignee and sprint pickers. */
+import { ChevronDown, IterationCcw, User } from "lucide-react";
 import { Popover, PopoverItem } from "@/components/Popover";
 import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
 import { StatusIcon } from "@/features/drawer/issueGlyphs";
 import { PRIORITIES } from "@/features/issues/issueFields";
-import { dueLabel } from "@/features/issues/IssueRow";
-import type { LocalSprint, LocalStatus, LocalTask } from "@/lib/commands";
+import type { LocalSprint, LocalStatus } from "@/lib/commands";
 import { LOCAL_ME } from "@/lib/tracker";
-import { isOverdue } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 
 const TRIGGER =
@@ -159,84 +157,6 @@ export function SprintSelect({
   );
 }
 
-/** Labels, subtasks, checklist and sprint as quiet inline text (no pills). */
-export function TaskMeta({ task, subtasks = 0, className }: { task: LocalTask; subtasks?: number; className?: string }) {
-  const sub = `${subtasks} subtask${subtasks === 1 ? "" : "s"}`;
-  return (
-    <span className={cn("flex min-w-0 items-center gap-3 text-[12px] text-muted-foreground", className)}>
-      {task.labels.slice(0, 2).map((l) => (
-        <span key={l.id} className="flex min-w-0 items-center gap-1.5">
-          <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: l.color ?? undefined }} />
-          <span className="truncate">{l.name}</span>
-        </span>
-      ))}
-      {subtasks > 0 && (
-        <span title={sub} className="flex shrink-0 items-center gap-1 tabular-nums">
-          <GitFork aria-hidden className="size-3" />
-          <span className="sr-only">{sub}</span>
-          <span aria-hidden>{subtasks}</span>
-        </span>
-      )}
-      {task.checklistTotal > 0 && (
-        <span title="Checklist" className="flex shrink-0 items-center gap-1 tabular-nums">
-          <CheckSquare aria-hidden className="size-3" />
-          <span className="sr-only">Checklist</span>
-          {task.checklistDone}/{task.checklistTotal}
-        </span>
-      )}
-      {task.cycleName && <span className="truncate">{task.cycleName}</span>}
-    </span>
-  );
-}
-
-/** The due date as text: destructive when overdue, empty when there is none. */
-export function DueText({ task, today, className }: { task: LocalTask; today: string; className?: string }) {
-  if (!task.dueDate) return <span className={className} />;
-  const overdue = isOverdue(task.dueDate, task.stateType, today);
-  return (
-    <span
-      title={overdue ? "Overdue" : "Due date"}
-      className={cn("truncate text-[12px] tabular-nums", overdue ? "text-destructive" : "text-muted-foreground", className)}
-    >
-      {overdue && <span className="sr-only">Overdue, </span>}
-      {dueLabel(task.dueDate, today)}
-    </span>
-  );
-}
-
-/** Priority lamp for a row; nothing for "No priority". */
-export function RowPriority({ value }: { value: number }) {
-  if (value === 0) return <span />;
-  return (
-    <span title={priorityLabel(value)} className="flex items-center">
-      <PriorityLamp value={value} />
-      <span className="sr-only">{priorityLabel(value)} priority</span>
-    </span>
-  );
-}
-
-/** "me" when the task is assigned to the owner. */
-export function RowAssignee({ task, className }: { task: LocalTask; className?: string }) {
-  return (
-    <span title={task.assigneeId === LOCAL_ME ? "Assigned to me" : undefined} className={cn("text-[12px] text-muted-foreground", className)}>
-      {task.assigneeId === LOCAL_ME ? "me" : ""}
-    </span>
-  );
-}
-
 export function Caret({ open }: { open: boolean }) {
   return <ChevronDown aria-hidden className={cn("size-3.5 text-muted-foreground transition-transform", !open && "-rotate-90")} />;
-}
-
-/** A lamp and a line of text: loading, empty and error states on the faceplate. */
-export function LampMessage({ tone, title, body }: { tone: Lamp; title: string; body?: string }) {
-  return (
-    <div className="flex items-start gap-3 px-4 py-6">
-      <IndicatorLamp tone={tone} className="mt-1.5" />
-      <div>
-        <p className="text-[13px] font-medium text-foreground">{title}</p>
-        {body && <p className="mt-0.5 text-[12px] text-muted-foreground">{body}</p>}
-      </div>
-    </div>
-  );
 }

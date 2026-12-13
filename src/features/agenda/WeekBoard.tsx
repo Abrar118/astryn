@@ -13,11 +13,13 @@ import {
   type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { CornerDownRight } from "lucide-react";
-import type { Task } from "@/lib/tracker";
+import { isReadOnly, type Task } from "@/lib/tracker";
 import { isOverdue } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import { StatusIcon } from "@/features/drawer/issueGlyphs";
 import { PriorityIcon } from "@/features/issues/IssueRow";
+import type { GoogleEvent } from "@/lib/commands";
+import { eventStartLabel, eventTimeLabel, eventsOnDay } from "@/features/calendar/googleEvents";
 import { OVERDUE, dayDropId, dropDueDate, stepDay, type BoardColumn } from "./weekColumns";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -38,7 +40,29 @@ type BoardProps = {
   onMenu: (e: MouseEvent, id: string) => void;
   /** Reschedule a task to a day (the caller runs the optimistic update). */
   onMove: (id: string, date: string) => void;
+  /** Read-only Google Calendar events, shown above each day's tasks. */
+  events?: readonly GoogleEvent[];
+  onOpenEvent?: (event: GoogleEvent, rect: DOMRect) => void;
 };
+
+/** A Google Calendar event: not draggable, time first, calendar-colour rule. */
+function EventCard({ event, onOpen }: { event: GoogleEvent; onOpen: (event: GoogleEvent, rect: DOMRect) => void }) {
+  return (
+    <button
+      type="button"
+      data-event={event.id}
+      aria-label={`Calendar event: ${event.title}, ${eventTimeLabel(event)}`}
+      onClick={(e) => onOpen(event, e.currentTarget.getBoundingClientRect())}
+      className="week-card lt-focus flex w-full cursor-pointer flex-col gap-0.5 border-l-2 text-left"
+      style={{ borderLeftColor: event.calendarColor ?? "var(--muted-foreground)" }}
+    >
+      <span className="text-[12px] tabular-nums text-muted-foreground">
+        {event.allDay ? "All day" : eventStartLabel(event)}
+      </span>
+      <span className="line-clamp-2 text-[13px] leading-snug text-foreground">{event.title}</span>
+    </button>
+  );
+}
 
 function CardBody({ task, parent, overdue, inOverdue }: { task: Task; parent?: Task; overdue: boolean; inOverdue: boolean }) {
   const closed = task.stateType === "completed" || task.stateType === "canceled";
@@ -92,7 +116,7 @@ function Card({
   onMenu: (e: MouseEvent, id: string) => void;
   onKey: (e: KeyboardEvent, task: Task) => void;
 }) {
-  const drag = useDraggable({ id: task.id });
+  const drag = useDraggable({ id: task.id, disabled: isReadOnly(task.id) });
   const overdue = isOverdue(task.dueDate, task.stateType, today);
   return (
     <div
@@ -118,7 +142,17 @@ function Card({
   );
 }
 
-function Column({ column, today, children }: { column: BoardColumn; today: string; children: React.ReactNode }) {
+function Column({
+  column,
+  today,
+  eventCount,
+  children,
+}: {
+  column: BoardColumn;
+  today: string;
+  eventCount: number;
+  children: React.ReactNode;
+}) {
   const isDay = column.date !== null;
   const { setNodeRef, isOver } = useDroppable({ id: column.date ? dayDropId(column.date) : OVERDUE, disabled: !isDay });
   const isToday = column.date === today;
@@ -130,7 +164,7 @@ function Column({ column, today, children }: { column: BoardColumn; today: strin
       aria-label={`${column.label}${isToday ? ", today" : ""}, ${count} ${count === 1 ? "task" : "tasks"}`}
       data-day={column.key}
       data-today={isToday || undefined}
-      data-empty={count === 0 || undefined}
+      data-empty={(count === 0 && eventCount === 0) || undefined}
       data-over={(isOver && isDay) || undefined}
       className="week-col"
     >
@@ -154,7 +188,7 @@ function Column({ column, today, children }: { column: BoardColumn; today: strin
  * today. Drag a card onto another day to reschedule it; on the keyboard the
  * arrows move focus and Shift + ← / → moves the focused card a day.
  */
-export function WeekBoard({ columns, today, hintId, parentOf, onOpen, onMenu, onMove }: BoardProps) {
+export function WeekBoard({ columns, today, hintId, parentOf, onOpen, onMenu, onMove, events = [], onOpenEvent }: BoardProps) {
   const [dragging, setDragging] = useState<Task | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const cards = useRef(new Map<string, HTMLElement>());
@@ -184,7 +218,7 @@ export function WeekBoard({ columns, today, hintId, parentOf, onOpen, onMenu, on
   const nameOf = (id: UniqueIdentifier) => taskById.get(String(id))?.identifier ?? "task";
 
   const move = (task: Task, date: string) => {
-    if (date === task.dueDate) return;
+    if (date === task.dueDate || isReadOnly(task.id)) return;
     onMove(task.id, date);
     setAnnouncement(`Moved ${task.identifier} to ${columns.find((c) => c.date === date)?.label ?? date}.`);
   };
@@ -258,8 +292,11 @@ export function WeekBoard({ columns, today, hintId, parentOf, onOpen, onMenu, on
       onDragEnd={onDragEnd}
     >
       <div className="week-board" style={{ "--week-cols": columns.length } as CSSProperties}>
-        {columns.map((column) => (
-          <Column key={column.key} column={column} today={today}>
+        {columns.map((column) => {
+          const dayEvents = column.date ? eventsOnDay(events, column.date) : [];
+          return (
+          <Column key={column.key} column={column} today={today} eventCount={dayEvents.length}>
+            {onOpenEvent && dayEvents.map((e) => <EventCard key={e.calendarId + e.id} event={e} onOpen={onOpenEvent} />)}
             {column.cards.map((task) => (
               <Card
                 key={task.id}
@@ -275,7 +312,8 @@ export function WeekBoard({ columns, today, hintId, parentOf, onOpen, onMenu, on
               />
             ))}
           </Column>
-        ))}
+          );
+        })}
       </div>
       <p role="status" className="sr-only">
         {announcement}

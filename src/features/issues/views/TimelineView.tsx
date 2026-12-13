@@ -1,10 +1,11 @@
 import { statusHue } from "@/lib/statusHue";
 import { useEffect, useRef } from "react";
 import { addDays, isOverdue } from "@/lib/dates";
+import { startDateOf } from "@/lib/tracker";
 import { cn } from "@/lib/utils";
 import { StatusIcon } from "@/features/drawer/issueGlyphs";
-import { barFor, clipBar, daysBetween, timelineRange } from "../localTaskModel";
-import type { ViewProps } from "./ListView";
+import { barFor, clipBar, daysBetween, timelineRange } from "@/features/local-tasks/localTaskModel";
+import type { ViewProps } from "./ViewProps";
 
 const DAY = 28;
 const LABEL = 260;
@@ -17,9 +18,9 @@ function shortDate(d: string): string {
 /** Gantt-style timeline: a bar from start to due date per task, whole weeks, the needle at today. */
 export function TimelineView(props: ViewProps) {
   const dated = props.tasks
-    .filter((t) => t.startDate || t.dueDate)
-    .sort((a, b) => (a.startDate ?? a.dueDate ?? "").localeCompare(b.startDate ?? b.dueDate ?? ""));
-  const undated = props.tasks.filter((t) => !t.startDate && !t.dueDate);
+    .filter((t) => startDateOf(t) || t.dueDate)
+    .sort((a, b) => (startDateOf(a) ?? a.dueDate ?? "").localeCompare(startDateOf(b) ?? b.dueDate ?? ""));
+  const undated = props.tasks.filter((t) => !startDateOf(t) && !t.dueDate);
   const { start, days } = timelineRange(dated, props.today);
   const weeks = Array.from({ length: days / 7 }, (_, w) => addDays(start, w * 7));
   const todayOffset = daysBetween(start, props.today);
@@ -100,7 +101,7 @@ export function TimelineView(props: ViewProps) {
                       aria-hidden
                       onClick={() => props.onOpen(t.id)}
                       onContextMenu={(e) => props.onMenu(e, t.id)}
-                      title={`${t.identifier} · ${t.startDate ? shortDate(t.startDate) : "—"} → ${t.dueDate ? shortDate(t.dueDate) : "—"}`}
+                      title={`${t.identifier} · ${startDateOf(t) ? shortDate(startDateOf(t) as string) : "—"} → ${t.dueDate ? shortDate(t.dueDate) : "—"}`}
                       className="lt-bar absolute top-1.5 flex h-6 cursor-pointer items-center gap-1.5 overflow-hidden px-2 text-[12px] font-medium"
                       style={{
                         left: LABEL + bar.offset * DAY + 2,

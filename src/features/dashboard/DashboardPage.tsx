@@ -19,6 +19,7 @@ import { useWorkspace, type ViewKind } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
 import { trackerModulesActive, viewActive, useModules } from "@/lib/modules";
 import { cn } from "@/lib/utils";
+import { setInboxSource } from "@/features/inbox/InboxPage";
 import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
 import { dhakaToday } from "@/lib/dates";
 import {
@@ -530,7 +531,12 @@ export function DashboardPage() {
       setParams({ issue: item.entityId });
       return;
     }
+    if (item.source === "slack") setInboxSource("slack");
     setActiveView(item.target);
+  };
+  const openSlack = () => {
+    setInboxSource("slack");
+    setActiveView("inbox");
   };
   const openProviderSettings = (section: "linear" | "github" | "slack") => {
     requestSettingsSection(section);
@@ -637,7 +643,7 @@ export function DashboardPage() {
         },
         "Connect Slack in Settings",
       ),
-      onOpen: () => (slackConfigured ? setActiveView("slack") : openProviderSettings("slack")),
+      onOpen: () => (slackConfigured ? openSlack() : openProviderSettings("slack")),
     });
   }
   if (docsOn) {
@@ -692,7 +698,7 @@ export function DashboardPage() {
       value: slackQuery.data ? metrics.mentions : null,
       setup: slackStatusQuery.data?.state === "not_configured",
       actionLabel: "Open Slack",
-      onOpen: () => (slackConfigured ? setActiveView("slack") : openProviderSettings("slack")),
+      onOpen: () => (slackConfigured ? openSlack() : openProviderSettings("slack")),
     });
   }
 

@@ -8,7 +8,7 @@ import type { ModuleId } from "@/lib/commands";
 const listModules = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/commands", () => ({ listModules }));
 
-import { MODULE_MANIFEST, SWITCHABLE_SCREENS, VIEW_META, tabActive, useModules, viewActive, visibleViews } from "./modules";
+import { CAPABILITY_PROVIDERS, MODULES, SWITCHABLE_SCREENS, VIEW_META, screenListedUnder, tabActive, useModules, viewActive, visibleViews } from "./modules";
 
 const wrap = () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -24,9 +24,27 @@ describe("view registry", () => {
     expect(visibleViews((id) => id === "linear")).toEqual(expect.arrayContaining(["calendar", "this-week", "graph", "list", "inbox"]));
     expect(viewActive("calendar", () => false)).toBe(false);
   });
-  it("shows the Teams view only while Teams is active", () => {
-    expect(visibleViews((id) => id === "teams")).toEqual(["dashboard", "teams", "settings"]);
-    expect(viewActive("teams", (id) => id === "slack")).toBe(false);
+  it("shows the Inbox while any notification or chat module is on", () => {
+    for (const id of ["linear", "slack", "teams"] as const) expect(viewActive("inbox", (m) => m === id)).toBe(true);
+    expect(viewActive("inbox", (id) => id === "github")).toBe(false);
+    expect(visibleViews((id) => id === "teams")).toEqual(["dashboard", "inbox", "settings"]);
+  });
+  it("shows tracker screens for any tracker, including local tasks", () => {
+    const local = (id: ModuleId) => id === "local-tasks";
+    expect(visibleViews(local)).toEqual(["dashboard", "calendar", "list", "this-week", "graph", "settings"]);
+    expect(viewActive("inbox", local)).toBe(false);
+  });
+  it("lists a capability-owned screen under every module that provides one of its capabilities", () => {
+    expect(screenListedUnder("list", "linear")).toBe(true);
+    expect(screenListedUnder("list", "local-tasks")).toBe(true);
+    expect(screenListedUnder("list", "google-tasks")).toBe(true);
+    expect(screenListedUnder("list", "github")).toBe(false);
+    for (const id of ["linear", "slack", "teams"] as const) expect(screenListedUnder("inbox", id)).toBe(true);
+    expect(screenListedUnder("inbox", "local-tasks")).toBe(false);
+  });
+  it("derives the missing-capability hint from the providers", () => {
+    expect(CAPABILITY_PROVIDERS.tracker).toBe("a task tracker — turn on Linear, Local tasks, Jira or Google Tasks");
+    expect(CAPABILITY_PROVIDERS["code-host"]).toBe("a code host — turn on GitHub, Bitbucket or GitLab");
   });
   it("issue tabs follow their own tracker", () => {
     expect(viewActive("issue", () => false)).toBe(false);
@@ -50,12 +68,16 @@ describe("view registry", () => {
   });
 });
 
-describe("MODULE_MANIFEST", () => {
-  it("pins every entry", () => {
-    expect(MODULE_MANIFEST).toEqual({
+describe("MODULES", () => {
+  it("pins every manifest entry", () => {
+    const manifest = Object.fromEntries(
+      Object.entries(MODULES).map(([id, { kind, provides, requires, optional }]) => [id, { kind, provides, requires, optional }]),
+    );
+    expect(manifest).toEqual({
       linear: { kind: "provider", provides: ["tracker", "notifications"], requires: [], optional: [] },
       github: { kind: "provider", provides: ["code-host", "docs-source"], requires: [], optional: [] },
       bitbucket: { kind: "provider", provides: ["code-host"], requires: [], optional: [] },
+      gitlab: { kind: "provider", provides: ["code-host"], requires: [], optional: [] },
       slack: { kind: "provider", provides: ["chat"], requires: [], optional: [] },
       llm: { kind: "provider", provides: ["llm"], requires: [], optional: [] },
       // Local folders need no provider, so a docs source is optional.
@@ -65,6 +87,12 @@ describe("MODULE_MANIFEST", () => {
       "local-tasks": { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
       teams: { kind: "provider", provides: ["chat"], requires: [], optional: [] },
       clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
+      "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [] },
+      "google-tasks": { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
+      jira: { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
+      "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
+      "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [] },
+      gmail: { kind: "provider", provides: ["mail"], requires: [], optional: [] },
     });
   });
 });

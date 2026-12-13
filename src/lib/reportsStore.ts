@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
+  cancelReport,
   generateReport,
   type ReportKind,
   type ReportResult,
@@ -64,6 +65,14 @@ export function setDraft(kind: ReportKind, draft: string): void {
 
 /** Orphan any in-flight stream for `kind` and reset it to idle. */
 export function resetSlot(kind: ReportKind): void {
+  setState(kind, { ...EMPTY_SLOT });
+}
+
+/** Stop a running generation: the backend drops the model and the slot goes idle. */
+export function cancel(kind: ReportKind): void {
+  const slot = state[kind];
+  if (slot.phase !== "generating") return;
+  void cancelReport(slot.genId).catch(() => {});
   setState(kind, { ...EMPTY_SLOT });
 }
 

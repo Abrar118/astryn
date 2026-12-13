@@ -1,4 +1,5 @@
 import { useSyncLoop } from "@/lib/queries";
+import { useJiraSync } from "@/lib/jiraQueries";
 import { useLocalBackup } from "@/lib/localTaskQueries";
 import { useModules } from "@/lib/modules";
 import { WorkspaceProvider } from "@/lib/tabs";
@@ -13,11 +14,13 @@ function Shell() {
   const { isActive } = useModules();
   // The background sync is Linear's; other trackers (local tasks) have nothing to pull.
   const { isSyncing, refresh } = useSyncLoop(isActive("linear"));
+  // Jira pulls its picked projects in the background while the module is on.
+  useJiraSync();
   // Local tasks exist only here: write the daily backup as soon as the app opens.
   useLocalBackup({ notify: true });
 
   return (
-    <div className="relative flex h-screen flex-col bg-background text-foreground">
+    <div className="relative flex h-screen flex-col bg-sidebar text-foreground">
       <SplitLayout />
       <Dock isSyncing={isSyncing} refresh={refresh} />
       <TaskDrawer />

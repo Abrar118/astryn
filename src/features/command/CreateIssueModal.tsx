@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { StatusIcon } from "@/features/drawer/issueGlyphs";
 import { PriorityIcon } from "@/features/issues/IssueRow";
+import { stateRank } from "@/features/issues/issueFields";
 import { LampToggle } from "@/features/issues/DisplayOptions";
 import {
   useCreateIssue,
@@ -44,13 +45,6 @@ const PRIORITIES = [
   { value: 4, label: "Low", color: "var(--muted-foreground)" },
   { value: 0, label: "No priority", color: "var(--muted-foreground)" },
 ];
-const STATE_RANK: Record<string, number> = {
-  backlog: 0,
-  unstarted: 1,
-  started: 2,
-  completed: 3,
-  canceled: 4,
-};
 const ESTIMATES = [0, 1, 2, 3, 5, 8];
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iP(hone|ad)/.test(navigator.platform || navigator.userAgent || "");
 const SUBMIT_HINT = IS_MAC ? "⌘↵" : "Ctrl+Enter";
@@ -198,7 +192,7 @@ export function CreateIssueModal({ seed = null, onClose }: { seed?: CreateSeed |
         seen.set(i.stateId, { id: i.stateId, name: i.stateName, color: i.stateColor, type: i.stateType });
       }
     }
-    return [...seen.values()].sort((a, b) => (STATE_RANK[a.type] ?? 9) - (STATE_RANK[b.type] ?? 9));
+    return [...seen.values()].sort((a, b) => stateRank(a.type, a.name) - stateRank(b.type, b.name));
   }, [allIssues, teamId]);
 
   const teamCycles = useMemo(

@@ -8,8 +8,7 @@ import { removeModuleData, setDisabledScreens, setEnabledModules, type ModuleId,
 import {
   CAPABILITY_PROVIDERS,
   MODULES_KEY,
-  MODULE_COPY,
-  MODULE_MANIFEST,
+  MODULES,
   SWITCHABLE_SCREENS,
   VIEW_META,
   screenListedUnder,
@@ -38,6 +37,13 @@ export function ModulesSection() {
       void qc.invalidateQueries({ queryKey: ["slack-catchup"] });
       void qc.invalidateQueries({ queryKey: ["teams-catchup"] });
       void qc.invalidateQueries({ queryKey: ["bitbucket-prs"] });
+      void qc.invalidateQueries({ queryKey: ["gitlab-mrs"] });
+      void qc.invalidateQueries({ queryKey: ["google-status"] });
+      void qc.invalidateQueries({ queryKey: ["google-events"] });
+      void qc.invalidateQueries({ queryKey: ["google-calendar-sync"] });
+      void qc.invalidateQueries({ queryKey: ["google-tasks-sync"] });
+      void qc.invalidateQueries({ queryKey: ["google-chat-catchup"] });
+      void qc.invalidateQueries({ queryKey: ["gmail-inbox"] });
     } catch {
       gooeyToast.error("Couldn't update modules");
     } finally {
@@ -63,22 +69,27 @@ export function ModulesSection() {
     try {
       await removeModuleData(id);
       void qc.invalidateQueries({ queryKey: MODULES_KEY });
-      gooeyToast.success(`${MODULE_COPY[id].name} data removed`);
+      gooeyToast.success(`${MODULES[id].name} data removed`);
     } catch {
-      gooeyToast.error(`Couldn't remove ${MODULE_COPY[id].name} data`);
+      gooeyToast.error(`Couldn't remove ${MODULES[id].name} data`);
     } finally {
       setBusy(false);
     }
   };
 
   const row = (m: ModuleInfo) => {
-    const copy = MODULE_COPY[m.id];
+    const copy = MODULES[m.id];
     const screens = m.enabled ? SWITCHABLE_SCREENS.filter((s) => screenListedUnder(s, m.id)) : [];
     return (
       <li key={m.id} className="dash-zone px-4 py-3.5">
         <div className="flex items-center gap-4">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-[14px] font-medium text-foreground">{copy.name}</span>
+            <span className="flex items-center gap-2 text-[14px] font-medium text-foreground">
+              <span aria-hidden className="flex shrink-0 text-muted-foreground">
+                <copy.icon className="size-5" />
+              </span>
+              {copy.name}
+            </span>
             <span className="text-[13px] text-muted-foreground">{copy.description}</span>
             {m.enabled &&
               m.missing.map((cap) => (
@@ -163,7 +174,7 @@ export function ModulesSection() {
         </SettingsPanel>
       ) : (
         GROUPS.map((g) => {
-          const items = modules.filter((m) => MODULE_MANIFEST[m.id].kind === g.kind);
+          const items = modules.filter((m) => MODULES[m.id].kind === g.kind);
           if (items.length === 0) return null;
           return (
             <section key={g.kind} aria-label={g.title} className="flex flex-col gap-2">

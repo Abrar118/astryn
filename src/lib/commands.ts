@@ -238,7 +238,16 @@ export type UpdateIssuePatch = {
 };
 
 export type Cycle = { id: string; number: number | null; name: string | null; teamId: string | null };
-export type WorkflowState = { id: string; name: string; type: string; color: string; teamId: string };
+export type WorkflowState = {
+  id: string;
+  name: string;
+  type: string;
+  color: string;
+  teamId: string;
+  /** Jira: the board column this status sits in, and that column's place (board order). */
+  column?: string;
+  rank?: number;
+};
 
 export type CreateIssueInput = {
   teamId: string;
@@ -607,6 +616,29 @@ export const getBitbucketPrDetail = (repo: string, number: number): Promise<Gith
 export const getBitbucketPrDiff = (repo: string, number: number): Promise<GithubPrDiff> =>
   invoke("get_bitbucket_pr_diff", { repo, number });
 
+// ── GitLab merge requests via the glab CLI ──────────────────────────────────
+// Same payload shapes as the GitHub PR workspace. Astryn stores no GitLab
+// credential: `glab auth login` owns auth. Status says what glab reports.
+
+export type GitlabStatus =
+  | { state: "not_configured"; problem: "glab_missing" | "not_logged_in"; host: string | null; hosts: string[] }
+  | { state: "unverified"; host: string | null; hosts: string[] }
+  | { state: "connected"; login: string; host: string | null; hosts: string[] };
+
+export const getGitlabStatus = (): Promise<GitlabStatus> => invoke("get_gitlab_status");
+/** Pick the glab host to use (null = glab's default). Resets the GitLab cache. */
+export const setGitlabHost = (host: string | null): Promise<void> => invoke("set_gitlab_host", { host });
+export const syncGitlabMrs = (): Promise<BucketSyncResult[]> => invoke("sync_gitlab_mrs");
+export const listGitlabMrs = (): Promise<PrDashboard> => invoke("list_gitlab_mrs");
+export const listGitlabRepositories = (): Promise<GithubRepositoryCatalog> =>
+  invoke("list_gitlab_repositories");
+export const setGitlabRepoFavorite = (repo: string, favorite: boolean): Promise<string[]> =>
+  invoke("set_gitlab_repo_favorite", { repo, favorite });
+export const getGitlabMrDetail = (repo: string, number: number): Promise<GithubPrDetail> =>
+  invoke("get_gitlab_mr_detail", { repo, number });
+export const getGitlabMrDiff = (repo: string, number: number): Promise<GithubPrDiff> =>
+  invoke("get_gitlab_mr_diff", { repo, number });
+
 // ── Docs viewer (F-Docs) ─────────────────────────────────────────────────────
 
 export type DocNode = {
@@ -620,10 +652,12 @@ export type DocsStatus = {
   tokenPresent: boolean;
   /** Whether a ClickUp token is stored (ClickUp Doc sources need it to sync). */
   clickupTokenPresent: boolean;
+  /** Whether a Google account is signed in (Google Drive sources need it to sync). */
+  googleSignedIn: boolean;
   sourceCount: number;
 };
 
-export type DocsSourceKind = "github" | "local" | "clickup";
+export type DocsSourceKind = "github" | "local" | "clickup" | "gdrive";
 
 /** One configured documentation source, joined with its cache freshness. */
 export type DocsSource = {
@@ -906,7 +940,45 @@ export const teamsOpenLink = (conversationId: string, messageId?: string | null)
 
 // ---- Report generators (daily scrum / weekly review) ----
 
-export type LlmConfig = { baseUrl: string; model: string; hasApiKey: boolean };
+export type LlmConfig = {
+  /** A preset id (see `LlmPreset`), `custom`, or `local`. */
+  provider: string;
+  /** Empty for the on-device model. */
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+};
+
+/** One row of the AI provider picker; the URLs live in Rust, not here. */
+export type LlmPreset = {
+  id: string;
+  label: string;
+  baseUrl: string;
+  defaultModel: string;
+  needsKey: boolean;
+  /** Runs on this machine with no URL or key ("Local (downloaded)"). */
+  onDevice: boolean;
+};
+
+/** A section a report can include; only those whose modules are active are listed. */
+export type ReportSection = { id: string; label: string; group: string; selected: boolean };
+
+export type LocalModelStatus = {
+  model: string;
+  present: boolean;
+  downloading: boolean;
+  totalBytes: number;
+  /** Bytes of an interrupted download a retry resumes from. */
+  partialBytes: number;
+};
+
+/** Payload of the `local-model:progress` event. */
+export type LocalModelProgress = {
+  state: "downloading" | "done" | "canceled" | "failed";
+  done: number;
+  total: number;
+  error: string | null;
+};
 
 export type ReportKind = "daily" | "weekly";
 
@@ -938,14 +1010,171 @@ export type ReportTokenEvent = { genId: number; token: string };
 
 export const getLlmConfig = (): Promise<LlmConfig | null> => invoke("get_llm_config");
 export const setLlmConfig = (
+  provider: string,
   baseUrl: string,
   model: string,
   apiKey?: string | null,
-): Promise<LlmConfig> => invoke("set_llm_config", { baseUrl, model, apiKey: apiKey ?? null });
+): Promise<LlmConfig> => invoke("set_llm_config", { provider, baseUrl, model, apiKey: apiKey ?? null });
+export const getLlmPresets = (): Promise<LlmPreset[]> => invoke("get_llm_presets");
+export const getReportSections = (kind: ReportKind): Promise<ReportSection[]> =>
+  invoke("get_report_sections", { kind });
+export const setReportSections = (kind: ReportKind, ids: string[]): Promise<ReportSection[]> =>
+  invoke("set_report_sections", { kind, ids });
+export const cancelReport = (genId: number): Promise<void> => invoke("cancel_report", { genId });
+export const getLocalModelStatus = (): Promise<LocalModelStatus> => invoke("get_local_model_status");
+export const downloadLocalModel = (): Promise<LocalModelStatus> => invoke("download_local_model");
+export const cancelLocalModelDownload = (): Promise<void> => invoke("cancel_local_model_download");
+export const removeLocalModel = (): Promise<LocalModelStatus> => invoke("remove_local_model");
 export const clearLlmConfig = (): Promise<void> => invoke("clear_llm_config");
 export const testLlmConnection = (): Promise<string[]> => invoke("test_llm_connection");
 export const generateReport = (args: ReportWindowArgs, genId: number): Promise<ReportResult> =>
   invoke("generate_report", { args, genId });
+
+// ── Google (shared account + Calendar; read-only) ────────────────────────────
+
+/** Connection state plus what Settings shows. Secrets never cross IPC. */
+export type GoogleStatus = {
+  state: "connected" | "unverified" | "not_configured";
+  clientId: string | null;
+  hasClientSecret: boolean;
+  email: string | null;
+  scopes: string[];
+  /** Enabled Google modules whose scopes the stored grant lacks. */
+  reconnect: ModuleId[];
+};
+
+export type GoogleCalendarInfo = {
+  id: string;
+  name: string;
+  color: string | null;
+  isPrimary: boolean;
+  accessRole: string | null;
+  selected: boolean;
+};
+
+export type GoogleCalendarList = { calendars: GoogleCalendarInfo[]; lastSyncedAt: string | null };
+
+/** A cached, read-only Google Calendar event. Days are Asia/Dhaka (YYYY-MM-DD, last day inclusive);
+ *  startAt/endAt are UTC RFC 3339 for timed events and dates (end exclusive) for all-day ones. */
+export type GoogleEvent = {
+  id: string;
+  calendarId: string;
+  calendarName: string;
+  calendarColor: string | null;
+  title: string;
+  description: string | null;
+  location: string | null;
+  htmlLink: string | null;
+  meetLink: string | null;
+  allDay: boolean;
+  startAt: string;
+  endAt: string;
+  startDay: string;
+  endDay: string;
+  attendeeCount: number;
+};
+
+export const getGoogleStatus = (): Promise<GoogleStatus> => invoke("get_google_status");
+/** The secret is only sent when the user typed one; an empty value keeps the stored secret. */
+export const setGoogleClient = (clientId: string, clientSecret?: string | null): Promise<void> =>
+  invoke("set_google_client", { clientId, clientSecret: clientSecret || null });
+/** Opens the system browser and resolves once consent finishes (up to 5 minutes). */
+export const googleSignIn = (): Promise<void> => invoke("google_sign_in");
+export const cancelGoogleSignIn = (): Promise<void> => invoke("cancel_google_sign_in");
+export const googleSignOut = (): Promise<void> => invoke("google_sign_out");
+export const listGoogleCalendars = (): Promise<GoogleCalendarList> => invoke("list_google_calendars");
+export const setGoogleCalendars = (ids: string[]): Promise<void> => invoke("set_google_calendars", { ids });
+export const syncGoogleCalendar = (): Promise<{ calendars: number; events: number }> =>
+  invoke("sync_google_calendar");
+/** Events touching [start, end) (Dhaka days). */
+export const listGoogleEvents = (start: string, end: string): Promise<GoogleEvent[]> =>
+  invoke("list_google_events", { start, end });
+
+// ── Google Tasks (a tracker cached in SQLite, edited at Google) ──────────────
+
+/** A Google task in the neutral row shape (team = task list; two statuses; no assignee, priority or labels). */
+export type GoogleTask = IssueListItem & { position: number; listName: string };
+export type GoogleTaskDetail = GoogleTask & {
+  statuses: WorkflowState[];
+  subtasks: GoogleTask[];
+  parent: { id: string; identifier: string; title: string } | null;
+};
+/** What a new task needs; the fields Google Tasks has. `listId` is a task list id. */
+export type NewTask = {
+  listId: string;
+  title: string;
+  description?: string | null;
+  dueDate?: string | null;
+  statusId?: string | null;
+  parentId?: string | null;
+};
+
+export const syncGoogleTasks = (): Promise<{ lists: number; tasks: number }> => invoke("sync_google_tasks");
+export const listGoogleTasks = (args: IssueFilters): Promise<GoogleTask[]> => invoke("list_google_tasks", { args });
+export const listGoogleTasksCalendar = (args: { start: string; end: string } & IssueFilters): Promise<GoogleTask[]> =>
+  invoke("list_google_tasks_calendar", { args });
+export const listGoogleTasksUnscheduled = (args: IssueFilters): Promise<GoogleTask[]> =>
+  invoke("list_google_tasks_unscheduled", { args });
+export const listGoogleTasksFilterOptions = (): Promise<FilterOptions> => invoke("list_google_tasks_filter_options");
+export const listGoogleTasksStatuses = (): Promise<WorkflowState[]> => invoke("list_google_tasks_statuses");
+export const getGoogleTaskDetail = (id: string): Promise<GoogleTaskDetail> => invoke("get_google_task_detail", { id });
+export const createGoogleTask = (input: NewTask): Promise<GoogleTask> => invoke("create_google_task", { input });
+/** The neutral patch is accepted; Rust applies only the fields Google Tasks has. */
+export const updateGoogleTask = (id: string, patch: UpdateIssuePatch): Promise<GoogleTask> =>
+  invoke("update_google_task", { id, patch });
+export const deleteGoogleTask = (id: string): Promise<void> => invoke("delete_google_task", { id });
+
+/** A Drive folder or shared drive the user can pick as a docs source. `location` is `folder/<id>` or `drive/<id>`. */
+export type GoogleDriveFolder = { location: string; name: string };
+
+/**
+ * Folders to pick from: no arguments lists shared drives and top-level folders; `parent` (a `location`)
+ * lists its sub-folders; `search` finds folders by name. Bounded in Rust.
+ */
+export const listGoogleDriveFolders = (parent?: string | null, search?: string | null): Promise<GoogleDriveFolder[]> =>
+  invoke("list_google_drive_folders", { parent: parent ?? null, search: search ?? null });
+
+/** Add a picked Drive folder as a docs source; Rust checks it with the signed-in account. */
+export const addGdriveDocsSource = (location: string, name?: string): Promise<DocsSource> =>
+  invoke("add_gdrive_docs_source", { location, name: name ?? null });
+
+/** Where a cached Drive document opens in Google (`null` for a folder). */
+export const getGdriveDocLink = (sourceId: string, path: string): Promise<string | null> =>
+  invoke("get_gdrive_doc_link", { sourceId, path });
+// ── Google Chat and Gmail (read-only "needs my attention") ───────────────────
+
+/** Google Chat reuses the chat board's row shapes. */
+export const syncGoogleChat = (): Promise<ChatSyncSummary> => invoke("sync_google_chat");
+export const getGoogleChatCatchup = (): Promise<ChatCatchup> => invoke("get_google_chat_catchup");
+export const getGoogleChatMessages = (conversationId: string): Promise<ChatMessage[]> =>
+  invoke("get_google_chat_messages", { conversationId });
+/** An https://chat.google.com/ link to a space or DM. */
+export const googleChatOpenLink = (conversationId: string): Promise<string> =>
+  invoke("google_chat_open_link", { conversationId });
+
+export type GmailCategory = "primary" | "updates" | "promotions" | "social" | "forums";
+
+/** One unread inbox thread, shown by its newest message. */
+export type GmailThread = {
+  threadId: string;
+  fromName: string | null;
+  fromAddr: string | null;
+  subject: string;
+  snippet: string;
+  /** Received time of the newest message, epoch milliseconds. */
+  dateMs: number;
+  category: GmailCategory;
+  important: boolean;
+  starred: boolean;
+  messageCount: number;
+};
+
+export type GmailInbox = { threads: GmailThread[]; lastSyncedAt: string | null };
+
+export const syncGmail = (): Promise<{ unreadThreads: number; incremental: boolean }> => invoke("sync_gmail");
+export const listGmailInbox = (): Promise<GmailInbox> => invoke("list_gmail_inbox");
+/** An https://mail.google.com/ link to a thread. */
+export const gmailOpenLink = (threadId: string): Promise<string> => invoke("gmail_open_link", { threadId });
 
 export type ModuleId =
   | "linear"
@@ -958,7 +1187,14 @@ export type ModuleId =
   | "local-tasks"
   | "bitbucket"
   | "clickup"
-  | "teams";
+  | "teams"
+  | "gitlab"
+  | "google-calendar"
+  | "jira"
+  | "google-drive"
+  | "google-chat"
+  | "gmail"
+  | "google-tasks";
 
 export type Capability =
   | "tracker"
@@ -966,7 +1202,9 @@ export type Capability =
   | "code-host"
   | "docs-source"
   | "chat"
-  | "llm";
+  | "llm"
+  | "calendar"
+  | "mail";
 
 export type ModuleInfo = {
   id: ModuleId;
@@ -1139,3 +1377,65 @@ export const restoreLocalTasksBackup = (): Promise<boolean> => invoke("restore_l
 /** One-way copy of a Linear team's cached issues into a local list. */
 export const importLinearToLocal = (teamId: string, listId: string): Promise<LocalImportResult> =>
   invoke("import_linear_to_local", { teamId, listId });
+
+// ── Jira Cloud tracker (read-only) ──────────────────────────────────────────
+// Tasks come back in the neutral shapes the Issues, Calendar and Dependencies
+// screens already read; ids carry the `jr_` prefix. The API token never returns.
+
+export type JiraStatus = {
+  state: "not_configured" | "unverified" | "connected";
+  /** The verified account's display name. */
+  name: string | null;
+  site: string | null;
+  email: string | null;
+  projectKeys: string[];
+};
+export type JiraProject = { id: string; key: string; name: string };
+export type JiraComment = {
+  id: string;
+  author: string | null;
+  /** Markdown, converted from Jira's document format in Rust. */
+  body: string;
+  createdAt: string;
+  updatedAt: string | null;
+};
+export type JiraChild = {
+  id: string;
+  identifier: string;
+  title: string;
+  stateName: string | null;
+  stateType: string;
+  stateColor: string;
+};
+export type JiraDetail = Issue & {
+  labels: Label[];
+  issueType: string | null;
+  reporterName: string | null;
+  parent: { id: string; identifier: string; title: string } | null;
+  subtasks: JiraChild[];
+  relations: Relation[];
+  comments: JiraComment[];
+};
+/** "live" was just fetched from Jira; "cache" is the last copy (offline or rate limited). */
+export type JiraDetailResult = { source: "live" | "cache"; detail: JiraDetail };
+
+/** Site (`https://<name>.atlassian.net`) and email are saved as settings, the token in the keychain. */
+export const setJiraCredentials = (site: string, email: string, token: string): Promise<void> =>
+  invoke("set_jira_credentials", { site, email, token });
+export const clearJiraCredentials = (): Promise<void> => invoke("clear_jira_credentials");
+export const getJiraStatus = (): Promise<JiraStatus> => invoke("get_jira_status");
+export const testJiraConnection = (): Promise<JiraStatus> => invoke("test_jira_connection");
+export const listJiraProjects = (): Promise<JiraProject[]> => invoke("list_jira_projects");
+export const setJiraProjects = (keys: string[]): Promise<string[]> => invoke("set_jira_projects", { keys });
+export const syncJira = (full = false): Promise<SyncResult> => invoke("sync_jira", { full });
+export const listJiraTasks = (args: IssueFilters): Promise<IssueListItem[]> => invoke("list_jira_tasks", { args });
+export const listJiraCalendar = (args: { start: string; end: string } & IssueFilters): Promise<CalendarIssue[]> =>
+  invoke("list_jira_calendar", { args });
+export const listJiraUnscheduled = (args: IssueFilters): Promise<CalendarIssue[]> =>
+  invoke("list_jira_unscheduled", { args });
+export const listJiraRelations = (): Promise<Relation[]> => invoke("list_jira_relations");
+export const listJiraFilterOptions = (): Promise<FilterOptions> => invoke("list_jira_filter_options");
+export const listJiraStatuses = (): Promise<WorkflowState[]> => invoke("list_jira_statuses");
+export const listJiraUsers = (): Promise<User[]> => invoke("list_jira_users");
+export const getJiraMe = (): Promise<Me | null> => invoke("get_jira_me");
+export const getJiraIssueDetail = (id: string): Promise<JiraDetailResult> => invoke("get_jira_issue_detail", { id });

@@ -27,6 +27,14 @@ pub mod doc_links;
 pub mod doc_search;
 pub mod docs;
 pub mod github;
+pub mod gitlab;
+pub mod gmail;
+pub mod google;
+pub mod google_chat;
+pub mod google_drive;
+pub mod google_tasks;
+pub mod jira;
+pub mod local_llm;
 pub mod local_tasks;
 pub mod modules;
 pub mod reports;
@@ -186,6 +194,34 @@ pub enum CmdError {
     BitbucketNotConfigured,
     #[error("Bitbucket rejected the request.")]
     BitbucketApi,
+    #[error("The glab CLI isn't installed. Install it (brew install glab) and try again.")]
+    GlabNotInstalled,
+    #[error("glab isn't logged in. Run `glab auth login`.")]
+    GlabNotLoggedIn,
+    #[error("GitLab rejected the request.")]
+    GitlabApi,
+    #[error("Google isn't connected. Add your OAuth client and sign in.")]
+    GoogleNotConfigured,
+    #[error("Google sign-in expired. Sign in again.")]
+    GoogleAuth,
+    #[error("Google rejected the request.")]
+    GoogleApi,
+    #[error("Google denied access. Reconnect Google in Settings to grant the missing permission.")]
+    GoogleForbidden,
+    #[error("Could not reach Google.")]
+    GoogleUnreachable,
+    #[error("That client ID or secret isn't valid.")]
+    GoogleInvalidConfig,
+    #[error("Google sign-in didn't complete. Start again.")]
+    GoogleSignInFailed,
+    #[error("No Jira API token is configured.")]
+    JiraNotConfigured,
+    #[error("Jira rejected the credentials. Check the email and API token.")]
+    JiraAuth,
+    #[error("Jira denied access. Check the token's permissions.")]
+    JiraForbidden,
+    #[error("Jira rejected the request.")]
+    JiraApi,
 }
 
 impl serde::Serialize for CmdError {
@@ -294,6 +330,9 @@ pub struct AppState {
     /// stops as soon as a newer generation claims this slot.
     pub llm_generation: AtomicU64,
     pub bitbucket: crate::bitbucket::BitbucketState,
+    pub gitlab: crate::gitlab::GitlabState,
+    pub google: crate::google::GoogleState,
+    pub jira: crate::jira::JiraState,
 }
 
 impl AppState {

@@ -3,10 +3,12 @@ import { ArrowDown, ArrowUp, CornerDownRight } from "lucide-react";
 import { StatusIcon } from "@/features/drawer/issueGlyphs";
 import { dueLabel } from "@/features/issues/IssueRow";
 import { isOverdue } from "@/lib/dates";
+import { startDateOf } from "@/lib/tracker";
 import { cn } from "@/lib/utils";
-import { sortTasks, type SortDir, type SortKey } from "../localTaskModel";
-import { LampMessage, PriorityLamp, priorityLabel } from "../LocalFields";
-import type { ViewProps } from "./ListView";
+import { sortTasks, type SortDir, type SortKey } from "@/features/local-tasks/localTaskModel";
+import { LampMessage } from "@/features/agenda/LampMessage";
+import { PriorityLamp, priorityLabel } from "@/features/local-tasks/LocalFields";
+import type { ViewProps } from "./ViewProps";
 
 const COLUMNS: { key: SortKey; label: string; className: string }[] = [
   { key: "identifier", label: "id", className: "w-24" },
@@ -16,7 +18,7 @@ const COLUMNS: { key: SortKey; label: string; className: string }[] = [
   { key: "start", label: "start", className: "w-28" },
   { key: "due", label: "due", className: "w-28" },
   { key: "estimate", label: "estimate", className: "w-24" },
-  { key: "sprint", label: "sprint", className: "w-36" },
+  { key: "sprint", label: "cycle", className: "w-36" },
 ];
 
 const CELL = "h-9 px-3";
@@ -29,7 +31,7 @@ export function TableView(props: ViewProps) {
     setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }));
 
   if (rows.length === 0) {
-    return <LampMessage tone="off" title="No tasks match" body="Switch to list to add one, or turn on show closed." />;
+    return <LampMessage tone="off" title="No tasks match" body="Relax the filters or show completed tasks." />;
   }
   return (
     <div className="drawer-scrollbar h-full overflow-auto pb-28">
@@ -65,7 +67,7 @@ export function TableView(props: ViewProps) {
               key={t.id}
               onClick={() => props.onOpen(t.id)}
               onContextMenu={(e) => props.onMenu(e, t.id)}
-              className="cursor-pointer border-b border-border/70 hover:bg-accent"
+              className="cursor-pointer hover:bg-accent"
             >
               <td className={cn(CELL, "whitespace-nowrap font-mono text-[12px] text-muted-foreground")}>{t.identifier}</td>
               <td className={cn(CELL, "max-w-0")}>
@@ -90,7 +92,7 @@ export function TableView(props: ViewProps) {
                   {priorityLabel(t.priority)}
                 </span>
               </td>
-              <td className={cn(CELL, "tabular-nums text-muted-foreground")}>{t.startDate ? dueLabel(t.startDate, props.today) : "—"}</td>
+              <td className={cn(CELL, "tabular-nums text-muted-foreground")}>{startDateOf(t) ? dueLabel(startDateOf(t) as string, props.today) : "—"}</td>
               <td
                 className={cn(
                   CELL,

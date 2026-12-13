@@ -9,6 +9,15 @@ export const THEMES = [
   { id: "charcoal", label: "Charcoal", scheme: "dark" },
   { id: "paper", label: "Paper", scheme: "light" },
   { id: "stone", label: "Stone", scheme: "light" },
+  { id: "tokyo-night", label: "Tokyo Night", scheme: "dark" },
+  { id: "monokai", label: "Monokai", scheme: "dark" },
+  { id: "github-dark", label: "GitHub Dark", scheme: "dark" },
+  { id: "github-light", label: "GitHub Light", scheme: "light" },
+  { id: "catppuccin-mocha", label: "Catppuccin Mocha", scheme: "dark" },
+  { id: "catppuccin-latte", label: "Catppuccin Latte", scheme: "light" },
+  { id: "dracula", label: "Dracula", scheme: "dark" },
+  { id: "one-dark", label: "One Dark", scheme: "dark" },
+  { id: "nord", label: "Nord", scheme: "dark" },
 ] as const;
 
 export type ThemeId = (typeof THEMES)[number]["id"];

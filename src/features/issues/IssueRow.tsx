@@ -2,6 +2,7 @@ import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import {
   Box,
   CalendarDays,
+  ChevronRight,
   Gauge,
   GitPullRequest,
   IterationCcw,
@@ -15,6 +16,7 @@ import { Avatar } from "@/components/Avatar";
 import { IndicatorLamp } from "@/components/IndicatorLamp";
 import { cn } from "@/lib/utils";
 import { StatusIcon } from "../drawer/issueGlyphs";
+import { stateRank } from "./issueFields";
 import type { DisplayProps, Ordering } from "./viewConfig";
 
 export const PRIORITY_LABELS = ["No priority", "Urgent", "High", "Medium", "Low"];
@@ -23,13 +25,7 @@ export const PRIORITY_ORDER = [1, 2, 3, 4, 0]; // Urgent → High → Medium →
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-export const STATE_RANK: Record<string, number> = {
-  backlog: 0,
-  unstarted: 1,
-  started: 2,
-  completed: 3,
-  canceled: 4,
-};
+export { STATE_RANK, stateRank } from "./issueFields";
 
 export function fmtDate(d: string): string {
   const [, m, day] = d.split("-").map(Number);
@@ -231,6 +227,7 @@ export function IssueRow({
   today,
   size = "sm",
   startedAt,
+  nest,
 }: {
   issue: IssueListItem;
   display: DisplayProps;
@@ -242,6 +239,8 @@ export function IssueRow({
   size?: "sm" | "base";
   /** When set (a Linear timestamp), show an inline "Started {date}" reading on the row. */
   startedAt?: string | null;
+  /** Set on a list that nests sub-tasks: how deep this row sits, and its fold control when it has sub-tasks. */
+  nest?: { depth: number; childCount: number; expanded: boolean; onToggle: () => void };
 }) {
   const startedOn = startedAt ? fmtDate(dhakaDateFromTimestamp(startedAt)) : null;
   return (
@@ -255,6 +254,24 @@ export function IssueRow({
       <div
         className={`no-scrollbar flex items-center gap-3 overflow-x-auto px-4 ${size === "base" ? "py-3 text-base" : "py-2.5 text-sm"}`}
       >
+        {nest && (
+          <span className="flex size-4 shrink-0 items-center justify-center" style={{ marginLeft: nest.depth * 20 }}>
+            {nest.childCount > 0 && (
+              <button
+                type="button"
+                aria-label={nest.expanded ? "Hide sub-issues" : "Show sub-issues"}
+                aria-expanded={nest.expanded}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  nest.onToggle();
+                }}
+                className="dash-control flex size-4 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+              >
+                <ChevronRight className={cn("size-3.5 transition-transform", nest.expanded && "rotate-90")} />
+              </button>
+            )}
+          </span>
+        )}
         <span title={`Status: ${issue.stateName || issue.stateType || "No status"}`} className="flex shrink-0">
           <StatusIcon type={issue.stateType} color={issue.stateColor} />
         </span>
@@ -290,6 +307,6 @@ export function compareIssues(a: IssueListItem, b: IssueListItem, by: Ordering):
       return b.updatedAt.localeCompare(a.updatedAt); // newest first
     case "status":
     default:
-      return (STATE_RANK[a.stateType] ?? 9) - (STATE_RANK[b.stateType] ?? 9);
+      return stateRank(a.stateType, a.stateName) - stateRank(b.stateType, b.stateName);
   }
 }

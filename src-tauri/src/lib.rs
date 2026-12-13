@@ -6,10 +6,14 @@ mod db;
 mod doc_search;
 mod generators;
 mod github;
+mod gitlab;
+mod google;
 mod issue_ref;
+mod jira;
 mod linear;
 mod link_preview;
 mod local_docs;
+mod local_llm;
 mod local_tasks;
 mod modules;
 mod secrets;
@@ -137,6 +141,19 @@ pub fn run() {
                 )),
                 bitbucket::BitbucketClient::new().expect("failed to build Bitbucket HTTP client"),
             );
+            let gitlab = gitlab::GitlabState::new(gitlab::GlabCli::system());
+            let google = google::GoogleState::new(
+                Arc::new(google::KeychainGoogleCredentials::new(store.clone())),
+                google::client::GoogleApi::new().expect("failed to build Google HTTP client"),
+                pool.clone(),
+            );
+            let jira = jira::JiraState::new(
+                Arc::new(jira::KeychainTokenProvider::new(
+                    store.clone(),
+                    commands::jira::JIRA_TOKEN_ACCOUNT,
+                )),
+                jira::JiraClient::new().expect("failed to build Jira HTTP client"),
+            );
             let clickup_credentials: Arc<dyn clickup::ClickUpCredentialProvider> =
                 Arc::new(clickup::PersonalTokenProvider::new(
                     store.clone(),
@@ -148,6 +165,7 @@ pub fn run() {
             app.manage(doc_search::engine::Engine::bge(
                 doc_search::engine::resolve_model_dir(app.path().resource_dir().ok()),
             ));
+            app.manage(local_llm::LocalLlm::qwen(&data_dir.join("models")));
             app.manage(AppState {
                 pool,
                 modules: std::sync::RwLock::new(module_state),
@@ -184,6 +202,9 @@ pub fn run() {
                 clickup_generation: std::sync::atomic::AtomicU64::new(0),
                 llm_generation: std::sync::atomic::AtomicU64::new(0),
                 bitbucket,
+                gitlab,
+                google,
+                jira,
             });
 
             // macOS: replace the default app menu with one that OMITS "Close
@@ -292,6 +313,14 @@ pub fn run() {
             commands::reports::clear_llm_config,
             commands::reports::test_llm_connection,
             commands::reports::generate_report,
+            commands::reports::cancel_report,
+            commands::reports::get_llm_presets,
+            commands::reports::get_report_sections,
+            commands::reports::set_report_sections,
+            commands::local_llm::get_local_model_status,
+            commands::local_llm::download_local_model,
+            commands::local_llm::cancel_local_model_download,
+            commands::local_llm::remove_local_model,
             commands::local_tasks::list_local_tree,
             commands::local_tasks::create_local_space,
             commands::local_tasks::rename_local_space,
@@ -338,7 +367,60 @@ pub fn run() {
             commands::bitbucket::set_bitbucket_repo_favorite,
             commands::bitbucket::list_bitbucket_repositories,
             commands::bitbucket::get_bitbucket_pr_detail,
-            commands::bitbucket::get_bitbucket_pr_diff
+            commands::bitbucket::get_bitbucket_pr_diff,
+            commands::gitlab::get_gitlab_status,
+            commands::gitlab::set_gitlab_host,
+            commands::gitlab::sync_gitlab_mrs,
+            commands::gitlab::list_gitlab_mrs,
+            commands::gitlab::set_gitlab_repo_favorite,
+            commands::gitlab::list_gitlab_repositories,
+            commands::gitlab::get_gitlab_mr_detail,
+            commands::gitlab::get_gitlab_mr_diff,
+            commands::google::get_google_status,
+            commands::google::set_google_client,
+            commands::google::google_sign_in,
+            commands::google::cancel_google_sign_in,
+            commands::google::google_sign_out,
+            commands::google::list_google_calendars,
+            commands::google::set_google_calendars,
+            commands::google::sync_google_calendar,
+            commands::google::list_google_events,
+            commands::google_tasks::sync_google_tasks,
+            commands::google_tasks::list_google_tasks,
+            commands::google_tasks::list_google_tasks_calendar,
+            commands::google_tasks::list_google_tasks_unscheduled,
+            commands::google_tasks::list_google_tasks_filter_options,
+            commands::google_tasks::list_google_tasks_statuses,
+            commands::google_tasks::get_google_task_detail,
+            commands::google_tasks::create_google_task,
+            commands::google_tasks::update_google_task,
+            commands::google_tasks::delete_google_task,
+            commands::jira::get_jira_status,
+            commands::jira::set_jira_credentials,
+            commands::jira::clear_jira_credentials,
+            commands::jira::test_jira_connection,
+            commands::jira::list_jira_projects,
+            commands::jira::set_jira_projects,
+            commands::jira::sync_jira,
+            commands::jira::list_jira_tasks,
+            commands::jira::list_jira_calendar,
+            commands::jira::list_jira_unscheduled,
+            commands::jira::list_jira_relations,
+            commands::jira::list_jira_filter_options,
+            commands::jira::list_jira_statuses,
+            commands::jira::list_jira_users,
+            commands::jira::get_jira_me,
+            commands::jira::get_jira_issue_detail,
+            commands::google_drive::list_google_drive_folders,
+            commands::google_drive::add_gdrive_docs_source,
+            commands::google_drive::get_gdrive_doc_link,
+            commands::google_chat::sync_google_chat,
+            commands::google_chat::get_google_chat_catchup,
+            commands::google_chat::get_google_chat_messages,
+            commands::google_chat::google_chat_open_link,
+            commands::gmail::sync_gmail,
+            commands::gmail::list_gmail_inbox,
+            commands::gmail::gmail_open_link
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

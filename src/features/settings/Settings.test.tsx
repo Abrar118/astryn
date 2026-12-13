@@ -25,7 +25,11 @@ const cmd = vi.hoisted(() => ({
   removeDocsSource: vi.fn().mockResolvedValue(undefined),
   setGithubToken: vi.fn().mockResolvedValue(undefined),
   getClickupStatus: vi.fn().mockResolvedValue({ state: "not_configured" }),
+  getGoogleStatus: vi.fn().mockResolvedValue({ state: "not_configured", clientId: null, hasClientSecret: false, email: null, scopes: [], reconnect: [] }),
+  listGoogleCalendars: vi.fn().mockResolvedValue({ calendars: [], lastSyncedAt: null }),
   getBitbucketStatus: vi.fn().mockResolvedValue({ state: "not_configured" }),
+  getJiraStatus: vi.fn().mockResolvedValue({ state: "not_configured", name: null, site: null, email: null, projectKeys: [] }),
+  getGitlabStatus: vi.fn().mockResolvedValue({ state: "not_configured", problem: "glab_missing", host: null, hosts: [] }),
   setClickupToken: vi.fn().mockResolvedValue(undefined),
   clearClickupToken: vi.fn(),
   testClickupConnection: vi.fn(),
@@ -41,7 +45,13 @@ const cmd = vi.hoisted(() => ({
   clearSlackToken: vi.fn(),
   testSlackConnection: vi.fn(),
   getLlmConfig: vi.fn().mockResolvedValue(null),
-  setLlmConfig: vi.fn().mockResolvedValue({ baseUrl: "http://localhost:11434", model: "phi4", hasApiKey: false }),
+  setLlmConfig: vi.fn().mockResolvedValue({ provider: "ollama", baseUrl: "http://localhost:11434", model: "phi4", hasApiKey: false }),
+  getLlmPresets: vi.fn().mockResolvedValue([
+    { id: "ollama", label: "Ollama (local)", baseUrl: "http://localhost:11434", defaultModel: "llama3.2", needsKey: false, onDevice: false },
+    { id: "glm", label: "Zhipu GLM", baseUrl: "https://open.bigmodel.cn/api/paas/v4/", defaultModel: "glm-4.5-flash", needsKey: true, onDevice: false },
+    { id: "custom", label: "Custom (OpenAI-compatible)", baseUrl: "", defaultModel: "", needsKey: false, onDevice: false },
+  ]),
+  getLocalModelStatus: vi.fn().mockResolvedValue({ model: "m", present: false, downloading: false, totalBytes: 1117320736, partialBytes: 0 }),
   clearLlmConfig: vi.fn(),
   testLlmConnection: vi.fn(),
   syncIssues: vi.fn(), errorText: (e: unknown) => String(e),
@@ -268,9 +278,10 @@ describe("Settings AI section", () => {
     });
     const keyInput = screen.getByLabelText(/api key \(optional\)/i) as HTMLInputElement;
     fireEvent.change(keyInput, { target: { value: "sk-secret" } });
-    fireEvent.click(screen.getByRole("button", { name: /save endpoint/i }));
+    fireEvent.click(screen.getByRole("button", { name: /save provider/i }));
     await waitFor(() =>
       expect(cmd.setLlmConfig).toHaveBeenCalledWith(
+        "ollama",
         "http://localhost:11434",
         "phi4-mini-reasoning:latest",
         "sk-secret",
@@ -286,9 +297,30 @@ describe("Settings AI section", () => {
       target: { value: "http://localhost:11434" },
     });
     fireEvent.change(screen.getByLabelText(/^model$/i), { target: { value: "phi4" } });
-    fireEvent.click(screen.getByRole("button", { name: /save endpoint/i }));
+    fireEvent.click(screen.getByRole("button", { name: /save provider/i }));
     await waitFor(() =>
-      expect(cmd.setLlmConfig).toHaveBeenCalledWith("http://localhost:11434", "phi4", null)
+      expect(cmd.setLlmConfig).toHaveBeenCalledWith("ollama", "http://localhost:11434", "phi4", null)
+    );
+  });
+
+  it("fills the URL and a default model from a preset, and saves them with its id", async () => {
+    renderAt("AI");
+    const provider = await screen.findByLabelText("Provider");
+    await screen.findByRole("option", { name: "Zhipu GLM" });
+    fireEvent.change(provider, { target: { value: "glm" } });
+    expect((screen.getByLabelText(/ai endpoint/i) as HTMLInputElement).value).toBe(
+      "https://open.bigmodel.cn/api/paas/v4/",
+    );
+    expect((screen.getByLabelText(/^model$/i) as HTMLInputElement).value).toBe("glm-4.5-flash");
+    fireEvent.change(screen.getByLabelText(/^api key$/i), { target: { value: "k" } });
+    fireEvent.click(screen.getByRole("button", { name: /save provider/i }));
+    await waitFor(() =>
+      expect(cmd.setLlmConfig).toHaveBeenCalledWith(
+        "glm",
+        "https://open.bigmodel.cn/api/paas/v4/",
+        "glm-4.5-flash",
+        "k",
+      )
     );
   });
 });

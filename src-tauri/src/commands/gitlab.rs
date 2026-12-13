@@ -1,0 +1,846 @@
+//! GitLab merge-request commands, read through the `glab` CLI. Payload shapes
+//! are the provider-neutral ones the GitHub PR workspace already uses, so the
+//! same UI renders them. No credential is stored or returned: `glab` owns auth.
+
+use std::collections::HashSet;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use tauri::State;
+
+use super::github::{BucketSyncResult, PrDashboard};
+use super::{AppState, CmdError};
+use crate::code_host::{parse_project_path, ParsedPr, PrDetail, PrDiff, RepositoryCatalog};
+use crate::db::code_host::{self as ch, GITLAB};
+use crate::db::gitlab as gdb;
+use crate::gitlab::cli::valid_host;
+use crate::gitlab::mr_detail::{
+    detail_paths, head_pipeline_id, jobs_path, parse_mr_detail, DetailPages, DetailPaths,
+};
+use crate::gitlab::mr_diff::{build_diff, diffs_path, parse_diff_page, DIFF_MAX_PAGES};
+use crate::gitlab::mrs::{
+    mine_path, parse_mr_page, parse_viewer, repo_mrs_path, review_requests_path, MR_MAX_PAGES,
+    PER_SCOPE_CAP, VIEWER_PATH,
+};
+use crate::gitlab::repositories::{catalog_path, parse_catalog_page, CATALOG_MAX_PAGES};
+use crate::gitlab::{page_items, str_at, GitlabError, GlabCli, PAGE_LEN};
+
+impl From<GitlabError> for CmdError {
+    fn from(e: GitlabError) -> Self {
+        match e {
+            GitlabError::NotInstalled => CmdError::GlabNotInstalled,
+            GitlabError::NotLoggedIn => CmdError::GlabNotLoggedIn,
+            GitlabError::Network | GitlabError::Server => CmdError::Network,
+            GitlabError::RateLimited => CmdError::RateLimited,
+            GitlabError::Api | GitlabError::Malformed => CmdError::GitlabApi,
+        }
+    }
+}
+
+/// Sanitized, user-facing reason a scope failed.
+fn scope_failure_reason(err: &GitlabError) -> &'static str {
+    match err {
+        GitlabError::NotInstalled => "glab isn't installed",
+        GitlabError::NotLoggedIn => "glab isn't logged in",
+        GitlabError::Network => "couldn't reach GitLab",
+        GitlabError::RateLimited => "rate limited",
+        GitlabError::Malformed => "unexpected response from GitLab",
+        GitlabError::Server => "GitLab server error",
+        GitlabError::Api => "GitLab rejected the request",
+    }
+}
+
+/// Why GitLab isn't usable yet, so Settings can say what to do.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum GitlabProblem {
+    GlabMissing,
+    NotLoggedIn,
+}
+
+/// Same `state` vocabulary as the other connections, plus what glab reports:
+/// the host Astryn uses (`None` = glab's default) and every host glab is
+/// logged in to (for the picker).
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum GitlabStatus {
+    NotConfigured {
+        problem: GitlabProblem,
+        host: Option<String>,
+        hosts: Vec<String>,
+    },
+    /// glab is there but GitLab couldn't be reached to confirm the login.
+    Unverified {
+        host: Option<String>,
+        hosts: Vec<String>,
+    },
+    Connected {
+        login: String,
+        host: Option<String>,
+        hosts: Vec<String>,
+    },
+}
+
+pub fn compute_gitlab_status(
+    host: Option<String>,
+    hosts: Vec<String>,
+    user: Result<Value, GitlabError>,
+) -> GitlabStatus {
+    let problem = |problem| GitlabStatus::NotConfigured {
+        problem,
+        host: host.clone(),
+        hosts: hosts.clone(),
+    };
+    match user {
+        Ok(v) => match parse_viewer(&v) {
+            Ok(viewer) => GitlabStatus::Connected {
+                login: viewer.username,
+                host: host.clone(),
+                hosts: hosts.clone(),
+            },
+            Err(_) => GitlabStatus::Unverified { host, hosts },
+        },
+        Err(GitlabError::NotInstalled) => problem(GitlabProblem::GlabMissing),
+        Err(GitlabError::NotLoggedIn) => problem(GitlabProblem::NotLoggedIn),
+        Err(_) => GitlabStatus::Unverified { host, hosts },
+    }
+}
+
+type ApiFuture = Pin<Box<dyn Future<Output = Result<Value, GitlabError>> + Send>>;
+
+/// A fetcher bound to the chosen host: `glab api <path>` as JSON.
+fn api_fetcher(cli: &GlabCli, host: Option<String>) -> impl Fn(String) -> ApiFuture {
+    let cli = cli.clone();
+    move |path| {
+        let (cli, host) = (cli.clone(), host.clone());
+        Box::pin(async move { cli.api(host.as_deref(), &path).await })
+    }
+}
+
+fn changed(generation: &AtomicU64, gen0: u64) -> Result<(), CmdError> {
+    if generation.load(Ordering::SeqCst) == gen0 {
+        Ok(())
+    } else {
+        Err(CmdError::WorkspaceChanged)
+    }
+}
+
+/// Follow a paged MR listing to the cap, deduping by id. `truncated` means more
+/// may exist than were kept.
+async fn fetch_mrs<F, Fut>(
+    path_for: impl Fn(usize) -> String,
+    fetch: &F,
+    cap: usize,
+) -> Result<(Vec<ParsedPr>, bool), GitlabError>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Value, GitlabError>>,
+{
+    let mut acc = Vec::new();
+    let mut seen = HashSet::new();
+    for page_no in 1..=MR_MAX_PAGES {
+        let page = fetch(path_for(page_no)).await?;
+        let len = page_items(&page)?.len();
+        for mr in parse_mr_page(&page)? {
+            if seen.insert(mr.id.clone()) {
+                acc.push(mr);
+            }
+        }
+        if acc.len() >= cap {
+            let truncated = acc.len() > cap || len == PAGE_LEN;
+            acc.truncate(cap);
+            return Ok((acc, truncated));
+        }
+        if len < PAGE_LEN {
+            return Ok((acc, false));
+        }
+    }
+    Ok((acc, true))
+}
+
+fn outcome(bucket: &str, result: Result<bool, &GitlabError>) -> BucketSyncResult {
+    BucketSyncResult {
+        bucket: bucket.to_string(),
+        ok: result.is_ok(),
+        truncated: *result.as_ref().unwrap_or(&false),
+        reason: result.err().map(|e| scope_failure_reason(e).to_string()),
+    }
+}
+
+pub async fn sync_gitlab_mrs_logic<F, Fut>(
+    pool: &SqlitePool,
+    generation: &AtomicU64,
+    now: String,
+    fetch: F,
+) -> Result<Vec<BucketSyncResult>, CmdError>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Value, GitlabError>>,
+{
+    let gen0 = generation.load(Ordering::SeqCst);
+    let viewer = parse_viewer(&fetch(VIEWER_PATH.into()).await?)?;
+    changed(generation, gen0)?;
+    let db = |_| CmdError::Internal;
+
+    let mut results = Vec::new();
+
+    match fetch_mrs(mine_path, &fetch, PER_SCOPE_CAP).await {
+        Ok((mrs, truncated)) => {
+            changed(generation, gen0)?;
+            ch::replace_scope(pool, GITLAB, "mine", &mrs, &now, truncated)
+                .await
+                .map_err(db)?;
+            results.push(outcome("mine", Ok(truncated)));
+        }
+        Err(e) => results.push(outcome("mine", Err(&e))),
+    }
+
+    // GitLab can list review requests across every project, so this scope needs
+    // no favorites (unlike Bitbucket).
+    match fetch_mrs(|p| review_requests_path(&viewer, p), &fetch, PER_SCOPE_CAP).await {
+        Ok((mut mrs, truncated)) => {
+            mrs.retain(|m| {
+                !m.author_login
+                    .as_deref()
+                    .is_some_and(|a| a.eq_ignore_ascii_case(&viewer.username))
+            });
+            changed(generation, gen0)?;
+            ch::replace_scope(pool, GITLAB, "needs_review", &mrs, &now, truncated)
+                .await
+                .map_err(db)?;
+            results.push(outcome("needs_review", Ok(truncated)));
+        }
+        Err(e) => results.push(outcome("needs_review", Err(&e))),
+    }
+
+    let favorites = ch::load_favorites(pool, GITLAB).await.map_err(db)?;
+    for favorite in &favorites {
+        let Some(repo) = parse_project_path(favorite) else {
+            continue;
+        };
+        match fetch_mrs(|p| repo_mrs_path(&repo, p), &fetch, PER_SCOPE_CAP).await {
+            Ok((mrs, truncated)) => {
+                changed(generation, gen0)?;
+                ch::replace_scope(pool, GITLAB, &repo.scope, &mrs, &now, truncated)
+                    .await
+                    .map_err(db)?;
+                results.push(outcome(&repo.scope, Ok(truncated)));
+            }
+            Err(e) => results.push(outcome(&repo.scope, Err(&e))),
+        }
+    }
+    Ok(results)
+}
+
+pub async fn list_gitlab_mrs_logic(
+    pool: &SqlitePool,
+    include_tracker: bool,
+) -> Result<PrDashboard, CmdError> {
+    let db = |_| CmdError::Internal;
+    Ok(PrDashboard {
+        prs: ch::list_rows(pool, GITLAB, include_tracker)
+            .await
+            .map_err(db)?,
+        meta: ch::load_meta(pool, GITLAB).await.map_err(db)?,
+        favorite_repos: ch::load_favorites(pool, GITLAB).await.map_err(db)?,
+    })
+}
+
+pub async fn set_gitlab_repo_favorite_logic(
+    pool: &SqlitePool,
+    repo: String,
+    favorite: bool,
+) -> Result<Vec<String>, CmdError> {
+    let repo = parse_project_path(&repo).ok_or(CmdError::InvalidInput)?;
+    ch::set_favorite(pool, GITLAB, &repo, favorite)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+pub async fn list_gitlab_repositories_logic<F, Fut>(
+    generation: &AtomicU64,
+    fetch: F,
+) -> Result<RepositoryCatalog, CmdError>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Value, GitlabError>>,
+{
+    let gen0 = generation.load(Ordering::SeqCst);
+    let mut repositories = Vec::new();
+    let mut seen = HashSet::new();
+    let mut truncated = false;
+    for page_no in 1..=CATALOG_MAX_PAGES {
+        let page = fetch(catalog_path(page_no)).await?;
+        changed(generation, gen0)?;
+        let len = page_items(&page)?.len();
+        for name in parse_catalog_page(&page)? {
+            if seen.insert(name.to_ascii_lowercase()) {
+                repositories.push(name);
+            }
+        }
+        if len < PAGE_LEN {
+            break;
+        }
+        truncated = page_no == CATALOG_MAX_PAGES;
+    }
+    repositories.sort_by(|a, b| {
+        a.to_ascii_lowercase()
+            .cmp(&b.to_ascii_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+    Ok(RepositoryCatalog {
+        repositories,
+        truncated,
+    })
+}
+
+pub async fn get_gitlab_mr_detail_logic<F, Fut>(
+    generation: &AtomicU64,
+    repo: String,
+    number: i64,
+    fetch: F,
+) -> Result<PrDetail, CmdError>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Value, GitlabError>>,
+{
+    let repo = parse_project_path(&repo).ok_or(CmdError::InvalidInput)?;
+    let DetailPaths {
+        mr: mr_path,
+        notes,
+        commits,
+        diffs,
+        approvals: approvals_path,
+    } = detail_paths(&repo, number).map_err(|_| CmdError::InvalidInput)?;
+    let gen0 = generation.load(Ordering::SeqCst);
+    let mr = fetch(mr_path).await?;
+    let jobs = async {
+        match head_pipeline_id(&mr) {
+            Some(id) => fetch(jobs_path(&repo, id)).await,
+            None => Ok(json!([])),
+        }
+    };
+    // Approvals may be unavailable on a given instance or plan; that must not
+    // hide the rest of the detail.
+    let approvals = async {
+        match fetch(approvals_path).await {
+            Err(GitlabError::Api) => Ok(json!({})),
+            other => other,
+        }
+    };
+    let (notes, commits, diffs, approvals, jobs) =
+        tokio::try_join!(fetch(notes), fetch(commits), fetch(diffs), approvals, jobs)?;
+    changed(generation, gen0)?;
+    Ok(parse_mr_detail(&DetailPages {
+        mr,
+        notes,
+        commits,
+        diffs,
+        approvals,
+        jobs,
+    })?)
+}
+
+pub async fn get_gitlab_mr_diff_logic<F, Fut>(
+    generation: &AtomicU64,
+    repo: String,
+    number: i64,
+    fetch: F,
+) -> Result<PrDiff, CmdError>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Value, GitlabError>>,
+{
+    let repo = parse_project_path(&repo).ok_or(CmdError::InvalidInput)?;
+    let first_path = diffs_path(&repo, number, 1).map_err(|_| CmdError::InvalidInput)?;
+    let mr_path = detail_paths(&repo, number)
+        .map_err(|_| CmdError::InvalidInput)?
+        .mr;
+    let gen0 = generation.load(Ordering::SeqCst);
+    // The MR supplies the page URL each file links to.
+    let (mr, mut page) = tokio::try_join!(fetch(mr_path), fetch(first_path))?;
+    let web_url = str_at(&mr, "web_url").ok_or(GitlabError::Malformed)?;
+    let mut files = Vec::new();
+    let mut truncated = false;
+    for page_no in 1..=DIFF_MAX_PAGES {
+        let len = page_items(&page)?.len();
+        files.extend(parse_diff_page(&page, &web_url)?);
+        if len < PAGE_LEN {
+            break;
+        }
+        if page_no == DIFF_MAX_PAGES {
+            truncated = true;
+            break;
+        }
+        page = fetch(diffs_path(&repo, number, page_no + 1)?).await?;
+    }
+    changed(generation, gen0)?;
+    Ok(build_diff(&repo, number, files, truncated))
+}
+
+/// Pick the host Astryn talks to (`None`/blank = glab's own default). The cache
+/// holds one instance's data, so a change resets it first.
+pub async fn set_gitlab_host_logic(
+    pool: &SqlitePool,
+    generation: &AtomicU64,
+    host: Option<String>,
+) -> Result<(), CmdError> {
+    let host = host.map(|h| h.trim().to_string()).filter(|h| !h.is_empty());
+    if host.as_deref().is_some_and(|h| !valid_host(h)) {
+        return Err(CmdError::InvalidInput);
+    }
+    gdb::switch_host(pool, host.as_deref())
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    generation.fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
+fn now_iso() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
+}
+
+async fn chosen_host(pool: &SqlitePool) -> Result<Option<String>, CmdError> {
+    gdb::load_host(pool).await.map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn get_gitlab_status(state: State<'_, AppState>) -> Result<GitlabStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Gitlab)?;
+    let cli = &state.gitlab.cli;
+    let host = chosen_host(&state.pool).await?;
+    let (user, hosts) = tokio::join!(cli.api(host.as_deref(), VIEWER_PATH), cli.auth_hosts());
+    Ok(compute_gitlab_status(host, hosts, user))
+}
+
+#[tauri::command]
+pub async fn set_gitlab_host(
+    state: State<'_, AppState>,
+    host: Option<String>,
+) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Gitlab)?;
+    let gl = &state.gitlab;
+    let _g = gl.lock.lock().await;
+    set_gitlab_host_logic(&state.pool, &gl.generation, host).await
+}
+
+#[tauri::command]
+pub async fn sync_gitlab_mrs(
+    state: State<'_, AppState>,
+) -> Result<Vec<BucketSyncResult>, CmdError> {
+    state.require(crate::modules::ModuleId::Gitlab)?;
+    let gl = &state.gitlab;
+    let _g = gl.lock.lock().await;
+    let host = chosen_host(&state.pool).await?;
+    sync_gitlab_mrs_logic(
+        &state.pool,
+        &gl.generation,
+        now_iso(),
+        api_fetcher(&gl.cli, host),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn list_gitlab_mrs(state: State<'_, AppState>) -> Result<PrDashboard, CmdError> {
+    state.require(crate::modules::ModuleId::Gitlab)?;
+    let include_tracker = state.capability(crate::modules::Capability::Tracker);
+    list_gitlab_mrs_logic(&state.pool, include_tracker).await
+}
+
+#[tauri::command]
+pub async fn set_gitlab_repo_favorite(
+    state: State<'_, AppState>,
+    repo: String,
+    favorite: bool,
+) -> Result<Vec<String>, CmdError> {
+    state.require(crate::modules::ModuleId::Gitlab)?;
+    let _g = state.gitlab.lock.lock().await;
+    set_gitlab_repo_favorite_logic(&state.pool, repo, favorite).await
+}
+
+#[tauri::command]
+pub async fn list_gitlab_repositories(
+    state: State<'_, AppState>,
+) -> Result<RepositoryCatalog, CmdError> {
+    state.require(crate::modules::ModuleId::Gitlab)?;
+    let gl = &state.gitlab;
+    let host = chosen_host(&state.pool).await?;
+    list_gitlab_repositories_logic(&gl.generation, api_fetcher(&gl.cli, host)).await
+}
+
+#[tauri::command]
+pub async fn get_gitlab_mr_detail(
+    state: State<'_, AppState>,
+    repo: String,
+    number: i64,
+) -> Result<PrDetail, CmdError> {
+    state.require(crate::modules::ModuleId::Gitlab)?;
+    let gl = &state.gitlab;
+    let host = chosen_host(&state.pool).await?;
+    get_gitlab_mr_detail_logic(&gl.generation, repo, number, api_fetcher(&gl.cli, host)).await
+}
+
+#[tauri::command]
+pub async fn get_gitlab_mr_diff(
+    state: State<'_, AppState>,
+    repo: String,
+    number: i64,
+) -> Result<PrDiff, CmdError> {
+    state.require(crate::modules::ModuleId::Gitlab)?;
+    let gl = &state.gitlab;
+    let host = chosen_host(&state.pool).await?;
+    get_gitlab_mr_diff_logic(&gl.generation, repo, number, api_fetcher(&gl.cli, host)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gitlab::mrs::tests::{mr_json, user};
+
+    async fn pool() -> (tempfile::TempDir, SqlitePool) {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::db::init_pool(&dir.path().join("astryn/t.db"))
+            .await
+            .unwrap();
+        (dir, pool)
+    }
+
+    fn reviewer_me(mut mr: Value) -> Value {
+        mr["reviewers"] = json!([user("me")]);
+        mr
+    }
+
+    /// A fake GitLab: the viewer, one authored MR, a review request (plus one the
+    /// viewer authored), and one favorite project with an MR.
+    fn fake_api(path: &str) -> Result<Value, GitlabError> {
+        if path == "user" {
+            return Ok(user("me"));
+        }
+        if path.starts_with("merge_requests?scope=created_by_me") {
+            return Ok(json!([mr_json(1, "acme/web")]));
+        }
+        if path.starts_with("merge_requests?scope=all&reviewer_username=me&") {
+            let mut own = reviewer_me(mr_json(3, "acme/web"));
+            own["author"] = user("me");
+            return Ok(json!([reviewer_me(mr_json(2, "acme/platform/api")), own]));
+        }
+        if path.starts_with("projects/acme%2Fplatform%2Fapi/merge_requests?") {
+            return Ok(json!([
+                reviewer_me(mr_json(2, "acme/platform/api")),
+                mr_json(4, "acme/platform/api")
+            ]));
+        }
+        Err(GitlabError::Api)
+    }
+
+    async fn run_sync(
+        pool: &SqlitePool,
+        api: impl Fn(&str) -> Result<Value, GitlabError>,
+    ) -> Vec<BucketSyncResult> {
+        let generation = AtomicU64::new(0);
+        sync_gitlab_mrs_logic(pool, &generation, "now".into(), |p: String| {
+            let r = api(&p);
+            async move { r }
+        })
+        .await
+        .unwrap()
+    }
+
+    fn ids_in(rows: &[ch::PrRow], bucket: &str) -> Vec<String> {
+        rows.iter()
+            .filter(|r| r.bucket == bucket)
+            .map(|r| r.id.clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn sync_fills_mine_review_requests_and_favorites() {
+        let (_d, pool) = pool().await;
+        set_gitlab_repo_favorite_logic(&pool, "acme/platform/api".into(), true)
+            .await
+            .unwrap();
+        let results = run_sync(&pool, fake_api).await;
+        assert!(results.iter().all(|r| r.ok), "{results:?}");
+        let buckets: Vec<_> = results.iter().map(|r| r.bucket.as_str()).collect();
+        assert_eq!(buckets, ["mine", "needs_review", "repo:acme/platform/api"]);
+
+        let dash = list_gitlab_mrs_logic(&pool, false).await.unwrap();
+        assert_eq!(ids_in(&dash.prs, "mine"), ["acme/web#1"]);
+        // The viewer's own MR is not a review request.
+        assert_eq!(ids_in(&dash.prs, "needs_review"), ["acme/platform/api#2"]);
+        assert_eq!(
+            dash.prs
+                .iter()
+                .filter(|r| r.bucket.starts_with("repo:"))
+                .count(),
+            2
+        );
+        assert_eq!(dash.favorite_repos, ["acme/platform/api"]);
+        assert_eq!(dash.meta.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn one_failing_scope_keeps_its_cache_and_names_the_reason() {
+        let (_d, pool) = pool().await;
+        run_sync(&pool, fake_api).await;
+        let results = run_sync(&pool, |p| {
+            if p.starts_with("merge_requests?scope=all") {
+                Err(GitlabError::NotLoggedIn)
+            } else {
+                fake_api(p)
+            }
+        })
+        .await;
+        let review = results.iter().find(|r| r.bucket == "needs_review").unwrap();
+        assert!(!review.ok);
+        assert_eq!(review.reason.as_deref(), Some("glab isn't logged in"));
+        assert!(results.iter().find(|r| r.bucket == "mine").unwrap().ok);
+        // The previous needs_review rows survive the failed refresh.
+        let dash = list_gitlab_mrs_logic(&pool, false).await.unwrap();
+        assert_eq!(ids_in(&dash.prs, "needs_review"), ["acme/platform/api#2"]);
+    }
+
+    #[tokio::test]
+    async fn a_failing_viewer_call_fails_the_sync_with_a_sanitized_error() {
+        let (_d, pool) = pool().await;
+        let generation = AtomicU64::new(0);
+        let err = sync_gitlab_mrs_logic(&pool, &generation, "now".into(), |_p: String| async {
+            Err(GitlabError::NotInstalled)
+        })
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CmdError::GlabNotInstalled));
+        assert_eq!(
+            CmdError::from(GitlabError::NotLoggedIn).to_string(),
+            "glab isn't logged in. Run `glab auth login`."
+        );
+    }
+
+    #[tokio::test]
+    async fn listing_is_capped_and_bounded() {
+        // A server that never runs dry: every page is full of new MRs.
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fetch = |_p: String| {
+            let n = calls.fetch_add(1, Ordering::SeqCst);
+            let page: Vec<Value> = (0..PAGE_LEN as i64)
+                .map(|i| mr_json(n as i64 * 1000 + i + 1, "a/b"))
+                .collect();
+            async move { Ok(Value::Array(page)) }
+        };
+        let (mrs, truncated) = fetch_mrs(mine_path, &fetch, PER_SCOPE_CAP).await.unwrap();
+        assert_eq!(mrs.len(), PER_SCOPE_CAP);
+        assert!(truncated);
+        assert_eq!(calls.load(Ordering::SeqCst), PER_SCOPE_CAP / PAGE_LEN);
+
+        // A short first page ends the listing without truncation.
+        let short = |_p: String| async { Ok(json!([mr_json(1, "a/b")])) };
+        let (mrs, truncated) = fetch_mrs(mine_path, &short, PER_SCOPE_CAP).await.unwrap();
+        assert_eq!((mrs.len(), truncated), (1, false));
+    }
+
+    #[tokio::test]
+    async fn favorites_validate_nested_project_paths() {
+        let (_d, pool) = pool().await;
+        assert!(set_gitlab_repo_favorite_logic(&pool, "a/../b".into(), true)
+            .await
+            .is_err());
+        assert!(set_gitlab_repo_favorite_logic(&pool, "solo".into(), true)
+            .await
+            .is_err());
+        assert_eq!(
+            set_gitlab_repo_favorite_logic(&pool, "g/s/p".into(), true)
+                .await
+                .unwrap(),
+            ["g/s/p"]
+        );
+    }
+
+    #[tokio::test]
+    async fn repository_catalog_dedupes_sorts_and_flags_the_page_budget() {
+        let generation = AtomicU64::new(0);
+        let page = |_p: String| async {
+            Ok(json!([
+                { "path_with_namespace": "zed/api" },
+                { "path_with_namespace": "Acme/platform/web" },
+                { "path_with_namespace": "acme/platform/web" }
+            ]))
+        };
+        let cat = list_gitlab_repositories_logic(&generation, page)
+            .await
+            .unwrap();
+        assert_eq!(cat.repositories, ["Acme/platform/web", "zed/api"]);
+        assert!(!cat.truncated);
+
+        let full = |_p: String| async {
+            let items: Vec<Value> = (0..PAGE_LEN)
+                .map(|i| json!({ "path_with_namespace": format!("g/p{i}") }))
+                .collect();
+            Ok(Value::Array(items))
+        };
+        let cat = list_gitlab_repositories_logic(&generation, full)
+            .await
+            .unwrap();
+        assert!(cat.truncated);
+    }
+
+    fn detail_api(path: &str) -> Result<Value, GitlabError> {
+        let base = "projects/acme%2Fplatform%2Fapi/merge_requests/7";
+        let mut mr = mr_json(7, "acme/platform/api");
+        mr["head_pipeline"] = json!({ "id": 55, "status": "success" });
+        match path {
+            p if p == base => Ok(mr),
+            p if p.starts_with(&format!("{base}/notes")) => Ok(json!([])),
+            p if p.starts_with(&format!("{base}/commits")) => Ok(json!([])),
+            p if p.starts_with(&format!("{base}/diffs")) => Ok(json!([
+                { "old_path": "a", "new_path": "a", "diff": "@@ -1 +1 @@\n-x\n+y\n" }
+            ])),
+            p if p == format!("{base}/approvals") => Err(GitlabError::Api),
+            p if p.starts_with("projects/acme%2Fplatform%2Fapi/pipelines/55/jobs") => {
+                Ok(json!([{ "name": "test", "status": "success" }]))
+            }
+            _ => Err(GitlabError::Malformed),
+        }
+    }
+
+    #[tokio::test]
+    async fn detail_and_diff_read_through_encoded_project_paths() {
+        let generation = AtomicU64::new(0);
+        let fetch = |p: String| {
+            let r = detail_api(&p);
+            async move { r }
+        };
+        let detail = get_gitlab_mr_detail_logic(&generation, "acme/platform/api".into(), 7, fetch)
+            .await
+            .unwrap();
+        // Approvals failing with an API error degrades, it doesn't fail the view.
+        assert!(detail.reviews.is_empty());
+        assert_eq!(detail.checks.len(), 1);
+        assert_eq!(detail.files.len(), 1);
+
+        let diff = get_gitlab_mr_diff_logic(&generation, "acme/platform/api".into(), 7, fetch)
+            .await
+            .unwrap();
+        assert_eq!((diff.total_files, diff.truncated), (1, false));
+        assert_eq!(
+            diff.files[0].blob_url.as_deref(),
+            Some("https://gitlab.com/acme/platform/api/-/merge_requests/7/diffs")
+        );
+
+        for bad in ["../x", "solo", "a/b c"] {
+            assert!(matches!(
+                get_gitlab_mr_detail_logic(&generation, bad.into(), 7, fetch).await,
+                Err(CmdError::InvalidInput)
+            ));
+        }
+        assert!(matches!(
+            get_gitlab_mr_diff_logic(&generation, "a/b".into(), 0, fetch).await,
+            Err(CmdError::InvalidInput)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_late_result_after_a_wipe_is_dropped() {
+        let generation = AtomicU64::new(0);
+        let fetch = |p: String| {
+            generation.fetch_add(1, Ordering::SeqCst); // the module is wiped mid-flight
+            let r = detail_api(&p);
+            async move { r }
+        };
+        assert!(matches!(
+            get_gitlab_mr_detail_logic(&generation, "acme/platform/api".into(), 7, fetch).await,
+            Err(CmdError::WorkspaceChanged)
+        ));
+    }
+
+    #[test]
+    fn status_distinguishes_missing_glab_logged_out_offline_and_connected() {
+        let hosts = vec!["gitlab.com".to_string(), "git.example.com".to_string()];
+        let status = |u| compute_gitlab_status(Some("git.example.com".into()), hosts.clone(), u);
+        assert_eq!(
+            status(Ok(user("me"))),
+            GitlabStatus::Connected {
+                login: "me".into(),
+                host: Some("git.example.com".into()),
+                hosts: hosts.clone()
+            }
+        );
+        assert!(matches!(
+            status(Err(GitlabError::NotInstalled)),
+            GitlabStatus::NotConfigured {
+                problem: GitlabProblem::GlabMissing,
+                ..
+            }
+        ));
+        assert!(matches!(
+            status(Err(GitlabError::NotLoggedIn)),
+            GitlabStatus::NotConfigured {
+                problem: GitlabProblem::NotLoggedIn,
+                ..
+            }
+        ));
+        assert!(matches!(
+            status(Err(GitlabError::Network)),
+            GitlabStatus::Unverified { .. }
+        ));
+        assert!(matches!(
+            status(Ok(json!({}))),
+            GitlabStatus::Unverified { .. }
+        ));
+
+        let wire = serde_json::to_value(compute_gitlab_status(
+            None,
+            vec![],
+            Err(GitlabError::NotInstalled),
+        ))
+        .unwrap();
+        assert_eq!(
+            wire,
+            json!({ "state": "not_configured", "problem": "glab_missing", "host": null, "hosts": [] })
+        );
+    }
+
+    #[tokio::test]
+    async fn choosing_a_host_validates_resets_the_cache_and_bumps_the_generation() {
+        let (_d, pool) = pool().await;
+        let generation = AtomicU64::new(0);
+        run_sync(&pool, fake_api).await;
+        for bad in ["--hostname", "a b", "x/y"] {
+            assert!(matches!(
+                set_gitlab_host_logic(&pool, &generation, Some(bad.into())).await,
+                Err(CmdError::InvalidInput)
+            ));
+        }
+        assert_eq!(generation.load(Ordering::SeqCst), 0);
+        assert!(!list_gitlab_mrs_logic(&pool, false)
+            .await
+            .unwrap()
+            .prs
+            .is_empty());
+
+        set_gitlab_host_logic(&pool, &generation, Some(" git.example.com ".into()))
+            .await
+            .unwrap();
+        assert_eq!(generation.load(Ordering::SeqCst), 1);
+        assert!(list_gitlab_mrs_logic(&pool, false)
+            .await
+            .unwrap()
+            .prs
+            .is_empty());
+        assert_eq!(
+            chosen_host(&pool).await.unwrap().as_deref(),
+            Some("git.example.com")
+        );
+
+        set_gitlab_host_logic(&pool, &generation, Some("  ".into()))
+            .await
+            .unwrap();
+        assert_eq!(chosen_host(&pool).await.unwrap(), None);
+    }
+}

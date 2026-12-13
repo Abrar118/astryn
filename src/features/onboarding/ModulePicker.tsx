@@ -6,8 +6,8 @@ import { setDisabledScreens, setEnabledModules, type ModuleId, type ScreenId } f
 import {
   CAPABILITY_PROVIDERS,
   MODULES_KEY,
-  MODULE_COPY,
-  MODULE_MANIFEST,
+  MODULES,
+  MODULE_IDS,
   SWITCHABLE_SCREENS,
   VIEW_META,
   ownerActive,
@@ -16,10 +16,9 @@ import {
 } from "@/lib/modules";
 import { Button } from "@/components/ui/button";
 
-const IDS = Object.keys(MODULE_MANIFEST) as ModuleId[];
 const GROUPS: { title: string; ids: ModuleId[] }[] = [
-  { title: "Integrations", ids: IDS.filter((i) => MODULE_MANIFEST[i].kind === "provider") },
-  { title: "Features", ids: IDS.filter((i) => MODULE_MANIFEST[i].kind === "feature") },
+  { title: "Integrations", ids: MODULE_IDS.filter((i) => MODULES[i].kind === "provider") },
+  { title: "Features", ids: MODULE_IDS.filter((i) => MODULES[i].kind === "feature") },
 ];
 
 export function ModulePicker() {
@@ -53,7 +52,7 @@ export function ModulePicker() {
       await setDisabledScreens(
         SWITCHABLE_SCREENS.filter((s) => screensOff.has(s) && ownerActive(VIEW_META[s].module, (m) => selected.has(m))),
       );
-      const view = await setEnabledModules(IDS.filter((i) => selected.has(i)));
+      const view = await setEnabledModules(MODULE_IDS.filter((i) => selected.has(i)));
       qc.setQueryData(MODULES_KEY, view);
       await qc.invalidateQueries({ queryKey: MODULES_KEY });
     } catch {
@@ -80,12 +79,17 @@ export function ModulePicker() {
                 const on = selected.has(id);
                 const missing = on ? previewMissing(id, selected) : [];
                 const screens = on ? SWITCHABLE_SCREENS.filter((s) => screenListedUnder(s, id)) : [];
-                const { name, description } = MODULE_COPY[id];
+                const { name, description, icon: ModuleIcon } = MODULES[id];
                 return (
                   <li key={id} className="dash-zone">
                     <label className="flex cursor-pointer items-center gap-4 px-4 py-3.5 transition-colors hover:bg-accent/60">
                       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="text-[14px] font-medium">{name}</span>
+                        <span className="flex items-center gap-2 text-[14px] font-medium">
+                          <span aria-hidden className="flex shrink-0 text-muted-foreground">
+                            <ModuleIcon className="size-5" />
+                          </span>
+                          {name}
+                        </span>
                         <span className="text-[13px] text-muted-foreground">{description}</span>
                         {missing.length > 0 && (
                           <span className="mt-1 flex items-center gap-2 text-[12px]">

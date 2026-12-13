@@ -115,7 +115,7 @@ const WORKSPACE_KEYS = [
   ["users", "linear"], ["filter-options", "linear"], ["workflow-states", "linear"],
   ["issue"], ["labels"], ["cycles"], ["me"], ["notifications"],
   // Cross-module joins read the Linear cache too (PR to issue links, Slack issue refs).
-  ["github-prs"], ["slack-catchup"], ["bitbucket-prs"], ["teams-catchup"],
+  ["github-prs"], ["slack-catchup"], ["bitbucket-prs"], ["gitlab-mrs"], ["teams-catchup"],
 ];
 
 /**

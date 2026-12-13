@@ -3,6 +3,7 @@ import { useWorkspace } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
 import { SetupState } from "@/components/SetupState";
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -15,7 +16,7 @@ import {
   DragOverlay,
   KeyboardSensor,
   PointerSensor,
-  closestCorners,
+  pointerWithin,
   useDraggable,
   useDroppable,
   useSensor,
@@ -27,6 +28,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   Box,
   CalendarDays,
+  ChartGantt,
   ChevronDown,
   Gauge,
   GitPullRequest,
@@ -37,11 +39,29 @@ import {
   Milestone,
   RotateCcw,
   SlidersHorizontal,
+  Table2,
 } from "lucide-react";
-import { useFilterOptions, useIssues, useMe, useUsers, useWorkflowStates } from "@/lib/queries";
-import { useUpdateTask } from "@/lib/taskQueries";
+import {
+  useActiveTrackers,
+  useTaskFilterOptions,
+  useTaskStatuses,
+  useTasks,
+  useTaskUsers,
+  useUpdateTask,
+  useViewer,
+} from "@/lib/taskQueries";
+import { ME, TRACKER_ADAPTERS, isReadOnly, positionOf, trackerOf, type TaskPatch, type TrackerId } from "@/lib/tracker";
+import { useLocalTree } from "@/lib/localTaskQueries";
+import { MODULES } from "@/lib/modules";
 import { dhakaDateFromTimestamp, dhakaToday, isOverdue } from "@/lib/dates";
-import type { IssueListItem, IssueFilters, UpdateIssuePatch, WorkflowState } from "@/lib/commands";
+import type { IssueListItem, IssueFilters, LocalSpace, LocalTask, UpdateIssuePatch, WorkflowState } from "@/lib/commands";
+import { assigneeChoices } from "@/features/calendar/FilterBar";
+import { dropPosition, nestTasks } from "./rowOrder";
+import { isClosed } from "@/features/local-tasks/localTaskModel";
+import { QuickAdd } from "@/features/local-tasks/QuickAdd";
+import { SprintDialog } from "@/features/local-tasks/SprintDialog";
+import { TaskSidebar } from "@/features/local-tasks/TaskSidebar";
+import { WorkflowDialog, type WorkflowScope } from "@/features/local-tasks/WorkflowDialog";
 import { Avatar } from "@/components/Avatar";
 import { AssigneeSelect } from "@/components/AssigneeSelect";
 import { useIssueMenu } from "./IssueContextMenu";
@@ -54,6 +74,7 @@ import {
   type DisplayProps,
   type GroupBy,
   type Ordering,
+  type Source,
   type ViewConfig,
   type ViewMode,
 } from "./viewConfig";
@@ -69,18 +90,37 @@ import {
   PRIORITY_COLORS,
   PRIORITY_LABELS,
   PRIORITY_ORDER,
-  STATE_RANK,
+  stateRank,
 } from "./IssueRow";
 import { IndicatorLamp } from "@/components/IndicatorLamp";
 import { StatusIcon } from "../drawer/issueGlyphs";
 import { DisplayOptions, LampToggle, OptionRow, miniSelect } from "./DisplayOptions";
+import { SourceSelect } from "./SourceSelect";
+import { CalendarView } from "./views/CalendarView";
+import { TableView } from "./views/TableView";
+import { TimelineView } from "./views/TimelineView";
+
+/** Layout choices in the Display panel. */
+const LAYOUTS = [
+  ["list", ListIcon, "List"],
+  ["board", LayoutGrid, "Board"],
+  ["table", Table2, "Table"],
+  ["calendar", CalendarDays, "Calendar"],
+  ["timeline", ChartGantt, "Timeline"],
+] as const;
+
+function isTyping(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable;
+}
 
 /** Toolbar filter controls: a quiet outline control on the faceplate. */
 const TOOL_CONTROL =
   "dash-control flex h-7 items-center gap-1.5 rounded-md border border-input bg-transparent px-2 text-[12px] text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60 dark:bg-input/30";
 
-function loadConfig(): ViewConfig {
-  return parseViewConfig(localStorage.getItem(VIEW_KEY));
+function loadConfig(key: string): ViewConfig {
+  return parseViewConfig(localStorage.getItem(key));
 }
 
 // ── Grouping & ordering ──────────────────────────────────────────────────────
@@ -92,19 +132,24 @@ function groupIssues(
   by: GroupBy,
   usersById: Map<string, string>,
   states: WorkflowState[],
+  /** Jira alone: one column per board column, in the board's order (unknown statuses last). */
+  boardOrder = false,
 ): Group[] {
   if (by === "none") return [{ key: "all", label: "All issues", issues, rank: 0 }];
   const map = new Map<string, Group>();
+  const columnOf = new Map<string, string>();
   if (by === "status") {
     for (const state of states) {
-      if (!map.has(state.name)) {
-        map.set(state.name, {
-          key: state.name,
-          label: state.name,
+      const column = boardOrder && state.column ? state.column : state.name;
+      columnOf.set(state.id, column);
+      if (!map.has(column)) {
+        map.set(column, {
+          key: column,
+          label: column,
           color: state.color,
           type: state.type,
           issues: [],
-          rank: STATE_RANK[state.type] ?? 9,
+          rank: boardOrder && state.rank != null ? state.rank : stateRank(state.type, state.name),
         });
       }
     }
@@ -116,11 +161,12 @@ function groupIssues(
     let type: string | undefined;
     let rank: number;
     if (by === "status") {
-      key = i.stateName || i.stateType || "none";
-      label = i.stateName || "No status";
+      const column = boardOrder && i.stateId ? columnOf.get(i.stateId) : undefined;
+      key = column ?? (i.stateName || i.stateType || "none");
+      label = column ?? (i.stateName || "No status");
       color = i.stateColor || undefined;
       type = i.stateType;
-      rank = STATE_RANK[i.stateType] ?? 9;
+      rank = (boardOrder ? 1000 : 0) + stateRank(i.stateType, i.stateName);
     } else if (by === "assignee") {
       key = i.assigneeId ?? "none";
       label = i.assigneeName || (i.assigneeId ? usersById.get(i.assigneeId) ?? "Unknown" : "No assignee");
@@ -232,6 +278,10 @@ function BoardCardView({
   );
 }
 
+/** A Jira sprint's filter id: its number, which the Rust cache stores as the task's cycle number. */
+const jiraSprintKey = (t: IssueListItem): string | null =>
+  trackerOf(t.id) === "jira" && t.cycleNumber != null ? `jr_sprint_${t.cycleNumber}` : null;
+
 const CARD_CLASS = "rounded-lg border border-border bg-card p-3 transition-colors hover:bg-accent";
 
 /** A draggable board card (@dnd-kit). Disabled groupings render it click-only. */
@@ -253,11 +303,24 @@ function BoardCard({
   onContextMenu: (e: ReactMouseEvent) => void;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: issue.id, disabled });
+  const drop = useDroppable({ id: `card:${issue.id}`, disabled });
   return (
     <div
-      ref={setNodeRef}
+      ref={(el) => {
+        setNodeRef(el);
+        drop.setNodeRef(el);
+      }}
       {...attributes}
       {...listeners}
+      // Enter opens the card; Space (the sensor's key) picks it up to move.
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onOpen(issue.id);
+          return;
+        }
+        listeners?.onKeyDown?.(e);
+      }}
       onClick={() => onOpen(issue.id)}
       onContextMenu={onContextMenu}
       style={{ touchAction: "none" }}
@@ -268,6 +331,52 @@ function BoardCard({
       <BoardCardView issue={issue} display={display} avatar={avatar} today={today} />
     </div>
   );
+}
+
+/** A list row that can be dragged to reorder (and dropped on to be placed before). Static when `disabled`. */
+function ReorderRow({
+  id,
+  disabled,
+  onOpen,
+  children,
+}: {
+  id: string;
+  disabled: boolean;
+  onOpen: (id: string) => void;
+  children: ReactNode;
+}) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id, disabled });
+  const drop = useDroppable({ id: `card:${id}`, disabled });
+  if (disabled) return <>{children}</>;
+  return (
+    <div
+      ref={(el) => {
+        setNodeRef(el);
+        drop.setNodeRef(el);
+      }}
+      {...attributes}
+      {...listeners}
+      // Enter opens the row; Space (the sensor's key) picks it up to move.
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onOpen(id);
+          return;
+        }
+        listeners?.onKeyDown?.(e);
+      }}
+      data-drop={(drop.isOver && !isDragging) || undefined}
+      className={`${isDragging ? "opacity-40" : ""} data-[drop]:shadow-[inset_0_2px_0_var(--ring)]`}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** A list group is a drop target too, so a row can be dropped at the end of a group. */
+function ListGroup({ id, children }: { id: string; children: ReactNode }) {
+  const { setNodeRef } = useDroppable({ id });
+  return <div ref={setNodeRef}>{children}</div>;
 }
 
 /** A droppable board column. */
@@ -344,95 +453,201 @@ function Popover({
 
 // ── View ─────────────────────────────────────────────────────────────────────
 
-export function IssuesView() {
+/**
+ * The Issues page. With `lockedSource` it shows only that tracker (the dock's
+ * "Google Tasks" view) and keeps its own saved display config, so it never
+ * overwrites the main page's source.
+ */
+export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) {
+  const storeKey = lockedSource ? `${VIEW_KEY}:${lockedSource}` : VIEW_KEY;
   const linearStatus = useConnectionStatus();
   const { setActiveView } = useWorkspace();
   const today = dhakaToday();
-  const me = useMe();
-  const { data: issues } = useIssues({});
-  const { data: filterOpts } = useFilterOptions();
-  const { data: users } = useUsers();
-  const { data: workflowStates } = useWorkflowStates();
+  const trackers = useActiveTrackers();
+  const viewer = useViewer();
+  const { data: issues } = useTasks({});
+  const { data: filterOpts } = useTaskFilterOptions();
+  const { data: allUsers } = useTaskUsers();
+  const { data: allStates } = useTaskStatuses();
+  const { data: tree } = useLocalTree();
   const update = useUpdateTask();
   const { openMenu } = useIssueMenu();
   const [, setParams] = useSearchParams();
 
   const cfg = useRef<ViewConfig | null>(null);
-  if (!cfg.current) cfg.current = loadConfig();
+  if (!cfg.current) cfg.current = loadConfig(storeKey);
   const [filters, setFilters] = useState<IssueFilters>(cfg.current.filters);
   const [groupBy, setGroupBy] = useState<GroupBy>(cfg.current.groupBy);
   const [viewMode, setViewMode] = useState<ViewMode>(cfg.current.viewMode);
+  const [source, setSource] = useState<Source>(cfg.current.source);
   const [ordering, setOrdering] = useState<Ordering>(cfg.current.ordering);
   const [completed, setCompleted] = useState<Completed>(cfg.current.completed);
   const [showSubIssues, setShowSubIssues] = useState(cfg.current.showSubIssues);
   const [display, setDisplay] = useState<DisplayProps>(cfg.current.display);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // Folded parents in the list: keyed by task id, so sub-tasks start shown.
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
+  const [sprintId, setSprintId] = useState<string | null>(null);
+  const [addSignal, setAddSignal] = useState(0);
+  const [workflow, setWorkflow] = useState<WorkflowScope | null>(null);
+  const [sprintSpace, setSprintSpace] = useState<LocalSpace | null>(null);
   // distance:5 so a plain click opens the drawer instead of starting a drag.
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor),
+    // Space picks up and drops a card or row; Enter stays free to open it.
+    useSensor(KeyboardSensor, { keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space"] } }),
   );
 
-  // Filters persist by raw Linear id, so a workspace switch can leave one
+  // The trackers whose tasks show: one when the saved source is still active, else all of them.
+  const trackerKey = trackers.join();
+  const sourceNow: Source = lockedSource ?? (source !== "all" && trackers.includes(source) ? source : "all");
+  const selected = useMemo(
+    () => (sourceNow === "all" ? trackers : trackers.includes(sourceNow) ? [sourceNow] : []),
+    [sourceNow, trackerKey],
+  );
+  const linearOnly = selected.length === 1 && selected[0] === "linear";
+  const localSelected = selected.includes("local-tasks");
+  // Jira alone: statuses group into the board's own columns, in the board's order.
+  const jiraOnly = selected.length === 1 && selected[0] === "jira";
+  // Google Tasks alone: no assignee, priority or projects, and its lists are the scope.
+  const googleOnly = selected.length === 1 && selected[0] === "google-tasks";
+
+  const users = useMemo(() => (allUsers ?? []).filter((u) => selected.includes(u.tracker)), [allUsers, selected]);
+  const assigneeOptions = useMemo(
+    () => assigneeChoices(users, viewer.viewerIds, viewer.name),
+    [users, viewer.viewerIds, viewer.name],
+  );
+  const teams = useMemo(
+    () => filterOpts?.teams.filter((t) => selected.includes(trackerOf(t.id))),
+    [filterOpts, selected],
+  );
+  const projects = useMemo(
+    () => filterOpts?.projects.filter((p) => selected.includes(trackerOf(p.id))),
+    [filterOpts, selected],
+  );
+  const workflowStates = useMemo(
+    () => (allStates ?? []).filter((state) => selected.includes(trackerOf(state.id))),
+    [allStates, selected],
+  );
+
+  // Filters persist by raw tracker id, so a workspace or source switch can leave one
   // pointing at an entity that no longer exists — which filters the list down to
   // nothing with no visible cause. Drop those once the option lists have loaded.
   useEffect(() => {
-    setFilters((f) => pruneFilters(f, { teams: filterOpts?.teams, projects: filterOpts?.projects, users }));
-  }, [filterOpts, users]);
+    setFilters((f) => pruneFilters(f, { teams, projects, users: users.length ? assigneeOptions : undefined }));
+  }, [teams, projects, users, assigneeOptions]);
 
   // Persist the view config (filters + display options) across reloads/launches.
   useEffect(() => {
     try {
       localStorage.setItem(
-        VIEW_KEY,
-        JSON.stringify({ filters, groupBy, viewMode, ordering, completed, showSubIssues, display }),
+        storeKey,
+        JSON.stringify({ filters, groupBy, viewMode, source, ordering, completed, showSubIssues, display }),
       );
     } catch {
       // Storage unavailable — keep in-memory state only.
     }
-  }, [filters, groupBy, viewMode, ordering, completed, showSubIssues, display]);
+  }, [storeKey, filters, groupBy, viewMode, source, ordering, completed, showSubIssues, display]);
 
-  const usersById = useMemo(() => new Map((users ?? []).map((u) => [u.id, u.name])), [users]);
+  // Local tasks: the sidebar's list is the team filter; a sprint narrows it further.
+  const scopeListId = tree?.lists.some((l) => l.id === filters.teamId) ? filters.teamId ?? null : null;
+  const scopeList = tree?.lists.find((l) => l.id === scopeListId);
+  const sprints = tree?.sprints.filter((s) => s.spaceId === scopeList?.spaceId) ?? [];
+  // Jira sprints ride the cycle fields; they are listed from the tasks themselves, newest first.
+  const jiraSprints = useMemo(() => {
+    const seen = new Map<string, { id: string; name: string; n: number }>();
+    for (const t of issues ?? []) {
+      const key = jiraSprintKey(t);
+      if (!key || !t.cycleName || t.cycleNumber == null) continue;
+      if (filters.teamId && t.teamId !== filters.teamId) continue;
+      seen.set(key, { id: key, name: t.cycleName, n: t.cycleNumber });
+    }
+    return selected.includes("jira") ? [...seen.values()].sort((a, b) => b.n - a.n) : [];
+  }, [issues, selected, filters.teamId]);
+  const sprintOptions = [...sprints.map((s) => ({ id: s.id, name: s.name })), ...jiraSprints];
+  const activeSprint = sprintOptions.some((s) => s.id === sprintId) ? sprintId : null;
+  const addListId = scopeListId ?? tree?.lists[0]?.id ?? null;
+  // Adding is offered only where the tracker that owns the target list can create.
+  const canAdd = localSelected && !!addListId && TRACKER_ADAPTERS[trackerOf(addListId)].capabilities.create;
+  // Google Tasks alone: add to the list being filtered to, else the first list.
+  const googleLists = teams?.filter((t) => trackerOf(t.id) === "google-tasks") ?? [];
+  const addGoogleListId = googleOnly ? googleLists.find((l) => l.id === filters.teamId)?.id ?? googleLists[0]?.id ?? null : null;
+  const canAddGoogle = !!addGoogleListId && TRACKER_ADAPTERS["google-tasks"].capabilities.create;
+  // The list new tasks go to, whichever tracker owns it.
+  const addTarget = canAdd ? addListId : canAddGoogle ? addGoogleListId : null;
+  const openCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const t of issues ?? []) {
+      if (trackerOf(t.id) === "local-tasks" && !isClosed(t) && t.teamId) m.set(t.teamId, (m.get(t.teamId) ?? 0) + 1);
+    }
+    return m;
+  }, [issues]);
+
+  // N adds a task, like the inline "Add task" row.
+  useEffect(() => {
+    if (!addTarget) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "n" || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
+      if (document.querySelector("[data-command-shortcut-blocker], [data-popover-open]")) return;
+      e.preventDefault();
+      setAddSignal((n) => n + 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [addTarget]);
+
+  const usersById = useMemo(() => new Map(users.map((u) => [u.id, u.name])), [users]);
   const avatarOf = (id: string | null): AvatarInfo => {
     if (!id) return null;
-    const u = (users ?? []).find((x) => x.id === id);
+    const u = users.find((x) => x.id === id);
     return u ? { name: u.name, avatarUrl: u.avatarUrl } : null;
   };
 
   const visible = useMemo(() => {
+    // "Me" is one entry for every tracker; with no viewer known yet it filters nothing.
+    const mine = viewer.viewerIds;
+    const assignee = filters.assigneeId === ME && mine.length === 0 ? undefined : filters.assigneeId;
     let arr = (issues ?? []).filter(
       (i) =>
+        selected.includes(trackerOf(i.id)) &&
         (!filters.teamId || i.teamId === filters.teamId) &&
-        (!filters.assigneeId || i.assigneeId === filters.assigneeId) &&
-        (!filters.projectId || i.projectId === filters.projectId),
+        (!assignee || (assignee === ME ? mine.includes(i.assigneeId ?? "") : i.assigneeId === assignee)) &&
+        (!filters.projectId || i.projectId === filters.projectId) &&
+        (!activeSprint || ((i as LocalTask).sprintId ?? jiraSprintKey(i)) === activeSprint),
     );
     if (completed === "active") arr = arr.filter((i) => i.stateType !== "completed" && i.stateType !== "canceled");
     if (!showSubIssues) arr = arr.filter((i) => !i.parentId);
     return arr;
-  }, [issues, filters, completed, showSubIssues]);
+  }, [issues, selected, filters, viewer.viewerIds, activeSprint, completed, showSubIssues]);
 
   const groups = useMemo(() => {
-    const applicableStates = (workflowStates ?? []).filter((state) => !filters.teamId || state.teamId === filters.teamId);
-    const gs = groupIssues(visible, groupBy, usersById, applicableStates);
-    for (const g of gs) g.issues.sort((a, b) => compareIssues(a, b, ordering));
+    const applicableStates = workflowStates.filter((state) => !filters.teamId || state.teamId === filters.teamId);
+    const gs = groupIssues(visible, groupBy, usersById, applicableStates, jiraOnly);
+    // Hand-ordered trackers break ties by `position`; the sort is stable for the rest.
+    for (const g of gs) g.issues.sort((a, b) => compareIssues(a, b, ordering) || (positionOf(a) ?? 0) - (positionOf(b) ?? 0));
     return gs;
-  }, [visible, groupBy, ordering, usersById, workflowStates, filters.teamId]);
+  }, [visible, groupBy, ordering, usersById, workflowStates, filters.teamId, jiraOnly]);
 
   const open = (id: string) => setParams({ issue: id });
 
   // ── Board drag & drop ──────────────────────────────────────────────────────
   // Dropping a card into another column applies the patch implied by the current
-  // grouping. Status is team-scoped in Linear, so we resolve the target stateId
-  // from a sibling issue of the SAME team already in that status.
+  // grouping. Status is team-scoped (a Linear team, a local list), so we resolve
+  // the target stateId from the states of the task's OWN team with that name.
   const statesByTeamName = useMemo(() => {
     const m = new Map<string, string>();
-    for (const state of workflowStates ?? []) {
+    for (const state of workflowStates) {
       m.set(`${state.teamId}::${state.name}`, state.id);
     }
     return m;
   }, [workflowStates]);
   const dndEnabled = groupBy === "status" || groupBy === "assignee" || groupBy === "priority";
+  const canReorder = (id: string) => TRACKER_ADAPTERS[trackerOf(id)].capabilities.reorder;
+  const canNest = (t: { id: string }) => TRACKER_ADAPTERS[trackerOf(t.id)].capabilities.nestSubtasks;
+  // A status group's inline add: the status of that name in the list tasks are added to.
+  const addStatusId = (g: Group) =>
+    addTarget && groupBy === "status" ? statesByTeamName.get(`${addTarget}::${g.label}`) : undefined;
 
   const patchForDrop = (issue: IssueListItem, g: Group): UpdateIssuePatch | null => {
     if (groupBy === "assignee") {
@@ -457,16 +672,29 @@ export function IssuesView() {
 
   const onBoardDragStart = (e: DragStartEvent) => setActiveCardId(e.active.id as string);
 
+  // Dropping on a column (or group) moves the task there; dropping on a card also places it
+  // before that card, for trackers that order by hand. Others only ever change group.
   const onBoardDragEnd = (e: DragEndEvent) => {
     setActiveCardId(null);
     const { active, over } = e;
     if (!over) return;
-    const target = groups.find((g) => g.key === over.id);
-    if (!target) return;
-    const issue = (issues ?? []).find((i) => i.id === active.id);
-    if (!issue) return;
-    const patch = patchForDrop(issue, target);
-    if (patch) update.mutate({ id: active.id as string, patch });
+    const id = String(active.id);
+    const overId = String(over.id);
+    const onCard = overId.startsWith("card:");
+    const targetId = onCard ? overId.slice(5) : null;
+    if (targetId === id) return;
+    const target = groups.find((g) => (onCard ? g.issues.some((i) => i.id === targetId) : g.key === overId));
+    const issue = (issues ?? []).find((i) => i.id === id);
+    if (!target || !issue) return;
+    const move = patchForDrop(issue, target);
+    const reorder = canReorder(id) && (!!move || (onCard && target.issues.some((i) => i.id === id)) || !onCard);
+    if (!move && !reorder) return;
+    const patch: TaskPatch = { ...move };
+    if (reorder) {
+      const peers = target.issues.filter((i) => i.id !== id && trackerOf(i.id) === trackerOf(id));
+      patch.position = dropPosition(peers, targetId);
+    }
+    update.mutate({ id, patch });
   };
 
   const reset = () => {
@@ -479,8 +707,14 @@ export function IssuesView() {
   };
 
   const sel = `${TOOL_CONTROL} appearance-none pr-7`;
+  const viewProps = {
+    tasks: visible,
+    today,
+    onOpen: open,
+    onMenu: (e: ReactMouseEvent, id: string) => openMenu(e, id),
+  };
 
-  if (linearStatus.data?.state === "not_configured") {
+  if (linearOnly && linearStatus.data?.state === "not_configured") {
     return (
       <SetupState
         title="Issues"
@@ -495,202 +729,291 @@ export function IssuesView() {
   }
 
   return (
-    <div className="flex h-full flex-col bg-background">
-      {/* Header: the page heading with its count as a reading, then the filters */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-border px-4 pt-4 pb-3">
-        <h1 className="mr-3 flex items-baseline gap-2 text-[20px] font-semibold tracking-tight text-foreground">
-          Issues
-          <span className="dash-numeral text-[20px] text-muted-foreground" aria-label={`${visible.length} shown`}>
-            {visible.length}
-          </span>
-        </h1>
-        <AssigneeSelect
-          value={filters.assigneeId ?? null}
-          onChange={(id) => setFilters((f) => ({ ...f, assigneeId: id ?? undefined }))}
-          users={users ?? []}
-          meId={me.data?.viewerId}
-          emptyLabel="All assignees"
-          triggerClassName={TOOL_CONTROL}
+    <div className="lt-surface flex h-full min-h-0">
+      {localSelected && tree && (
+        <TaskSidebar
+          tree={tree}
+          selectedListId={scopeListId}
+          foreignScope={!!filters.teamId && !scopeListId}
+          openCounts={openCounts}
+          onSelect={(id) => {
+            setFilters((f) => ({ ...f, teamId: id ?? undefined }));
+            setSprintId(null);
+          }}
+          actions={{ onWorkflow: setWorkflow, onSprints: setSprintSpace }}
         />
-        <div className="relative">
-          <select
-            aria-label="Team"
-            className={sel}
-            value={filters.teamId ?? "__all"}
-            onChange={(e) => setFilters((f) => ({ ...f, teamId: e.target.value === "__all" ? undefined : e.target.value }))}
-          >
-            <option value="__all">All teams</option>
-            {filterOpts?.teams.map((t) => (
-              <option key={t.id} value={t.id}>{t.key}</option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        </div>
-        <div className="relative">
-          <select
-            aria-label="Project"
-            className={sel}
-            value={filters.projectId ?? "__all"}
-            onChange={(e) => setFilters((f) => ({ ...f, projectId: e.target.value === "__all" ? undefined : e.target.value }))}
-          >
-            <option value="__all">All projects</option>
-            {filterOpts?.projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        </div>
-
-        <div className="ml-auto">
-          <Popover
-            buttonClassName={TOOL_CONTROL}
-            trigger={() => (
-              <>
-                <SlidersHorizontal className="size-3.5 text-muted-foreground" /> Display
-              </>
-            )}
-          >
-            {() => (
-              <div className="flex flex-col gap-3 text-[12px]">
-                {/* List / Board: a two-position selector, the active side on the faceplate */}
-                <div role="group" aria-label="Layout" className="grid grid-cols-2 gap-0.5 rounded-md bg-sidebar p-0.5">
-                  {([
-                    ["list", ListIcon, "List"],
-                    ["board", LayoutGrid, "Board"],
-                  ] as const).map(([mode, Icon, label]) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      aria-pressed={viewMode === mode}
-                      onClick={() => setViewMode(mode)}
-                      className={`dash-control flex items-center justify-center gap-1.5 rounded-[6px] px-2 py-1 transition-colors ${
-                        viewMode === mode ? "bg-popover text-foreground" : "text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      <Icon className="size-3.5" /> {label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex flex-col gap-2 border-t border-border pt-3">
-                  <OptionRow label={viewMode === "board" ? "columns" : "grouping"}>
-                    <select
-                      aria-label={viewMode === "board" ? "Columns" : "Grouping"}
-                      className={miniSelect}
-                      value={groupBy}
-                      onChange={(e) => setGroupBy(e.target.value as GroupBy)}
-                    >
-                      <option value="status">Status</option>
-                      <option value="assignee">Assignee</option>
-                      <option value="priority">Priority</option>
-                      <option value="project">Project</option>
-                      <option value="none">None</option>
-                    </select>
-                  </OptionRow>
-                  <DisplayOptions
-                    ordering={ordering}
-                    onOrdering={setOrdering}
-                    completed={completed}
-                    onCompleted={setCompleted}
-                    display={display}
-                    onToggleDisplay={(k) => setDisplay((d) => ({ ...d, [k]: !d[k] }))}
-                  />
-                  <LampToggle className="-mx-1.5" label="show sub-issues" on={showSubIssues} onClick={() => setShowSubIssues((v) => !v)} />
-                </div>
-
-                <div className="flex justify-end border-t border-border pt-2.5">
-                  <button
-                    type="button"
-                    onClick={reset}
-                    className="dash-control flex items-center gap-1 rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                  >
-                    <RotateCcw className="size-3" /> Reset
-                  </button>
-                </div>
-              </div>
-            )}
-          </Popover>
-        </div>
-      </div>
-
-      {/* Content: rows straight on the faceplate, divided by hairlines */}
-      <div className="min-h-0 flex-1 overflow-hidden">
-        {visible.length === 0 ? (
-          <div className="flex items-start gap-3 px-4 py-6">
-            <IndicatorLamp tone="off" className="mt-1.5" />
-            <div>
-              <p className="text-[13px] font-medium text-foreground">No issues</p>
-              <p className="mt-0.5 text-[13px] text-muted-foreground">Sync to populate, or relax the filters.</p>
-            </div>
-          </div>
-        ) : viewMode === "list" ? (
-          // Vertical scroll only; each IssueRow scrolls horizontally on its own
-          // (so a narrow split pane never shifts the whole list / clips the left).
-          <div className="drawer-scrollbar h-full overflow-y-auto pb-28">
-            {groups.map((g) => (
-              <div key={g.key}>
-                <button
-                  type="button"
-                  aria-expanded={!collapsed[g.key]}
-                  onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !c[g.key] }))}
-                  className="issues-group dash-control sticky top-0 z-10 flex w-full items-center gap-2 border-b border-border bg-card px-4 py-2 text-[13px] font-semibold text-foreground"
-                >
-                  <ChevronDown className={`size-3.5 text-muted-foreground transition-transform ${collapsed[g.key] ? "-rotate-90" : ""}`} />
-                  <GroupHeading group={g} />
-                </button>
-                {!collapsed[g.key] &&
-                  g.issues.map((i) => (
-                    <IssueRow
-                      key={i.id}
-                      issue={i}
-                      display={display}
-                      avatar={avatarOf(i.assigneeId)}
-                      onOpen={open}
-                      onContextMenu={(e) => openMenu(e, i.id)}
-                      today={today}
-                    />
-                  ))}
-              </div>
-            ))}
-          </div>
-        ) : (
-          // Cards sit one lightness step above the faceplate; columns are
-          // separated by a single hairline rather than a gap.
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCorners}
-            onDragStart={onBoardDragStart}
-            onDragEnd={onBoardDragEnd}
-            onDragCancel={() => setActiveCardId(null)}
-          >
-            <div className="drawer-scrollbar flex h-full overflow-x-auto bg-background">
-              {groups.map((g) => (
-                <BoardColumn key={g.key} group={g}>
-                  {g.issues.map((i) => (
-                    <BoardCard
-                      key={i.id}
-                      issue={i}
-                      display={display}
-                      avatar={avatarOf(i.assigneeId)}
-                      today={today}
-                      disabled={!dndEnabled}
-                      onOpen={open}
-                      onContextMenu={(e) => openMenu(e, i.id)}
-                    />
-                  ))}
-                </BoardColumn>
+      )}
+      <div className="flex h-full min-w-0 flex-1 flex-col bg-background">
+        {/* Header: the page heading with its count as a reading, then the filters */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-border px-4 pt-4 pb-3">
+          <h1 className="mr-3 flex items-baseline gap-2 text-[20px] font-semibold tracking-tight text-foreground">
+            {lockedSource ? MODULES[lockedSource].name : "Issues"}
+            <span className="dash-numeral text-[20px] text-muted-foreground" aria-label={`${visible.length} shown`}>
+              {visible.length}
+            </span>
+          </h1>
+          {trackers.length > 1 && !lockedSource && (
+            <SourceSelect value={sourceNow} trackers={trackers} onChange={setSource} triggerClassName={TOOL_CONTROL} />
+          )}
+          {!googleOnly && (
+            <AssigneeSelect
+              value={filters.assigneeId ?? null}
+              onChange={(id) => setFilters((f) => ({ ...f, assigneeId: id ?? undefined }))}
+              users={assigneeOptions}
+              meId={ME}
+              emptyLabel="All assignees"
+              triggerClassName={TOOL_CONTROL}
+            />
+          )}
+          <div className="relative">
+            <select
+              aria-label={googleOnly ? "List" : "Team"}
+              className={sel}
+              value={filters.teamId ?? "__all"}
+              onChange={(e) => setFilters((f) => ({ ...f, teamId: e.target.value === "__all" ? undefined : e.target.value }))}
+            >
+              <option value="__all">{googleOnly ? "All lists" : "All teams"}</option>
+              {teams?.map((t) => (
+                <option key={t.id} value={t.id}>{t.key}</option>
               ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          </div>
+          {!googleOnly && (
+            <div className="relative">
+              <select
+                aria-label="Project"
+                className={sel}
+                value={filters.projectId ?? "__all"}
+                onChange={(e) => setFilters((f) => ({ ...f, projectId: e.target.value === "__all" ? undefined : e.target.value }))}
+              >
+                <option value="__all">All projects</option>
+                {projects?.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             </div>
-            <DragOverlay dropAnimation={null}>
-              {activeCard ? (
-                <div className={`${CARD_CLASS} issues-overlay w-72 cursor-grabbing`}>
-                  <BoardCardView issue={activeCard} display={display} avatar={avatarOf(activeCard.assigneeId)} today={today} />
+          )}
+          {sprintOptions.length > 0 && (
+            <div className="relative">
+              <select
+                aria-label="Sprint"
+                className={sel}
+                value={activeSprint ?? ""}
+                onChange={(e) => setSprintId(e.target.value || null)}
+              >
+                <option value="">All sprints</option>
+                {sprintOptions.map((sp) => (
+                  <option key={sp.id} value={sp.id}>{sp.name}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            </div>
+          )}
+
+          <div className="ml-auto">
+            <Popover
+              buttonClassName={TOOL_CONTROL}
+              trigger={() => (
+                <>
+                  <SlidersHorizontal className="size-3.5 text-muted-foreground" /> Display
+                </>
+              )}
+            >
+              {() => (
+                <div className="flex flex-col gap-3 text-[12px]">
+                  {/* Layout: the active side sits on the faceplate */}
+                  <div role="group" aria-label="Layout" className="grid grid-cols-3 gap-0.5 rounded-md bg-sidebar p-0.5">
+                    {LAYOUTS.map(([mode, Icon, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={viewMode === mode}
+                        onClick={() => setViewMode(mode)}
+                        className={`dash-control flex items-center justify-center gap-1.5 rounded-[6px] px-2 py-1 transition-colors ${
+                          viewMode === mode ? "bg-popover text-foreground" : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <Icon className="size-3.5" /> {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-col gap-2 border-t border-border pt-3">
+                    {(viewMode === "list" || viewMode === "board") && (
+                    <OptionRow label={viewMode === "board" ? "columns" : "grouping"}>
+                      <select
+                        aria-label={viewMode === "board" ? "Columns" : "Grouping"}
+                        className={miniSelect}
+                        value={groupBy}
+                        onChange={(e) => setGroupBy(e.target.value as GroupBy)}
+                      >
+                        <option value="status">Status</option>
+                        {!googleOnly && (
+                          <>
+                            <option value="assignee">Assignee</option>
+                            <option value="priority">Priority</option>
+                            <option value="project">Project</option>
+                          </>
+                        )}
+                        <option value="none">None</option>
+                      </select>
+                    </OptionRow>
+                    )}
+                    <DisplayOptions
+                      ordering={ordering}
+                      onOrdering={setOrdering}
+                      completed={completed}
+                      onCompleted={setCompleted}
+                      display={display}
+                      onToggleDisplay={(k) => setDisplay((d) => ({ ...d, [k]: !d[k] }))}
+                    />
+                    <LampToggle className="-mx-1.5" label="show sub-issues" on={showSubIssues} onClick={() => setShowSubIssues((v) => !v)} />
+                  </div>
+
+                  <div className="flex justify-end border-t border-border pt-2.5">
+                    <button
+                      type="button"
+                      onClick={reset}
+                      className="dash-control flex items-center gap-1 rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    >
+                      <RotateCcw className="size-3" /> Reset
+                    </button>
+                  </div>
                 </div>
-              ) : null}
-            </DragOverlay>
-          </DndContext>
+              )}
+            </Popover>
+          </div>
+        </div>
+
+        {addTarget && (
+          <div className="border-b border-border px-1">
+            <QuickAdd
+              base={{ listId: addTarget }}
+              label={canAdd ? "Add local task (N)" : "Add task (N)"}
+              autoOpen={addSignal}
+            />
+          </div>
         )}
+
+        {/* Content: rows straight on the faceplate, divided by hairlines */}
+        <div className="min-h-0 flex-1 overflow-hidden">
+          {visible.length === 0 ? (
+            <div className="flex items-start gap-3 px-4 py-6">
+              <IndicatorLamp tone="off" className="mt-1.5" />
+              <div>
+                <p className="text-[13px] font-medium text-foreground">No issues</p>
+                <p className="mt-0.5 text-[13px] text-muted-foreground">Sync to populate, or relax the filters.</p>
+              </div>
+            </div>
+          ) : viewMode === "list" || viewMode === "board" ? (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={pointerWithin}
+              onDragStart={onBoardDragStart}
+              onDragEnd={onBoardDragEnd}
+              onDragCancel={() => setActiveCardId(null)}
+            >
+              {viewMode === "list" ? (
+                // Vertical scroll only; each IssueRow scrolls horizontally on its own
+                // (so a narrow split pane never shifts the whole list / clips the left).
+                <div className="drawer-scrollbar h-full overflow-y-auto pb-28">
+                  {groups.map((g) => {
+                    const { roots, kids } = nestTasks(g.issues, canNest);
+                    const nests = g.issues.some(canNest);
+                    const statusId = addStatusId(g);
+                    const renderRow = (i: IssueListItem, depth: number) => {
+                      const sub = kids.get(i.id) ?? [];
+                      return (
+                        <Fragment key={i.id}>
+                          <ReorderRow id={i.id} disabled={!canReorder(i.id)} onOpen={open}>
+                            <IssueRow
+                              issue={i}
+                              display={display}
+                              avatar={avatarOf(i.assigneeId)}
+                              onOpen={open}
+                              onContextMenu={(e) => openMenu(e, i.id)}
+                              today={today}
+                              nest={
+                                nests
+                                  ? { depth, childCount: sub.length, expanded: !folded[i.id], onToggle: () => setFolded((f) => ({ ...f, [i.id]: !f[i.id] })) }
+                                  : undefined
+                              }
+                            />
+                          </ReorderRow>
+                          {!folded[i.id] && sub.map((k) => renderRow(k, depth + 1))}
+                        </Fragment>
+                      );
+                    };
+                    return (
+                      <ListGroup key={g.key} id={g.key}>
+                        <button
+                          type="button"
+                          aria-expanded={!collapsed[g.key]}
+                          onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !c[g.key] }))}
+                          className="issues-group dash-control sticky top-0 z-10 flex w-full items-center gap-2 bg-card px-4 py-2.5 text-[13px] font-semibold text-foreground"
+                        >
+                          <ChevronDown className={`size-3.5 text-muted-foreground transition-transform ${collapsed[g.key] ? "-rotate-90" : ""}`} />
+                          <GroupHeading group={g} />
+                        </button>
+                        {!collapsed[g.key] && (
+                          <>
+                            {roots.map((i) => renderRow(i, 0))}
+                            {statusId && <QuickAdd base={{ listId: addTarget as string, statusId }} className="rounded-none pl-[42px]" />}
+                          </>
+                        )}
+                      </ListGroup>
+                    );
+                  })}
+                </div>
+              ) : (
+                // Cards sit one lightness step above the faceplate; columns are
+                // separated by a single hairline rather than a gap.
+                <div className="drawer-scrollbar flex h-full overflow-x-auto bg-background">
+                  {groups.map((g) => {
+                    const statusId = addStatusId(g);
+                    return (
+                      <BoardColumn key={g.key} group={g}>
+                        {g.issues.map((i) => (
+                          <BoardCard
+                            key={i.id}
+                            issue={i}
+                            display={display}
+                            avatar={avatarOf(i.assigneeId)}
+                            today={today}
+                            disabled={(!dndEnabled && !canReorder(i.id)) || isReadOnly(i.id)}
+                            onOpen={open}
+                            onContextMenu={(e) => openMenu(e, i.id)}
+                          />
+                        ))}
+                        {statusId && <QuickAdd base={{ listId: addTarget as string, statusId }} />}
+                      </BoardColumn>
+                    );
+                  })}
+                </div>
+              )}
+              <DragOverlay dropAnimation={null}>
+                {activeCard ? (
+                  <div className={`${CARD_CLASS} issues-overlay w-72 cursor-grabbing`}>
+                    <BoardCardView issue={activeCard} display={display} avatar={avatarOf(activeCard.assigneeId)} today={today} />
+                  </div>
+                ) : null}
+              </DragOverlay>
+            </DndContext>
+          ) : viewMode === "table" ? (
+            <TableView {...viewProps} />
+          ) : viewMode === "calendar" ? (
+            <CalendarView {...viewProps} />
+          ) : (
+            <TimelineView {...viewProps} />
+          )}
+        </div>
       </div>
+      {workflow && tree && <WorkflowDialog scope={workflow} tree={tree} onClose={() => setWorkflow(null)} />}
+      {sprintSpace && tree && (
+        <SprintDialog spaceId={sprintSpace.id} spaceName={sprintSpace.name} tree={tree} onClose={() => setSprintSpace(null)} />
+      )}
     </div>
   );
 }

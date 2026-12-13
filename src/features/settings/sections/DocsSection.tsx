@@ -20,6 +20,7 @@ import {
 } from "@/lib/commands";
 import { useDocsIndexStatus, useDocsSources, useDocsStatus, useSemanticSearch } from "@/lib/queries";
 import { useModules } from "@/lib/modules";
+import { requestSettingsSection } from "../settingsSection";
 import { timeAgo } from "@/features/drawer/timeAgo";
 import { sourceDetail, unavailableReason } from "@/features/docs/docSource";
 import { SourceKindIcon } from "@/features/docs/SourceKindIcon";
@@ -266,7 +267,7 @@ export function DocsSection() {
     <>
       <SectionHeader
         title="Documentation"
-        description="GitHub repositories, ClickUp Docs and folders on this computer that the Docs page reads from. Switch between them in the Docs header."
+        description="GitHub repositories, ClickUp Docs, Google Drive folders and folders on this computer that the Docs page reads from. Switch between them in the Docs header."
       />
 
       <section aria-labelledby="docs-sources-title" className="flex flex-col gap-2">
@@ -434,6 +435,18 @@ export function DocsSection() {
                 <Button type="submit" disabled={busy}>Add ClickUp Doc</Button>
               </div>
             </form>
+          )}
+
+          {isActive("google-drive") && (
+            <SettingsZone
+              title="Google Drive folder"
+              hint="Google Docs in the Drive folders or shared drives you pick are exported and cached for offline reading. Pick them in Settings, Google."
+              aside={
+                <Button type="button" variant="outline" disabled={busy} onClick={() => requestSettingsSection("google")}>
+                  Pick Drive folders…
+                </Button>
+              }
+            />
           )}
         </SettingsPanel>
       </section>

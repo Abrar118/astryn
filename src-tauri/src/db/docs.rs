@@ -29,6 +29,8 @@ pub enum DocsSourceKind {
     Local,
     /// A ClickUp Doc, its pages synced into `docs_files`.
     Clickup,
+    /// A Google Drive folder or shared drive, its documents exported into `docs_files`.
+    Gdrive,
 }
 
 impl DocsSourceKind {
@@ -37,6 +39,7 @@ impl DocsSourceKind {
             "github" => Some(Self::Github),
             "local" => Some(Self::Local),
             "clickup" => Some(Self::Clickup),
+            "gdrive" => Some(Self::Gdrive),
             _ => None,
         }
     }
@@ -95,6 +98,11 @@ impl SourceRow {
                 .as_deref()
                 .and_then(crate::clickup::docs::from_location)
                 .map(|d| crate::clickup::docs::doc_url(&d)),
+            (DocsSourceKind::Gdrive, ..) => self
+                .location
+                .as_deref()
+                .and_then(crate::google::drive::Root::parse)
+                .map(|r| r.web_url()),
             _ => None,
         };
         Some(DocsSource {
@@ -235,6 +243,56 @@ pub async fn wipe_clickup_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     tx.commit().await
 }
 
+/// Stable id for a Google Drive source (same role as `source_id`).
+pub fn gdrive_source_id(location: &str) -> String {
+    format!("gdrive:{location}")
+}
+
+/// Append a Google Drive source (`location` = `"folder/<id>"` or `"drive/<id>"`).
+/// Returns `false` if that folder is already a source.
+pub async fn insert_gdrive_docs_source(
+    pool: &SqlitePool,
+    name: &str,
+    location: &str,
+    created_at: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "INSERT INTO docs_sources (id, kind, name, location, position, created_at)
+         VALUES (?1, 'gdrive', ?2, ?3,
+                 (SELECT COALESCE(MAX(position) + 1, 0) FROM docs_sources), ?4)
+         ON CONFLICT(id) DO NOTHING",
+    )
+    .bind(gdrive_source_id(location))
+    .bind(name)
+    .bind(location)
+    .bind(created_at)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Drop every Google Drive source's cached documents, export stamps and search
+/// index (sign-out, account switch or module data removal). The picked folders
+/// stay — they are Docs configuration, and signing in again simply re-exports them.
+pub async fn wipe_gdrive_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    for table in [
+        "docs_files",
+        "docs_sync_meta",
+        "doc_chunks",
+        "doc_indexed_files",
+        "google_drive_files",
+    ] {
+        sqlx::query(&format!(
+            "DELETE FROM {table} WHERE source_id IN
+               (SELECT id FROM docs_sources WHERE kind = 'gdrive')"
+        ))
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
 /// Record a local folder scan (time, file count, truncated) without storing the
 /// listing itself — local files are read in place. `false` (nothing written) if
 /// the source was removed meanwhile.
@@ -322,7 +380,7 @@ pub async fn remove_docs_source(pool: &SqlitePool, id: &str) -> Result<bool, sql
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    for table in ["doc_chunks", "doc_indexed_files"] {
+    for table in ["doc_chunks", "doc_indexed_files", "google_drive_files"] {
         sqlx::query(&format!("DELETE FROM {table} WHERE source_id = ?1"))
             .bind(id)
             .execute(&mut *tx)

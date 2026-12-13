@@ -9,14 +9,23 @@ export const PRIORITIES = [
   { value: 0, label: "No priority", color: "var(--muted-foreground)" },
 ];
 
-/** Workflow-state ordering for sorting state lists. */
+/**
+ * Workflow-state ordering, shared by every tracker and view: In Progress, Todo,
+ * Backlog, Done, Canceled, then Duplicate (a canceled-type state, ordered by name).
+ */
 export const STATE_RANK: Record<string, number> = {
-  backlog: 0,
+  started: 0,
   unstarted: 1,
-  started: 2,
+  backlog: 2,
   completed: 3,
   canceled: 4,
 };
+
+/** Sort rank of a status; unknown types last, a canceled "Duplicate" after plain Canceled. */
+export function stateRank(type: string, name?: string | null): number {
+  if (type === "canceled" && name?.trim().toLowerCase() === "duplicate") return 5;
+  return STATE_RANK[type] ?? 9;
+}
 
 export type DuePreset = { label: string; resolve: (today: string) => string | null };
 

@@ -194,7 +194,7 @@ function PrWorkspace({ host }: { host: CodeHostApi }) {
     return (
       <SetupState
         title={host.title}
-        message={`Link your ${host.name} account to see your pull requests.`}
+        message={host.setupMessage ?? `Link your ${host.name} account to see your pull requests.`}
         action={`Connect ${host.name}`}
         onAction={() => {
           requestSettingsSection(host.settingsSection);

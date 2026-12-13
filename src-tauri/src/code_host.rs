@@ -1,5 +1,5 @@
 //! Provider-neutral code-host data shapes. Every code-host provider (GitHub,
-//! Bitbucket) parses its own wire format into these, so the cache, the Tauri
+//! Bitbucket, GitLab) parses its own wire format into these, so the cache, the Tauri
 //! payloads and the PR workspace UI are shared.
 
 use serde::Serialize;
@@ -75,6 +75,34 @@ pub fn parse_repo_name(input: &str) -> Option<RepositoryName> {
         canonical: canonical.to_string(),
         owner: owner.to_string(),
         name: name.to_string(),
+        scope: format!("repo:{}", canonical.to_ascii_lowercase()),
+    })
+}
+
+/// Strictly validate a GitLab project path: `group[/subgroup…]/project`, two to
+/// twenty segments of ASCII alphanumerics, `_`, `-`, `.` (never only dots, never
+/// a leading `-`). `owner` is the namespace, `name` the project. Unlike
+/// `parse_repo_name` it admits nested groups; callers percent-encode the whole
+/// path into one API segment.
+pub fn parse_project_path(input: &str) -> Option<RepositoryName> {
+    let canonical = input.trim();
+    let parts: Vec<&str> = canonical.split('/').collect();
+    let valid = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('-')
+            && !part.bytes().all(|b| b == b'.')
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    };
+    if !(2..=20).contains(&parts.len()) || !parts.iter().all(|p| valid(p)) {
+        return None;
+    }
+    let (name, namespace) = parts.split_last()?;
+    Some(RepositoryName {
+        canonical: canonical.to_string(),
+        owner: namespace.join("/"),
+        name: (*name).to_string(),
         scope: format!("repo:{}", canonical.to_ascii_lowercase()),
     })
 }
@@ -210,5 +238,20 @@ mod tests {
             parse_repo_name("ws/.github").unwrap().scope,
             "repo:ws/.github"
         );
+    }
+
+    #[test]
+    fn project_path_admits_nested_groups_but_not_traversal() {
+        let p = parse_project_path("Acme/platform/api").unwrap();
+        assert_eq!(
+            (p.owner.as_str(), p.name.as_str()),
+            ("Acme/platform", "api")
+        );
+        assert_eq!(p.scope, "repo:acme/platform/api");
+        for invalid in [
+            "api", "a//b", "a/../b", "a/-b", "a/b c", "a/b?x", "/a/b", "a/b/",
+        ] {
+            assert!(parse_project_path(invalid).is_none(), "{invalid:?}");
+        }
     }
 }

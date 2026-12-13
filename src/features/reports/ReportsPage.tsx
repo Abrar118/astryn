@@ -7,10 +7,11 @@ import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
 import { cn } from "@/lib/utils";
 import { errorText, getLlmConfig, type ReportKind } from "@/lib/commands";
 import { dailyWindow, weeklyWindow } from "@/lib/reportWindow";
-import { generate, setDraft, useReportSlot } from "@/lib/reportsStore";
+import { cancel, generate, setDraft, useReportSlot } from "@/lib/reportsStore";
 import { useWorkdays } from "@/lib/workweek";
 import { useWorkspace } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
+import { ReportSectionsPicker, useReportSections } from "./ReportSectionsPicker";
 
 const KINDS: { kind: ReportKind; label: string }[] = [
   { kind: "daily", label: "Daily Scrum" },
@@ -44,6 +45,7 @@ export function ReportsPage() {
   // by kind) so it survives this component unmounting when you switch tabs.
   const [kind, setKind] = useState<ReportKind>("daily");
   const slot = useReportSlot(kind);
+  const { data: sections } = useReportSections(kind);
   const outputRef = useRef<HTMLTextAreaElement>(null);
 
   // Keep the newest streamed tokens in view.
@@ -80,9 +82,7 @@ export function ReportsPage() {
             ? { tone: "success", label: `Draft · ${slot.result.model}` }
             : { tone: "neutral", label: "Facts (no AI pass)" };
 
-  const outline = kind === "daily"
-    ? ["done since your last workday", "in progress", "blocked", "pull request activity"]
-    : ["completed this week", "carried over", "new work", "pull request activity"];
+  const outline = (sections ?? []).filter((s) => s.selected).map((s) => s.label.toLowerCase());
 
   return (
     <main className="drawer-scrollbar h-full overflow-y-auto">
@@ -115,7 +115,13 @@ export function ReportsPage() {
                 </button>
               ))}
             </div>
-            <Button onClick={() => void runGenerate()} disabled={streaming}>
+            <ReportSectionsPicker kind={kind} />
+            {streaming && (
+              <Button variant="outline" onClick={() => cancel(kind)}>
+                Cancel
+              </Button>
+            )}
+            <Button onClick={() => void runGenerate()} disabled={streaming || outline.length === 0}>
               {streaming ? (
                 <>
                   <Loader2 className="animate-spin" /> Generating…

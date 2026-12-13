@@ -21,16 +21,14 @@ import { clampRatio, MIN_PANE_PX } from "@/lib/paneModel";
 import { PaneTabStrip, tabIcon, tabLabel } from "./PaneTabStrip";
 import { CalendarPage } from "@/features/calendar/CalendarPage";
 import { IssuesView } from "@/features/issues/IssuesView";
-import { InboxView } from "@/features/inbox/InboxView";
-import { LocalTasksPage } from "@/features/local-tasks/LocalTasksPage";
+import { InboxPage } from "@/features/inbox/InboxPage";
 import { Settings } from "@/features/settings/Settings";
 import { IssuePage } from "@/features/drawer/IssuePage";
 import { AgendaView } from "@/features/agenda/AgendaView";
 import { DependencyGraphPage } from "@/features/agenda/DependencyGraphPage";
 import { PrsPage } from "@/features/prs/PrsPage";
 import { BITBUCKET_HOST } from "@/features/prs/bitbucketHost";
-import { SlackPage } from "@/features/slack/SlackPage";
-import { TeamsPage } from "@/features/teams/TeamsPage";
+import { GITLAB_HOST } from "@/features/prs/gitlabHost";
 import { DocsPage } from "@/features/docs/DocsPage";
 import { ReportsPage } from "@/features/reports/ReportsPage";
 import { DashboardPage } from "@/features/dashboard/DashboardPage";
@@ -47,22 +45,20 @@ function PaneContent({ tab }: { tab: Tab }) {
       return <CalendarPage />;
     case "list":
       return <IssuesView />;
+    case "google-tasks":
+      return <IssuesView lockedSource="google-tasks" />;
     case "this-week":
       return <AgendaView />;
     case "graph":
       return <DependencyGraphPage />;
-    case "tasks":
-      return <LocalTasksPage />;
     case "inbox":
-      return <InboxView />;
+      return <InboxPage />;
     case "prs":
       return <PrsPage />;
     case "bitbucket-prs":
       return <PrsPage host={BITBUCKET_HOST} />;
-    case "slack":
-      return <SlackPage />;
-    case "teams":
-      return <TeamsPage />;
+    case "gitlab-mrs":
+      return <PrsPage host={GITLAB_HOST} />;
     case "docs":
       return <DocsPage docPath={tab.docPath} docSourceId={tab.docSourceId} />;
     case "reports":
@@ -212,7 +208,8 @@ export function SplitLayout() {
                 canClose={pane.tabs.length > 1 || isSplit}
                 isSplit={isSplit}
               />
-              <div className="min-h-0 flex-1 overflow-hidden">
+              {/* The pane is a raised panel inset from the chrome: tone, not lines, separates it. */}
+              <div className="mx-1.5 mb-1.5 min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-background">
                 <PaneContent key={pane.activeTabId} tab={activeTab} />
               </div>
             </div>
@@ -229,7 +226,7 @@ export function SplitLayout() {
             tabIndex={0}
             onPointerDown={startResize}
             onKeyDown={onDividerKey}
-            className="group absolute top-0 bottom-0 z-10 flex w-1.5 -translate-x-1/2 cursor-col-resize items-center justify-center bg-border/60 outline-none hover:bg-primary/40 focus-visible:bg-primary/60"
+            className="group absolute top-0 bottom-0 z-10 flex w-1.5 -translate-x-1/2 cursor-col-resize items-center justify-center bg-transparent outline-none hover:bg-primary/40 focus-visible:bg-primary/60"
             style={{ left: `${ratio * 100}%` }}
           >
             <button

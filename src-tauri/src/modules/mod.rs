@@ -24,23 +24,16 @@ pub enum ModuleId {
     Bitbucket,
     Clickup,
     Teams,
+    Gitlab,
+    GoogleCalendar,
+    GoogleTasks,
+    Jira,
+    GoogleDrive,
+    GoogleChat,
+    Gmail,
 }
 
 impl ModuleId {
-    pub const ALL: [ModuleId; 11] = [
-        ModuleId::Linear,
-        ModuleId::Github,
-        ModuleId::Slack,
-        ModuleId::Llm,
-        ModuleId::Docs,
-        ModuleId::Reports,
-        ModuleId::LinkPreviews,
-        ModuleId::Bitbucket,
-        ModuleId::Clickup,
-        ModuleId::Teams,
-        ModuleId::LocalTasks,
-    ];
-
     /// Modules that existed before the module system; an upgraded install that
     /// predates it gets exactly these turned on (never a later, unconfigured one).
     const LEGACY: [ModuleId; 7] = [
@@ -63,6 +56,8 @@ pub enum Capability {
     DocsSource,
     Chat,
     Llm,
+    Calendar,
+    Mail,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -90,7 +85,7 @@ pub struct ModuleState {
 use Capability as C;
 use ModuleKind as K;
 
-static MANIFEST: [ModuleSpec; 11] = [
+static MANIFEST: [ModuleSpec; 18] = [
     ModuleSpec {
         id: ModuleId::Linear,
         kind: K::Provider,
@@ -142,13 +137,6 @@ static MANIFEST: [ModuleSpec; 11] = [
         optional: &[],
     },
     ModuleSpec {
-        id: ModuleId::LocalTasks,
-        kind: K::Provider,
-        provides: &[C::Tracker],
-        requires: &[],
-        optional: &[],
-    },
-    ModuleSpec {
         id: ModuleId::Bitbucket,
         kind: K::Provider,
         provides: &[C::CodeHost],
@@ -169,7 +157,68 @@ static MANIFEST: [ModuleSpec; 11] = [
         requires: &[],
         optional: &[],
     },
+    ModuleSpec {
+        id: ModuleId::Gitlab,
+        kind: K::Provider,
+        provides: &[C::CodeHost],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::GoogleCalendar,
+        kind: K::Provider,
+        provides: &[C::Calendar],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::GoogleTasks,
+        kind: K::Provider,
+        provides: &[C::Tracker],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::Jira,
+        kind: K::Provider,
+        provides: &[C::Tracker],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::GoogleChat,
+        kind: K::Provider,
+        provides: &[C::Chat],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::GoogleDrive,
+        kind: K::Provider,
+        provides: &[C::DocsSource],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::Gmail,
+        kind: K::Provider,
+        provides: &[C::Mail],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::LocalTasks,
+        kind: K::Provider,
+        provides: &[C::Tracker],
+        requires: &[],
+        optional: &[],
+    },
 ];
+
+/// Every module, in display order (the manifest's order).
+pub fn all_ids() -> impl Iterator<Item = ModuleId> {
+    MANIFEST.iter().map(|s| s.id)
+}
 
 pub fn spec(id: ModuleId) -> &'static ModuleSpec {
     MANIFEST
@@ -294,9 +343,18 @@ pub const CORE_COMMANDS: &[&str] = &[
     "get_slack_status",
     "get_teams_status",
     "get_llm_config",
+    "get_llm_presets",
     "get_docs_status",
     "get_bitbucket_status",
     "get_clickup_status",
+    // Shared Google account: guarded by `google::require_google` (any enabled
+    // Google module), since no single module owns the sign-in.
+    "get_google_status",
+    "set_google_client",
+    "google_sign_in",
+    "cancel_google_sign_in",
+    "google_sign_out",
+    "get_jira_status",
 ];
 
 /// The module that owns a registered Tauri command, if it is not core.
@@ -373,6 +431,8 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "add_local_docs_source"
         | "get_doc_pdf"
         | "add_clickup_docs_source"
+        | "add_gdrive_docs_source"
+        | "get_gdrive_doc_link"
         | "search_docs"
         | "reindex_docs"
         | "docs_index_status"
@@ -385,8 +445,16 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         "set_clickup_token" | "clear_clickup_token" | "test_clickup_connection" => {
             Some(ModuleId::Clickup)
         }
-        "set_llm_config" | "clear_llm_config" | "test_llm_connection" => Some(ModuleId::Llm),
-        "generate_report" => Some(ModuleId::Reports),
+        "set_llm_config"
+        | "clear_llm_config"
+        | "test_llm_connection"
+        | "get_local_model_status"
+        | "download_local_model"
+        | "cancel_local_model_download"
+        | "remove_local_model" => Some(ModuleId::Llm),
+        "generate_report" | "cancel_report" | "get_report_sections" | "set_report_sections" => {
+            Some(ModuleId::Reports)
+        }
         "list_local_tree"
         | "create_local_space"
         | "rename_local_space"
@@ -433,6 +501,49 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "list_bitbucket_repositories"
         | "get_bitbucket_pr_detail"
         | "get_bitbucket_pr_diff" => Some(ModuleId::Bitbucket),
+        "get_gitlab_status"
+        | "set_gitlab_host"
+        | "sync_gitlab_mrs"
+        | "list_gitlab_mrs"
+        | "set_gitlab_repo_favorite"
+        | "list_gitlab_repositories"
+        | "get_gitlab_mr_detail"
+        | "get_gitlab_mr_diff" => Some(ModuleId::Gitlab),
+        "list_google_calendars"
+        | "set_google_calendars"
+        | "sync_google_calendar"
+        | "list_google_events" => Some(ModuleId::GoogleCalendar),
+        "sync_google_tasks"
+        | "list_google_tasks"
+        | "list_google_tasks_calendar"
+        | "list_google_tasks_unscheduled"
+        | "list_google_tasks_filter_options"
+        | "list_google_tasks_statuses"
+        | "get_google_task_detail"
+        | "create_google_task"
+        | "update_google_task"
+        | "delete_google_task" => Some(ModuleId::GoogleTasks),
+        "set_jira_credentials"
+        | "clear_jira_credentials"
+        | "test_jira_connection"
+        | "list_jira_projects"
+        | "set_jira_projects"
+        | "sync_jira"
+        | "list_jira_tasks"
+        | "list_jira_calendar"
+        | "list_jira_unscheduled"
+        | "list_jira_relations"
+        | "list_jira_filter_options"
+        | "list_jira_statuses"
+        | "list_jira_users"
+        | "get_jira_me"
+        | "get_jira_issue_detail" => Some(ModuleId::Jira),
+        "list_google_drive_folders" => Some(ModuleId::GoogleDrive),
+        "sync_google_chat"
+        | "get_google_chat_catchup"
+        | "get_google_chat_messages"
+        | "google_chat_open_link" => Some(ModuleId::GoogleChat),
+        "sync_gmail" | "list_gmail_inbox" | "gmail_open_link" => Some(ModuleId::Gmail),
         _ => None,
     }
 }
@@ -481,8 +592,22 @@ mod tests {
             ("doc_links.rs", include_str!("../commands/doc_links.rs")),
             ("clickup.rs", include_str!("../commands/clickup.rs")),
             ("reports.rs", include_str!("../commands/reports.rs")),
+            ("local_llm.rs", include_str!("../commands/local_llm.rs")),
             ("local_tasks.rs", include_str!("../commands/local_tasks.rs")),
             ("bitbucket.rs", include_str!("../commands/bitbucket.rs")),
+            ("gitlab.rs", include_str!("../commands/gitlab.rs")),
+            ("google.rs", include_str!("../commands/google.rs")),
+            (
+                "google_tasks.rs",
+                include_str!("../commands/google_tasks.rs"),
+            ),
+            ("jira.rs", include_str!("../commands/jira.rs")),
+            (
+                "google_drive.rs",
+                include_str!("../commands/google_drive.rs"),
+            ),
+            ("google_chat.rs", include_str!("../commands/google_chat.rs")),
+            ("gmail.rs", include_str!("../commands/gmail.rs")),
         ] {
             let src = src.replace("\r\n", "\n");
             for chunk in src.split("#[tauri::command]").skip(1) {
@@ -574,6 +699,93 @@ mod tests {
         assert!(has_capability(Capability::CodeHost, &on));
         assert!(!has_capability(Capability::DocsSource, &on));
         assert!(is_active(ModuleId::Bitbucket, &on));
+    }
+
+    #[test]
+    fn gitlab_is_a_code_host_provider_and_not_a_legacy_default() {
+        assert_eq!(
+            serde_json::to_string(&ModuleId::Gitlab).unwrap(),
+            "\"gitlab\""
+        );
+        let on = set(&[ModuleId::Gitlab]);
+        assert!(has_capability(Capability::CodeHost, &on));
+        assert!(is_active(ModuleId::Gitlab, &on));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::Gitlab));
+    }
+
+    #[test]
+    fn google_calendar_provides_the_calendar_capability_only() {
+        assert_eq!(
+            serde_json::to_string(&ModuleId::GoogleCalendar).unwrap(),
+            "\"google-calendar\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Capability::Calendar).unwrap(),
+            "\"calendar\""
+        );
+        let on = set(&[ModuleId::GoogleCalendar]);
+        assert!(has_capability(Capability::Calendar, &on));
+        assert!(!has_capability(Capability::Tracker, &on));
+        assert!(is_active(ModuleId::GoogleCalendar, &on));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleCalendar));
+    }
+
+    #[test]
+    fn google_tasks_is_a_tracker_provider_and_not_a_legacy_default() {
+        assert_eq!(
+            serde_json::to_string(&ModuleId::GoogleTasks).unwrap(),
+            "\"google-tasks\""
+        );
+        let on = set(&[ModuleId::GoogleTasks, ModuleId::Reports]);
+        assert!(has_capability(Capability::Tracker, &on));
+        assert!(is_active(ModuleId::Reports, &on));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleTasks));
+    }
+
+    #[test]
+    fn jira_is_a_tracker_provider_and_not_a_legacy_default() {
+        assert_eq!(serde_json::to_string(&ModuleId::Jira).unwrap(), "\"jira\"");
+        let on = set(&[ModuleId::Jira, ModuleId::Reports]);
+        assert!(has_capability(Capability::Tracker, &on));
+        assert!(is_active(ModuleId::Reports, &on));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::Jira));
+    }
+
+    #[test]
+    fn google_drive_provides_a_docs_source() {
+        assert_eq!(
+            serde_json::to_string(&ModuleId::GoogleDrive).unwrap(),
+            "\"google-drive\""
+        );
+        let on = set(&[ModuleId::GoogleDrive]);
+        assert!(has_capability(Capability::DocsSource, &on));
+        assert!(!has_capability(Capability::Calendar, &on));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleDrive));
+    }
+
+    #[test]
+    fn google_chat_provides_chat_and_gmail_provides_mail() {
+        assert_eq!(
+            serde_json::to_string(&ModuleId::GoogleChat).unwrap(),
+            "\"google-chat\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ModuleId::Gmail).unwrap(),
+            "\"gmail\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Capability::Mail).unwrap(),
+            "\"mail\""
+        );
+        assert!(has_capability(
+            Capability::Chat,
+            &set(&[ModuleId::GoogleChat])
+        ));
+        let mail = set(&[ModuleId::Gmail]);
+        assert!(has_capability(Capability::Mail, &mail));
+        assert!(!has_capability(Capability::Chat, &mail));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::Gmail));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleChat));
     }
 
     #[tokio::test]
@@ -714,7 +926,7 @@ mod tests {
 
     #[test]
     fn every_id_has_a_spec() {
-        for id in ModuleId::ALL {
+        for id in all_ids() {
             assert_eq!(spec(id).id, id);
         }
     }
