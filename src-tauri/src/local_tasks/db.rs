@@ -1169,18 +1169,18 @@ async fn sprint_exists(conn: &mut SqliteConnection, id: &str) -> Result<bool, Lt
     )
 }
 
-/// Take the next task number of a list.
+/// Take the next task number of a list. The first statement is the write, so
+/// the transaction takes SQLite's write lock up front and a racing create
+/// waits its turn; reading first and upgrading later fails with "database is
+/// locked" when two creates overlap.
 async fn next_number(conn: &mut SqliteConnection, list_id: &str) -> Result<i64, LtError> {
-    let n: Option<i64> = sqlx::query_scalar("SELECT next_number FROM lt_lists WHERE id = ?1")
-        .bind(list_id)
-        .fetch_optional(&mut *conn)
-        .await?;
-    let n = n.ok_or(LtError::NotFound)?;
-    sqlx::query("UPDATE lt_lists SET next_number = next_number + 1 WHERE id = ?1")
-        .bind(list_id)
-        .execute(&mut *conn)
-        .await?;
-    Ok(n)
+    let n: Option<i64> = sqlx::query_scalar(
+        "UPDATE lt_lists SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1",
+    )
+    .bind(list_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    n.ok_or(LtError::NotFound)
 }
 
 pub(crate) async fn insert_task(
@@ -1797,6 +1797,39 @@ pub(crate) mod tests {
         let tree = load_tree(&pool).await.unwrap();
         let list = tree.lists[0].id.clone();
         (d, pool, list, tree.statuses)
+    }
+
+    /// Creates racing each other (an agent issuing parallel calls) must all
+    /// succeed with distinct numbers, not fail one with a busy error.
+    #[tokio::test]
+    async fn concurrent_creates_all_succeed_with_distinct_numbers() {
+        let (_d, pool, list, _) = seeded().await;
+        let results = futures_join_all((0..8).map(|i| {
+            let (pool, list) = (pool.clone(), list.clone());
+            async move { create_task(&pool, &input(&list, &format!("t{i}"))).await }
+        }))
+        .await;
+        let mut ids: Vec<String> = results
+            .into_iter()
+            .map(|r| r.expect("a concurrent create failed").identifier)
+            .collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 8);
+    }
+
+    async fn futures_join_all<F: std::future::Future + Send + 'static>(
+        futs: impl Iterator<Item = F>,
+    ) -> Vec<F::Output>
+    where
+        F::Output: Send + 'static,
+    {
+        let handles: Vec<_> = futs.map(tokio::spawn).collect();
+        let mut out = Vec::new();
+        for h in handles {
+            out.push(h.await.unwrap());
+        }
+        out
     }
 
     pub(crate) fn input(list: &str, title: &str) -> CreateTaskInput {

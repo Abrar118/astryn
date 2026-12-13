@@ -355,6 +355,9 @@ pub const CORE_COMMANDS: &[&str] = &[
     "cancel_google_sign_in",
     "google_sign_out",
     "get_jira_status",
+    "get_mcp_status",
+    "set_mcp_access",
+    "regenerate_mcp_token",
 ];
 
 /// The module that owns a registered Tauri command, if it is not core.

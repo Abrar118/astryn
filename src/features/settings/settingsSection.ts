@@ -3,6 +3,7 @@ import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, GoogleIcon, JiraIco
 import {
   Blocks,
   BookText,
+  Bot,
   BrainCircuit,
   Calendar,
   ListTodo,
@@ -24,6 +25,7 @@ export type SettingsSection =
   | "documentation"
   | "local-tasks"
   | "ai"
+  | "agents"
   | "appearance"
   | "calendar";
 
@@ -63,6 +65,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       { id: "local-tasks", label: "Local tasks", icon: ListTodo, module: "local-tasks", tint: "tint-green" },
       { id: "documentation", label: "Documentation", icon: BookText, module: "docs", tint: "tint-amber" },
       { id: "ai", label: "AI", icon: BrainCircuit, module: "llm", tint: "tint-violet" },
+      { id: "agents", label: "Agent access", icon: Bot, module: "core", tint: "tint-blue" },
     ],
   },
   {
