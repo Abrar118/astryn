@@ -33,14 +33,14 @@ describe("InboxView", () => {
     setup([note("1"), note("2", { read: true })]);
     render(<InboxView />);
     expect(screen.getByText("1 unread")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Unread: ENG-1 Title 1/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^ENG-2 Title 2/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /^Unread: ENG-1 Title 1/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /^ENG-2 Title 2/ })).toBeInTheDocument();
   });
 
   it("moves through the list with j / k and opens with a click", () => {
     setup([note("1"), note("2"), note("3")]);
     render(<InboxView />);
-    const rows = screen.getAllByRole("button", { name: /ENG-/ });
+    const rows = screen.getAllByRole("option");
     expect(rows.map((r) => r.tabIndex)).toEqual([0, -1, -1]);
     rows[0].focus();
     fireEvent.keyDown(rows[0], { key: "j" });
@@ -50,7 +50,7 @@ describe("InboxView", () => {
     fireEvent.keyDown(rows[2], { key: "k" });
     expect(rows[1]).toHaveFocus();
     fireEvent.click(rows[1]);
-    expect(rows[1]).toHaveAttribute("aria-current", "true");
+    expect(rows[1]).toHaveAttribute("aria-selected", "true");
   });
 
   it("offers a retry when notifications cannot be read", () => {
