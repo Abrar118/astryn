@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 
 const active = vi.hoisted(() => ({ ids: ["linear", "slack", "teams"] as string[] }));
 
@@ -8,7 +9,9 @@ vi.mock("@/lib/modules", async (orig) => ({
   ...(await orig<typeof import("@/lib/modules")>()),
   useModules: () => ({ isActive: (id: string) => active.ids.includes(id) }),
 }));
-vi.mock("./InboxView", () => ({ InboxView: () => <p>linear page</p> }));
+vi.mock("./InboxView", () => ({
+  InboxView: ({ sourceTabs }: { sourceTabs?: ReactNode }) => <div>{sourceTabs}<p>linear page</p></div>,
+}));
 vi.mock("@/features/slack/SlackPage", () => ({ SlackPage: () => <p>slack page</p> }));
 vi.mock("@/features/teams/TeamsPage", () => ({ TeamsPage: () => <p>teams page</p> }));
 vi.mock("@/features/google-chat/GoogleChatPage", () => ({ GoogleChatPage: () => <p>google chat page</p> }));
@@ -26,14 +29,17 @@ describe("InboxPage", () => {
   it("shows one tab per active source and opens on the first", () => {
     active.ids = ["slack", "teams"];
     render(<InboxPage />);
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Slack", "Teams"]);
+    expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label"))).toEqual(["Slack", "Teams"]);
     expect(screen.getByText("slack page")).toBeTruthy();
   });
 
   it("adds Google Chat and Gmail tabs, in order, when those modules are active", () => {
     active.ids = ["linear", "slack", "teams", "google-chat", "gmail"];
     render(<InboxPage />);
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Linear", "Slack", "Teams", "Google Chat", "Gmail"]);
+    expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label"))).toEqual(["Linear", "Slack", "Teams", "Google Chat", "Gmail"]);
+    // Only the open tab spells out its name; the rest are icon-only.
+    expect(screen.getByRole("tab", { name: "Linear" }).textContent).toBe("Linear");
+    expect(screen.getByRole("tab", { name: "Slack" }).textContent).toBe("");
     fireEvent.click(screen.getByRole("tab", { name: "Gmail" }));
     expect(screen.getByText("gmail page")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Google Chat" }));
