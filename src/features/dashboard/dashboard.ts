@@ -8,6 +8,7 @@ import type {
   SlackCatchup,
 } from "@/lib/commands";
 import { addDays } from "@/lib/dates";
+import { trackerOf } from "@/lib/tracker";
 import { fmtDate } from "@/features/issues/IssueRow";
 
 export type DashboardInput = {
@@ -369,6 +370,29 @@ export function dueLoad(
       count: countByDate.get(date) ?? 0,
     };
   });
+}
+
+/**
+ * Open tickets assigned to me in the shared trackers (Jira and Linear), backlog
+ * left out: in-progress ones first (latest change on top), then the ones to
+ * start by due date and priority.
+ */
+export function myTickets(issues: IssueListItem[], viewerIds: readonly string[]): IssueListItem[] {
+  const started = (issue: IssueListItem) => Number(issue.stateType === "started");
+  return issues
+    .filter((issue) => {
+      const tracker = trackerOf(issue.id);
+      return (tracker === "jira" || tracker === "linear")
+        && viewerIssue(issue, viewerIds)
+        && (issue.stateType === "started" || issue.stateType === "unstarted");
+    })
+    .sort((a, b) => {
+      if (started(a) !== started(b)) return started(b) - started(a);
+      if (started(a)) return b.updatedAt.localeCompare(a.updatedAt);
+      return (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999")
+        || priorityRank(a.priority) - priorityRank(b.priority)
+        || b.updatedAt.localeCompare(a.updatedAt);
+    });
 }
 
 function priorityRank(priority: number): number {

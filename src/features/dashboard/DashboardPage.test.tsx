@@ -553,6 +553,30 @@ describe("DashboardPage", () => {
     expect([...names("Needs you"), ...names("New since you last looked")]).toContain(name);
   });
 
+  it("shows my in-progress tickets with their merge request, and marks a newly assigned one", () => {
+    vi.useFakeTimers();
+    const ticket = (n: number) => issue({ id: `jr_${n}`, identifier: `PROJ-${n}`, title: `Ticket ${n}`, stateType: "started", dueDate: null });
+    const jiraIssues = [{ id: "jr_1", identifier: "PROJ-1", title: "x", stateName: null, stateType: "started", stateColor: "" }];
+    queryState.issues = { data: [ticket(1)], isLoading: false, isError: false };
+    queryState.githubPrs = {
+      data: { prs: [pr({ bucket: "mine", ciStatus: "failure", jiraIssues })], meta: [] }, isLoading: false, isError: false,
+    };
+    const first = render(<DashboardPage />);
+    const list = () => within(screen.getByRole("list", { name: "My tickets" }));
+    expect(list().getByText("Pipeline failed")).toBeInTheDocument();
+    expect(list().queryByText("new")).toBeNull();
+    vi.advanceTimersByTime(5_000);
+    first.unmount();
+
+    queryState.issues = { data: [ticket(1), ticket(2)], isLoading: false, isError: false };
+    render(<DashboardPage />);
+    const rows = list().getAllByRole("button");
+    expect(rows[0].textContent).toContain("Ticket 2new");
+    expect(rows[1].textContent).not.toContain("new");
+    fireEvent.click(rows[0]);
+    expect(setParams).toHaveBeenCalledWith({ issue: "jr_2" });
+  });
+
   it("keeps overdue work out of the week agenda", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-26T06:00:00Z"));

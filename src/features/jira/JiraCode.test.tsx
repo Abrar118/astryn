@@ -51,7 +51,7 @@ describe("JiraCode", () => {
     render(<JiraCode ticketId="jr_1" identifier="PROJ-1" />);
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
       "Open Change 4, Open, Pipeline passed",
-      "Open Change 2, CI failing, Pipeline failed",
+      "Open Change 2, Open, Pipeline failed",
       "Open Change 1, Merged",
     ]);
     expect(screen.getByText("g/app!2")).toBeTruthy();

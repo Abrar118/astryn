@@ -12,6 +12,7 @@ import {
   attentionItems,
   dashboardMetrics,
   dueLoad,
+  myTickets,
   noModulesActive,
   weekPreview,
   workloadBuckets,
@@ -414,5 +415,23 @@ describe("attentionItems: GitLab, Google Chat, meetings and WhatsApp", () => {
   it("drops the rows of a source that is off", () => {
     const items = attentionItems({ ...base, whatsapp: [{ id: "w", name: "P", unread: 1 }], active: { whatsapp: false } });
     expect(items).toEqual([]);
+  });
+});
+
+describe("myTickets", () => {
+  it("lists my started tickets first, then the ones to start, from shared trackers only", () => {
+    const mine = (id: string, stateType: string, over: Partial<IssueListItem> = {}) =>
+      issue({ id, stateType, assigneeId: "viewer", dueDate: null, ...over });
+    const tickets = myTickets([
+      mine("jr_todo", "unstarted"),
+      mine("jr_due", "unstarted", { dueDate: "2026-08-01" }),
+      mine("jr_old", "started", { updatedAt: "2026-07-01T00:00:00Z" }),
+      mine("iss-new", "started", { updatedAt: "2026-07-20T00:00:00Z" }),
+      mine("jr_backlog", "backlog"),
+      mine("jr_done", "completed"),
+      mine("jr_other", "started", { assigneeId: "someone" }),
+      mine("lt_local", "started"),
+    ], ["viewer"]);
+    expect(tickets.map((t) => t.id)).toEqual(["iss-new", "jr_old", "jr_due", "jr_todo"]);
   });
 });

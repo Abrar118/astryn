@@ -43,6 +43,14 @@ export function DiffStat({ pr }: { pr: GithubPr }) {
   );
 }
 
+/** The pipeline in words, for places with room to say it. */
+export const PIPELINE: Record<NonNullable<GithubPr["ciStatus"]>, { tone: Lamp; label: string }> = {
+  success: { tone: "success", label: "Pipeline passed" },
+  failure: { tone: "danger", label: "Pipeline failed" },
+  pending: { tone: "info", label: "Pipeline running" },
+  none: { tone: "off", label: "No pipeline status" },
+};
+
 /** CI as a small lamp legend: lit in the state colour, "ci" as the legend. */
 export function CiLegend({ status }: { status: GithubPr["ciStatus"] }) {
   if (!status || status === "none") return null;

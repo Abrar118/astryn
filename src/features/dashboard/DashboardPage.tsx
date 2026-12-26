@@ -14,12 +14,15 @@ import {
   useSlackCatchup,
   useSlackStatus,
 } from "@/lib/queries";
-import { openWhatsappAccount, errorText } from "@/lib/commands";
+import { openWhatsappAccount, errorText, type IssueListItem } from "@/lib/commands";
 import { useGitlabMrs, useGitlabStatus } from "@/lib/gitlabQueries";
 import { useGoogleChatCatchup, useGoogleEvents, useGoogleReady } from "@/lib/googleQueries";
 import { useWhatsappAccounts } from "@/lib/whatsappQueries";
 import { gooeyToast } from "goey-toast";
 import { useTasks, useViewer } from "@/lib/taskQueries";
+import { StatusIcon } from "@/features/drawer/issueGlyphs";
+import { linkedPrs, type LinkedPr } from "@/features/prs/linkedPrs";
+import { PIPELINE, prHealth } from "@/features/prs/prBadges";
 import { requestPr } from "@/features/prs/requestedPr";
 import { useWorkspace, type ViewKind } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
@@ -32,6 +35,7 @@ import {
   attentionItems,
   dashboardMetrics,
   dueLoad,
+  myTickets,
   noModulesActive,
   weekPreview,
   workloadBuckets,
@@ -552,6 +556,88 @@ function WeekAgenda({
   );
 }
 
+// ── My tickets: what I am on, with its merge request ─────────────────────────
+
+const TICKET_ROWS = 8;
+
+function MyTickets({
+  tickets,
+  prs,
+  today,
+  onOpen,
+  onOpenAll,
+}: {
+  tickets: IssueListItem[];
+  prs: Parameters<typeof linkedPrs>[1];
+  today: string;
+  onOpen: (id: string) => void;
+  onOpenAll: () => void;
+}) {
+  const headingId = useId();
+  // A ticket is new once, when it is first assigned; later changes are not news.
+  const versioned = tickets.map((ticket) => ({ ticket, key: `ticket:${ticket.id}`, version: "assigned" }));
+  const { memory } = useNeedsMemory(versioned);
+  const fresh = versioned.filter((v) => isNew(memory, v));
+  const rows = [...fresh, ...versioned.filter((v) => !isNew(memory, v))].slice(0, TICKET_ROWS);
+  return (
+    <section aria-labelledby={headingId} className="dash-panel">
+      <div className="flex items-baseline justify-between gap-3 border-b border-border px-4 py-3">
+        <SectionTitle id={headingId}>
+          My tickets
+          {tickets.length > 0 && <span className="ml-2 font-normal tabular-nums text-muted-foreground">{tickets.length}</span>}
+        </SectionTitle>
+        <button type="button" onClick={onOpenAll} className="dash-control flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-foreground underline-offset-4 hover:underline">
+          All issues
+          <ChevronRight className="size-3.5 text-muted-foreground" />
+        </button>
+      </div>
+      {rows.length === 0 ? (
+        <QueueMessage tone="success" title="No open tickets" body="Nothing assigned to you is in progress or waiting to start." />
+      ) : (
+        <ul aria-label="My tickets" className="dash-week-row-list">
+          {rows.map(({ ticket, key }) => {
+            const [link] = linkedPrs(ticket.id, prs);
+            return (
+              <li key={key}>
+                <button type="button" onClick={() => onOpen(ticket.id)} className="dash-control dash-ticket-row">
+                  <StatusIcon type={ticket.stateType} color={ticket.stateColor} />
+                  <span className="truncate font-mono text-[12px] text-muted-foreground">{ticket.identifier}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-[13px] text-foreground">{ticket.title}</span>
+                    {fresh.some((v) => v.key === key) && (
+                      <span className="shrink-0 rounded-md border border-border px-1.5 text-[11px] text-foreground">new</span>
+                    )}
+                  </span>
+                  <span className="flex items-center gap-3 text-[12px] text-muted-foreground">
+                    {link && <TicketCode {...link} />}
+                    {ticket.dueDate && (
+                      <span className={cn("tabular-nums", ticket.dueDate < today && "text-destructive")}>{dueLabel(ticket.dueDate, today)}</span>
+                    )}
+                    <span className="dash-ticket-state truncate">{ticket.stateName}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** A ticket's merge request in a few words: its number and pipeline, or how it stands. */
+function TicketCode({ host, pr }: LinkedPr) {
+  const health = prHealth(pr);
+  const pipeline = pr.bucket !== "merged" && pr.ciStatus && pr.ciStatus !== "none" ? PIPELINE[pr.ciStatus] : null;
+  return (
+    <span className="dash-ticket-code flex items-center gap-1.5">
+      <IndicatorLamp tone={pipeline?.tone ?? health.tone} className={pipeline ? undefined : health.className} />
+      <span className="font-mono">{host === "gitlab" ? "!" : "#"}{pr.number}</span>
+      <span>{pipeline?.label ?? health.label}</span>
+    </span>
+  );
+}
+
 // ── Sources: provider health below the fold ──────────────────────────────────
 
 function SourcesPanel({ sources }: { sources: SourceLamp[] }) {
@@ -941,6 +1027,19 @@ export function DashboardPage() {
           <Readouts readouts={readouts} />
           <AttentionQueue items={attention} onOpen={openAttention} loading={anyLoading} partial={attentionPartial} />
         </section>
+
+        {(linearOn || isActive("jira")) && taskDataAvailable && (
+          <MyTickets
+            tickets={myTickets(issues, viewerIds)}
+            prs={[
+              { host: "gitlab", prs: gitlabQuery.data?.prs },
+              { host: "github", prs },
+            ]}
+            today={today}
+            onOpen={(id) => setParams({ issue: id })}
+            onOpenAll={() => setActiveView(issuesView)}
+          />
+        )}
 
         <div className="dash-lower">
           {active.tracker && (

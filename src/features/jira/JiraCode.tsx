@@ -1,15 +1,14 @@
 import { useBitbucketPrs } from "@/lib/bitbucketQueries";
 import { useGitlabMrs } from "@/lib/gitlabQueries";
-import type { GithubPr } from "@/lib/commands";
 import { MODULES, useModules } from "@/lib/modules";
 import { useGithubPrs } from "@/lib/queries";
 import { useWorkspace, type ViewKind } from "@/lib/tabs";
-import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
+import { IndicatorLamp } from "@/components/IndicatorLamp";
 import { DrawerSection } from "@/features/drawer/TaskDetailView";
 import type { CodeHostApi } from "@/features/prs/codeHost";
-import { PrHealthLamp, prHealth } from "@/features/prs/prBadges";
+import { PIPELINE, PrHealthLamp, prHealth } from "@/features/prs/prBadges";
+import { linkedPrs, type LinkedPr } from "@/features/prs/linkedPrs";
 import { requestPr } from "@/features/prs/requestedPr";
-import { linkedPrs, type LinkedPr } from "./linkedPrs";
 
 const VIEW: Record<CodeHostApi["id"], ViewKind> = {
   github: "prs",
@@ -17,17 +16,12 @@ const VIEW: Record<CodeHostApi["id"], ViewKind> = {
   bitbucket: "bitbucket-prs",
 };
 
-const PIPELINE: Record<NonNullable<GithubPr["ciStatus"]>, { tone: Lamp; label: string }> = {
-  success: { tone: "success", label: "Pipeline passed" },
-  failure: { tone: "danger", label: "Pipeline failed" },
-  pending: { tone: "info", label: "Pipeline running" },
-  none: { tone: "off", label: "No pipeline status" },
-};
-
 function LinkedPrRow({ host, pr, onOpen }: LinkedPr & { onOpen: () => void }) {
   const Icon = MODULES[host].icon;
   const pipeline = PIPELINE[pr.ciStatus ?? "none"];
   const title = pr.title ?? "Untitled";
+  // The pipeline has its own line, so the state leaves it out.
+  const state = { ...pr, ciStatus: null };
   // The lists of merged ones carry no pipeline.
   const merged = pr.bucket === "merged";
   return (
@@ -35,7 +29,7 @@ function LinkedPrRow({ host, pr, onOpen }: LinkedPr & { onOpen: () => void }) {
       <button
         type="button"
         onClick={onOpen}
-        aria-label={`Open ${title}, ${prHealth(pr).label}${merged ? "" : `, ${pipeline.label}`}`}
+        aria-label={`Open ${title}, ${prHealth(state).label}${merged ? "" : `, ${pipeline.label}`}`}
         className="dash-control flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-accent"
       >
         <Icon className="size-4 shrink-0 text-muted-foreground" />
@@ -47,10 +41,10 @@ function LinkedPrRow({ host, pr, onOpen }: LinkedPr & { onOpen: () => void }) {
             {pr.number}
           </span>
         </span>
-        <span className="flex shrink-0 flex-col gap-1 text-[12px] text-muted-foreground">
+        <span className="flex w-36 shrink-0 flex-col gap-1 text-[12px] text-muted-foreground">
           <span className="flex items-center gap-1.5">
-            <PrHealthLamp pr={pr} />
-            {prHealth(pr).label}
+            <PrHealthLamp pr={state} />
+            {prHealth(state).label}
           </span>
           {!merged && (
             <span className={`flex items-center gap-1.5 ${pipeline.tone === "danger" ? "text-destructive" : ""}`}>
