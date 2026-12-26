@@ -36,6 +36,14 @@ pub async fn identifiers(pool: &SqlitePool) -> Result<HashSet<String>, sqlx::Err
     Ok(keys.into_iter().collect())
 }
 
+/// The synced ticket with this key, in any case.
+pub async fn id_for_key(pool: &SqlitePool, key: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM jira_issues WHERE upper(identifier) = upper(?1)")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
+}
+
 /// Drop the cached issues and the sync cursor (kept: credentials, picked projects).
 pub async fn wipe_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;

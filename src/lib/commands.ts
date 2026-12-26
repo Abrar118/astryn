@@ -1439,6 +1439,8 @@ export const clearJiraCredentials = (): Promise<void> => invoke("clear_jira_cred
 export type McpStatus = {
   enabled: boolean;
   readWrite: boolean;
+  /** Whether agents may read Google Chat mentions. */
+  chat: boolean;
   port: number;
   listening: boolean;
   /** What the agent's MCP config launches (not a secret). */
@@ -1451,8 +1453,8 @@ export const getKeepRunning = (): Promise<boolean> => invoke("get_keep_running")
 export const setKeepRunning = (on: boolean): Promise<boolean> => invoke("set_keep_running", { on });
 
 export const getMcpStatus = (): Promise<McpStatus> => invoke("get_mcp_status");
-export const setMcpAccess = (enabled: boolean, readWrite: boolean): Promise<McpStatus> =>
-  invoke("set_mcp_access", { enabled, readWrite });
+export const setMcpAccess = (access: Pick<McpStatus, "enabled" | "readWrite" | "chat">): Promise<McpStatus> =>
+  invoke("set_mcp_access", access);
 export const regenerateMcpToken = (): Promise<McpStatus> => invoke("regenerate_mcp_token");
 export const getJiraStatus = (): Promise<JiraStatus> => invoke("get_jira_status");
 export const testJiraConnection = (): Promise<JiraStatus> => invoke("test_jira_connection");

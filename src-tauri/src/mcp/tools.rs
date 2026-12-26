@@ -2,7 +2,8 @@
 //! the Tauri command list. Each tool calls the same command function the UI
 //! does, so module guards and generation guards apply unchanged. No tool reads,
 //! writes, or returns credentials, settings, or provider connections; results
-//! are cached product data (tasks, calendar items, report facts) and sanitized
+//! are product data (tasks, calendar items, report facts, merge requests, and
+//! Chat mentions behind their own switch) and sanitized
 //! `CmdError` messages.
 
 use serde::de::DeserializeOwned;
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+use super::{work, McpSettings};
 use crate::commands::{self, AppState};
 use crate::generators::facts::ReportKind;
 use crate::local_tasks::db::{CreateTaskInput, Filters, TaskPatch};
@@ -20,11 +22,30 @@ const MAX_RESULT_CHARS: usize = 100_000;
 /// Longest calendar window one call may ask for.
 const MAX_CALENDAR_DAYS: i64 = 366;
 
+/// What the owner must have allowed, beyond agent access itself.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Gate {
+    Read,
+    /// Changes Astryn data.
+    Write,
+    /// Returns what other people wrote in Google Chat.
+    Chat,
+}
+
+impl Gate {
+    fn open(self, allowed: McpSettings) -> bool {
+        match self {
+            Gate::Read => true,
+            Gate::Write => allowed.read_write,
+            Gate::Chat => allowed.chat,
+        }
+    }
+}
+
 pub struct Tool {
     pub name: &'static str,
     pub description: &'static str,
-    /// Changes Astryn data. Hidden unless the owner allowed read/write access.
-    pub write: bool,
+    pub gate: Gate,
     /// Offered while at least one of these modules is enabled.
     pub owners: &'static [ModuleId],
     pub schema: fn() -> Value,
@@ -38,6 +59,8 @@ const CALENDAR: &[ModuleId] = &[
     ModuleId::Jira,
     ModuleId::GoogleCalendar,
 ];
+const JIRA: &[ModuleId] = &[ModuleId::Jira];
+const CODE_HOSTS: &[ModuleId] = &[ModuleId::Gitlab, ModuleId::Github, ModuleId::Bitbucket];
 const REPORTS: &[ModuleId] = &[ModuleId::Reports];
 const SYNC: &[ModuleId] = &[
     ModuleId::Linear,
@@ -88,14 +111,14 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "list_local_tree",
         description: "The local task structure: spaces, lists, each list's statuses, sprints and labels, with their ids. Call this first to find the list/status/label ids other tools need.",
-        write: false,
+        gate: Gate::Read,
         owners: LOCAL,
         schema: || object(json!({}), &[]),
     },
     Tool {
         name: "list_local_tasks",
         description: "List local tasks, optionally filtered by list (teamId), space (projectId), or assigneeId \"ME\".",
-        write: false,
+        gate: Gate::Read,
         owners: LOCAL,
         schema: || {
             object(
@@ -111,14 +134,14 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "get_local_task",
         description: "One local task with its checklist (with item ids), comments, subtasks, relations and attachments.",
-        write: false,
+        gate: Gate::Read,
         owners: LOCAL,
         schema: || object(json!({ "id": { "type": "string" } }), &["id"]),
     },
     Tool {
         name: "create_local_task",
         description: "Create a local task in a list. Dates are YYYY-MM-DD; priority is an integer 0-4 (0 = none).",
-        write: true,
+        gate: Gate::Write,
         owners: LOCAL,
         schema: || {
             object(
@@ -143,7 +166,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "update_local_task",
         description: "Change a local task. In `patch`, omitted fields stay as they are and null clears a nullable field (dueDate, startDate, assigneeId, description, estimate, cycleId, parentId). Use this to reschedule: set dueDate/startDate. `stateId` is a status id, `teamId` moves it to another list.",
-        write: true,
+        gate: Gate::Write,
         owners: LOCAL,
         schema: || {
             object(
@@ -175,14 +198,14 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "delete_local_task",
         description: "Permanently delete a local task. Astryn keeps daily backups, but ask the user before deleting.",
-        write: true,
+        gate: Gate::Write,
         owners: LOCAL,
         schema: || object(json!({ "id": { "type": "string" } }), &["id"]),
     },
     Tool {
         name: "add_local_checklist_item",
         description: "Add a checklist item to a local task.",
-        write: true,
+        gate: Gate::Write,
         owners: LOCAL,
         schema: || {
             object(
@@ -194,7 +217,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "update_local_checklist_item",
         description: "Rename a checklist item or tick/untick it (`done`). Item ids come from get_local_task.",
-        write: true,
+        gate: Gate::Write,
         owners: LOCAL,
         schema: || {
             object(
@@ -210,7 +233,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "add_local_comment",
         description: "Add a comment to a local task.",
-        write: true,
+        gate: Gate::Write,
         owners: LOCAL,
         schema: || {
             object(
@@ -222,28 +245,85 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "get_calendar",
         description: "Everything scheduled in a date range, from the cache: Linear issues, local tasks, Jira issues and Google Tasks by due date, plus Google Calendar events. Only enabled sources appear. Sync first for fresh data.",
-        write: false,
+        gate: Gate::Read,
         owners: CALENDAR,
         schema: date_range,
     },
     Tool {
         name: "get_report",
         description: "The fact sheet behind the daily scrum or weekly review: what was done and what is in flight, from the sections the user chose for that report. No AI prose; write the summary yourself. The week starts on Sunday in Asia/Dhaka. For `daily`, pass `workdays` (0 = Sunday) so weekends are skipped.",
-        write: false,
+        gate: Gate::Read,
         owners: REPORTS,
         schema: report_args,
     },
     Tool {
         name: "generate_report",
         description: "Write the daily scrum or weekly review with the AI model the user set up in Astryn: the same report the Reports screen produces. Slower than get_report (a model runs, possibly on-device) and sends the fact sheet to that model's provider. If no model is set up or it fails, returns the fact sheet with the reason. Same arguments as get_report.",
-        write: false,
+        gate: Gate::Read,
         owners: REPORTS,
         schema: report_args,
     },
     Tool {
+        name: "list_jira_tickets",
+        description: "Synced Jira tickets, each with the merge requests that name it and their pipeline status. By default only open tickets assigned to the user.",
+        gate: Gate::Read,
+        owners: JIRA,
+        schema: || {
+            object(
+                json!({
+                    "mine": { "type": "boolean", "description": "Default true. False lists everyone's tickets." },
+                    "includeDone": { "type": "boolean", "description": "Default false." }
+                }),
+                &[],
+            )
+        },
+    },
+    Tool {
+        name: "get_jira_ticket",
+        description: "One Jira ticket by key (PROJ-123): description, comments, subtasks, links, and its merge requests with their pipeline status.",
+        gate: Gate::Read,
+        owners: JIRA,
+        schema: || object(json!({ "key": { "type": "string" } }), &["key"]),
+    },
+    Tool {
+        name: "list_merge_requests",
+        description: "GitLab merge requests and GitHub or Bitbucket pull requests, with pipeline status and the Jira tickets they name. Scopes: mine (open, the default), needs_review (waiting for the user's review), merged (the user's recent ones), all.",
+        gate: Gate::Read,
+        owners: CODE_HOSTS,
+        schema: || {
+            object(
+                json!({ "scope": { "type": "string", "enum": ["mine", "needs_review", "merged", "all"] } }),
+                &[],
+            )
+        },
+    },
+    Tool {
+        name: "get_merge_request",
+        description: "One merge or pull request, read live: description, pipeline jobs or checks with their result, reviews, comments, commits and changed files. Take provider, repo and number from list_merge_requests.",
+        gate: Gate::Read,
+        owners: CODE_HOSTS,
+        schema: || {
+            object(
+                json!({
+                    "provider": { "type": "string", "enum": ["gitlab", "github", "bitbucket"] },
+                    "repo": { "type": "string" },
+                    "number": { "type": "integer", "minimum": 1 }
+                }),
+                &["provider", "repo", "number"],
+            )
+        },
+    },
+    Tool {
+        name: "list_chat_mentions",
+        description: "Unread Google Chat messages that mention the user: who wrote, where and when.",
+        gate: Gate::Chat,
+        owners: &[ModuleId::GoogleChat],
+        schema: || object(json!({}), &[]),
+    },
+    Tool {
         name: "sync",
         description: "Refresh the cache from providers (incremental). Omit `sources` to sync every enabled one. Sources: linear, jira, github, gitlab, bitbucket, googleCalendar, googleTasks. Returns ok or an error per source.",
-        write: false,
+        gate: Gate::Read,
         owners: SYNC,
         schema: || {
             object(
@@ -259,21 +339,21 @@ pub const TOOLS: &[Tool] = &[
     },
 ];
 
-/// The tools offered right now: module enabled, and writes only when allowed.
-pub fn visible(state: &AppState, read_write: bool) -> Vec<&'static Tool> {
+/// The tools offered right now: module enabled, and gated ones only when allowed.
+pub fn visible(state: &AppState, allowed: McpSettings) -> Vec<&'static Tool> {
     TOOLS
         .iter()
-        .filter(|t| (read_write || !t.write) && t.owners.iter().any(|m| state.module_active(*m)))
+        .filter(|t| t.gate.open(allowed) && t.owners.iter().any(|m| state.module_active(*m)))
         .collect()
 }
 
-type R = Result<Value, String>;
+pub(super) type R = Result<Value, String>;
 
-fn parse<T: DeserializeOwned>(args: Value) -> Result<T, String> {
+pub(super) fn parse<T: DeserializeOwned>(args: Value) -> Result<T, String> {
     serde_json::from_value(args).map_err(|e| format!("Invalid arguments: {e}"))
 }
 
-fn out<T: Serialize>(r: Result<T, commands::CmdError>) -> R {
+pub(super) fn out<T: Serialize>(r: Result<T, commands::CmdError>) -> R {
     let v = r.map_err(|e| e.to_string())?;
     serde_json::to_value(v).map_err(|_| "Internal error.".to_string())
 }
@@ -320,16 +400,16 @@ pub async fn call(
     app: &AppHandle,
     name: &str,
     args: Value,
-    read_write: bool,
+    allowed: McpSettings,
 ) -> Result<String, String> {
     let state = app.state::<AppState>();
-    let tool = visible(&state, read_write)
+    let tool = visible(&state, allowed)
         .into_iter()
         .find(|t| t.name == name)
         .ok_or_else(|| "Unknown tool, or it is not available right now.".to_string())?;
     let value = run(app, &state, name, args).await?;
     // Tell the open UI to refetch what the agent just changed.
-    if tool.write || name == "sync" {
+    if tool.gate == Gate::Write || name == "sync" {
         let _ = app.emit("agent-data-changed", ());
     }
     let mut text = match value {
@@ -383,6 +463,11 @@ async fn run(app: &AppHandle, state: &AppState, name: &str, args: Value) -> R {
             Ok(Value::String(sheet))
         }
         "generate_report" => generate_report(app, report_window(args)?).await,
+        "list_jira_tickets" => work::list_tickets(app, state, args).await,
+        "get_jira_ticket" => work::get_ticket(app, state, args).await,
+        "list_merge_requests" => work::list_merge_requests(app, state, args).await,
+        "get_merge_request" => work::get_merge_request(app, args).await,
+        "list_chat_mentions" => work::list_chat_mentions(app).await,
         "sync" => sync(app, state, parse::<SyncArgs>(args)?.sources).await,
         _ => Err("Unknown tool.".to_string()),
     }
@@ -558,6 +643,11 @@ mod tests {
         "get_calendar",
         "get_report",
         "generate_report",
+        "list_jira_tickets",
+        "get_jira_ticket",
+        "list_merge_requests",
+        "get_merge_request",
+        "list_chat_mentions",
         "sync",
     ];
 
@@ -566,6 +656,30 @@ mod tests {
     fn the_tool_list_is_exactly_the_reviewed_allowlist() {
         let names: Vec<&str> = TOOLS.iter().map(|t| t.name).collect();
         assert_eq!(names, EXPECTED);
+    }
+
+    #[test]
+    fn chat_needs_its_own_permission_and_changes_need_theirs() {
+        let offered = |allowed: McpSettings| {
+            TOOLS
+                .iter()
+                .filter(|t| t.gate.open(allowed))
+                .map(|t| t.name)
+                .collect::<Vec<_>>()
+        };
+        let read = offered(McpSettings::default());
+        assert!(read.contains(&"list_merge_requests"));
+        assert!(!read.contains(&"list_chat_mentions") && !read.contains(&"delete_local_task"));
+        let write = offered(McpSettings {
+            read_write: true,
+            ..Default::default()
+        });
+        assert!(write.contains(&"delete_local_task") && !write.contains(&"list_chat_mentions"));
+        let chat = offered(McpSettings {
+            chat: true,
+            ..Default::default()
+        });
+        assert!(chat.contains(&"list_chat_mentions") && !chat.contains(&"delete_local_task"));
     }
 
     /// Nothing that sounds like credential or settings access, and nothing that
