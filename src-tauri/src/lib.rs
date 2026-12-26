@@ -20,6 +20,7 @@ mod modules;
 mod secrets;
 mod slack;
 mod teams;
+mod whatsapp;
 
 use std::sync::Arc;
 use tauri::Manager;
@@ -108,6 +109,21 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .on_window_event(|window, event| match event {
+            // A closed WhatsApp window is only hidden, so it keeps counting unread chats.
+            tauri::WindowEvent::CloseRequested { api, .. }
+                if window.label().starts_with(whatsapp::LABEL_PREFIX) =>
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            // Hidden windows must not keep the app running after the main one is gone.
+            tauri::WindowEvent::Destroyed if window.label() == "main" => {
+                window.app_handle().exit(0);
+            }
+            _ => {}
+        })
         .setup(|app| {
             // DB lives in the app data dir (~/Library/Application Support/com.orion.astryn
             // on macOS), created by init_pool if missing. NOT ~/Documents: that folder is
@@ -221,6 +237,14 @@ pub fn run() {
                 google,
                 jira,
             });
+
+            app.manage(whatsapp::Unread::default());
+            let state = app.state::<AppState>();
+            if state.module_active(modules::ModuleId::Whatsapp) {
+                let accounts = tauri::async_runtime::block_on(whatsapp::load_accounts(&state.pool))
+                    .expect("failed to load WhatsApp accounts");
+                whatsapp::start(app.handle(), &accounts);
+            }
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { mcp::start_on_launch(&handle).await });
@@ -441,7 +465,11 @@ pub fn run() {
             commands::google_chat::google_chat_open_link,
             commands::gmail::sync_gmail,
             commands::gmail::list_gmail_inbox,
-            commands::gmail::gmail_open_link
+            commands::gmail::gmail_open_link,
+            commands::whatsapp::list_whatsapp_accounts,
+            commands::whatsapp::add_whatsapp_account,
+            commands::whatsapp::open_whatsapp_account,
+            commands::whatsapp::remove_whatsapp_account
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

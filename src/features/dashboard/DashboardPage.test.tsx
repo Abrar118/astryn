@@ -242,6 +242,18 @@ vi.mock("@/lib/queries", () => ({
   useDocsSources: () => queryState.docsSources,
 }));
 
+// The later sources are off unless a test turns them on.
+const LATER = ["gitlab", "google-chat", "google-calendar", "whatsapp"];
+vi.mock("@/lib/gitlabQueries", () => ({
+  useGitlabMrs: () => ({ data: undefined, isError: false, isLoading: false }),
+  useGitlabStatus: () => ({ data: undefined, isError: false, isLoading: false }),
+}));
+vi.mock("@/lib/googleQueries", () => ({
+  useGoogleChatCatchup: () => ({ data: undefined, isError: false }),
+  useGoogleEvents: () => ({ data: undefined, isError: false }),
+  useGoogleReady: () => ({ ready: false, needsReconnect: false, loaded: false }),
+}));
+vi.mock("@/lib/whatsappQueries", () => ({ useWhatsappAccounts: () => ({ data: undefined }) }));
 vi.mock("@/lib/modules", async (orig) => ({
   ...(await orig<typeof import("@/lib/modules")>()),
   useModules: () => ({ isActive: (id: string) => moduleOn.current(id), hasCapability: () => true, disabledScreens: screensOff.current, ready: true }),
@@ -283,7 +295,7 @@ beforeEach(() => {
   setActiveView.mockReset();
   setParams.mockReset();
   useNotificationsCall.mockReset();
-  moduleOn.current = () => true;
+  moduleOn.current = (id) => !LATER.includes(id);
   screensOff.current = [];
 });
 

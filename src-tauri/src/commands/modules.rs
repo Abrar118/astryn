@@ -258,6 +258,12 @@ pub async fn remove_module_data_logic(
             db::docs::wipe_clickup_cache(pool).await.map_err(db_err)?;
             keychain(&store, |s| s.delete(super::clickup::CLICKUP_TOKEN_ACCOUNT)).await?;
         }
+        // The account list; each login's folder is removed by the command.
+        ModuleId::Whatsapp => {
+            db::save_setting(pool, crate::whatsapp::ACCOUNTS_KEY, "[]")
+                .await
+                .map_err(db_err)?;
+        }
         // Nothing persisted: in-memory state only.
         ModuleId::Reports | ModuleId::LinkPreviews => {}
     }
@@ -326,6 +332,7 @@ pub async fn set_disabled_screens(
 
 #[tauri::command]
 pub async fn set_enabled_modules(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     ids: Vec<ModuleId>,
 ) -> Result<ModulesView, CmdError> {
@@ -371,6 +378,14 @@ pub async fn set_enabled_modules(
         state.google.gmail_generation.fetch_add(1, Ordering::SeqCst);
     }
     bump_clickup_generation(&disabled, &state.clickup_generation);
+    if disabled.contains(&ModuleId::Whatsapp) {
+        crate::whatsapp::close_all(&app);
+    } else if state.module_active(ModuleId::Whatsapp) {
+        let accounts = crate::whatsapp::load_accounts(&state.pool)
+            .await
+            .map_err(|_| CmdError::Internal)?;
+        crate::whatsapp::start(&app, &accounts);
+    }
     modules_view(&state)
 }
 
@@ -408,7 +423,13 @@ pub async fn remove_module_data(
         let dir = super::local_tasks::backups_dir(&app)?;
         crate::local_tasks::backup::write_safety(&state.pool, &dir, "before-removal").await?;
     }
-    remove_module_data_locked(&state.pool, state.secret_store.clone(), &state.modules, id).await
+    remove_module_data_locked(&state.pool, state.secret_store.clone(), &state.modules, id).await?;
+    if id == ModuleId::Whatsapp {
+        if let Some(root) = crate::whatsapp::data_root(&app) {
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use futures_util::stream::{self, StreamExt, TryStreamExt};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -114,6 +115,55 @@ struct SpaceUnread {
     unread: Vec<ParsedMessage>,
 }
 
+/// Spaces read at the same time: quicker, while staying well inside Chat's rate limit.
+const PARALLEL_SPACES: usize = 6;
+
+/// One space's unread messages; `None` when there are none or it can't be read.
+async fn space_unread<A: ChatApi>(
+    api: &A,
+    space: ParsedSpace,
+    me: Option<&str>,
+    now: OffsetDateTime,
+) -> Result<Option<SpaceUnread>, CmdError> {
+    let marker = match api.read_state(&space.id).await {
+        Ok(v) => chat::last_read(&v),
+        // Never read: everything inside the lookback is unread.
+        Err(GoogleError::NotFound) => None,
+        Err(e) if skippable(&e) => return Ok(None),
+        Err(e) => return Err(map_google_err(e)),
+    };
+    let since = chat::unread_since(marker, now);
+    // Nothing was said after the marker: no message request needed.
+    if space.last_active.is_some_and(|t| t <= since) {
+        return Ok(None);
+    }
+    let items = match api
+        .messages(
+            &space.id,
+            &chat::after_filter(since),
+            chat::MAX_MESSAGES_PER_SPACE,
+        )
+        .await
+    {
+        Ok(i) => i,
+        Err(e) if skippable(&e) => return Ok(None),
+        Err(e) => return Err(map_google_err(e)),
+    };
+    let mut unread: Vec<ParsedMessage> = chat::parse_messages(&items)
+        .into_iter()
+        .filter(|m| chat::is_unread(m, since, me))
+        .collect();
+    if unread.is_empty() {
+        return Ok(None);
+    }
+    unread.sort_by_key(|m| std::cmp::Reverse(m.created));
+    Ok(Some(SpaceUnread {
+        space,
+        since,
+        unread,
+    }))
+}
+
 fn message_row(space_id: &str, m: &ParsedMessage, me: Option<&str>) -> cdb::MessageInsert {
     cdb::MessageInsert {
         space_id: space_id.to_string(),
@@ -169,50 +219,24 @@ pub async fn sync_logic<A: ChatApi>(
         }
     }
 
+    // Each space needs its read marker, then maybe its messages, so several
+    // spaces are read at once. `buffered` keeps the most-recent-first order.
+    let looked: Vec<Option<SpaceUnread>> = stream::iter(spaces.into_iter().map(|space| {
+        let me = me.as_deref();
+        async move { space_unread(api, space, me, now).await }
+    }))
+    .buffered(PARALLEL_SPACES)
+    .try_collect()
+    .await?;
+
     let mut found: Vec<SpaceUnread> = Vec::new();
     let mut total = 0usize;
-    for space in spaces {
+    for space in looked.into_iter().flatten() {
         if total >= chat::MAX_MESSAGES_TOTAL {
             break;
         }
-        let marker = match api.read_state(&space.id).await {
-            Ok(v) => chat::last_read(&v),
-            // Never read: everything inside the lookback is unread.
-            Err(GoogleError::NotFound) => None,
-            Err(e) if skippable(&e) => continue,
-            Err(e) => return Err(map_google_err(e)),
-        };
-        let since = chat::unread_since(marker, now);
-        // Nothing was said after the marker: no message request needed.
-        if space.last_active.is_some_and(|t| t <= since) {
-            continue;
-        }
-        let items = match api
-            .messages(
-                &space.id,
-                &chat::after_filter(since),
-                chat::MAX_MESSAGES_PER_SPACE,
-            )
-            .await
-        {
-            Ok(i) => i,
-            Err(e) if skippable(&e) => continue,
-            Err(e) => return Err(map_google_err(e)),
-        };
-        let mut unread: Vec<ParsedMessage> = chat::parse_messages(&items)
-            .into_iter()
-            .filter(|m| chat::is_unread(m, since, me.as_deref()))
-            .collect();
-        if unread.is_empty() {
-            continue;
-        }
-        unread.sort_by_key(|m| std::cmp::Reverse(m.created));
-        total += unread.len();
-        found.push(SpaceUnread {
-            space,
-            since,
-            unread,
-        });
+        total += space.unread.len();
+        found.push(space);
     }
 
     // Threads I took part in with replies after their read marker. Each

@@ -24,6 +24,7 @@ import {
   Inbox,
   LayoutDashboard,
   Link2,
+  MessageCircle,
   List,
   ListTodo,
   Network,
@@ -180,6 +181,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "Google Drive", icon: GoogleDriveIcon, description: "Google Docs in the Drive folders you pick, as a documentation source.", removes: ["cached Google Docs and their search index (the folders you picked stay; your Google sign-in is kept)"] },
   "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Google Chat", icon: GoogleChatIcon, description: "Unread spaces, DMs, mentions and threads from Google Chat.", removes: ["cached Google Chat messages (your Google sign-in is kept; sign out in Settings, Google)"] },
   gmail: { kind: "provider", provides: ["mail"], requires: [], optional: [], name: "Gmail", icon: GmailIcon, description: "Your unread inbox, grouped by category.", removes: ["cached Gmail metadata (your Google sign-in is kept; sign out in Settings, Google)"] },
+  whatsapp: { kind: "provider", provides: [], requires: [], optional: [], name: "WhatsApp", icon: MessageCircle, description: "WhatsApp Web in its own window for each account, with unread counts.", removes: ["your WhatsApp account list and their logins on this computer"] },
 };
 
 export const MODULE_IDS = Object.keys(MODULES) as ModuleId[];

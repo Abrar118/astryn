@@ -18,6 +18,7 @@ import { LocalTasksSection } from "./sections/LocalTasksSection";
 import { ModulesSection } from "./sections/ModulesSection";
 import { SlackSection } from "./sections/SlackSection";
 import { TeamsSection } from "./sections/TeamsSection";
+import { WhatsappSection } from "./sections/WhatsappSection";
 
 function SectionBody({ section }: { section: SettingsSection }) {
   switch (section) {
@@ -43,6 +44,8 @@ function SectionBody({ section }: { section: SettingsSection }) {
       return <GoogleSection />;
     case "clickup":
       return <ClickupSection />;
+    case "whatsapp":
+      return <WhatsappSection />;
     case "documentation":
       return <DocsSection />;
     case "ai":

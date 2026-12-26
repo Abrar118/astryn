@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type {
+  ChatCatchup,
+  GoogleEvent,
   GithubPr,
   IssueListItem,
   Notification,
@@ -364,5 +366,40 @@ describe("module gating", () => {
   it("reports the empty state only when nothing is active", () => {
     expect(noModulesActive({ tracker: false, inbox: false, github: false, slack: false })).toBe(true);
     expect(noModulesActive({ tracker: false, inbox: false, github: true, slack: false })).toBe(false);
+  });
+});
+
+describe("attentionItems: GitLab, Google Chat, meetings and WhatsApp", () => {
+  const base = { issues: [], prs: [], notifications: [], slack: undefined, viewerIds: [], today: "2026-12-26" };
+
+  it("lists a failed pipeline on my MR, a direct chat, a meeting about to start and unread WhatsApp", () => {
+    const items = attentionItems({
+      ...base,
+      now: new Date("2026-12-26T09:30:00Z"),
+      mrs: [pr({ id: "g/app#4", repo: "g/app", number: 4, bucket: "mine", ciStatus: "failure" })],
+      events: [
+        { id: "e", title: "Standup", allDay: false, startAt: "2026-12-26T10:00:00Z", endAt: "2026-12-26T10:15:00Z" } as GoogleEvent,
+        { id: "late", title: "Later", allDay: false, startAt: "2026-12-26T14:00:00Z", endAt: "2026-12-26T15:00:00Z" } as GoogleEvent,
+      ],
+      chat: {
+        lastSyncedAt: null,
+        threads: [],
+        mentions: [],
+        conversations: [{ id: "c", kind: "dm", name: "Sam", unreadCount: 2, latestTs: "1", latestSnippet: "hi" }],
+      } as unknown as ChatCatchup,
+      whatsapp: [{ id: "w", name: "Personal", unread: 3 }],
+    });
+    expect(items.map((i) => [i.source, i.detail])).toEqual([
+      ["meeting", "Starting soon"],
+      ["gitlab", "Pipeline failed"],
+      ["chat", "Direct message"],
+      ["whatsapp", "WhatsApp"],
+    ]);
+    expect(items[1].context).toBe("g/app !4");
+  });
+
+  it("drops the rows of a source that is off", () => {
+    const items = attentionItems({ ...base, whatsapp: [{ id: "w", name: "P", unread: 1 }], active: { whatsapp: false } });
+    expect(items).toEqual([]);
   });
 });

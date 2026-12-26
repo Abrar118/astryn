@@ -2,6 +2,8 @@ import { useSyncLoop } from "@/lib/queries";
 import { useJiraSync } from "@/lib/jiraQueries";
 import { useLocalBackup } from "@/lib/localTaskQueries";
 import { useModules } from "@/lib/modules";
+import { useBackgroundSync } from "@/lib/useBackgroundSync";
+import { useAlerts } from "@/features/alerts/useAlerts";
 import { WorkspaceProvider } from "@/lib/tabs";
 import { SplitLayout } from "@/components/SplitLayout";
 import { ModulePicker } from "@/features/onboarding/ModulePicker";
@@ -16,6 +18,9 @@ function Shell() {
   const { isSyncing, refresh } = useSyncLoop(isActive("linear"));
   // Jira pulls its picked projects in the background while the module is on.
   useJiraSync();
+  // Code, chat and calendar stay fresh without their pages open, and new items notify.
+  useBackgroundSync();
+  useAlerts();
   // Local tasks exist only here: write the daily backup as soon as the app opens.
   useLocalBackup({ notify: true });
 

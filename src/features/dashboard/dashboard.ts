@@ -1,5 +1,8 @@
 import type {
+  ChatCatchup,
   GithubPr,
+  GoogleEvent,
+  WhatsappAccount,
   IssueListItem,
   Notification,
   SlackCatchup,
@@ -15,23 +18,52 @@ export type DashboardInput = {
   /** The viewer's id in each active tracker; tasks assigned to any of them are "mine". */
   viewerIds: readonly string[];
   today: string;
+  /** GitLab merge requests, Google Chat catch-up, today's events and WhatsApp counts. */
+  mrs?: GithubPr[];
+  chat?: ChatCatchup;
+  events?: GoogleEvent[];
+  whatsapp?: WhatsappAccount[];
+  /** The current instant, for meetings about to start. */
+  now?: Date;
   /** Which sources are on (`tracker`: any task tracker, `inbox`: Linear notifications); absent counts as on. */
-  active?: { tracker?: boolean; inbox?: boolean; github?: boolean; slack?: boolean };
+  active?: {
+    tracker?: boolean;
+    inbox?: boolean;
+    github?: boolean;
+    slack?: boolean;
+    gitlab?: boolean;
+    chat?: boolean;
+    calendar?: boolean;
+    whatsapp?: boolean;
+  };
 };
 
 export function noModulesActive(active: NonNullable<DashboardInput["active"]>): boolean {
-  return !active.tracker && !active.inbox && !active.github && !active.slack;
+  return !Object.values(active).some(Boolean);
 }
 
 /** Drop the data of every source that is off. */
 function gated(input: DashboardInput): DashboardInput {
-  const { tracker = true, inbox = true, github = true, slack = true } = input.active ?? {};
+  const {
+    tracker = true,
+    inbox = true,
+    github = true,
+    slack = true,
+    gitlab = true,
+    chat = true,
+    calendar = true,
+    whatsapp = true,
+  } = input.active ?? {};
   return {
     ...input,
     issues: tracker ? input.issues : [],
     notifications: inbox ? input.notifications : [],
     prs: github ? input.prs : [],
     slack: slack ? input.slack : undefined,
+    mrs: gitlab ? input.mrs : undefined,
+    chat: chat ? input.chat : undefined,
+    events: calendar ? input.events : undefined,
+    whatsapp: whatsapp ? input.whatsapp : undefined,
   };
 }
 
@@ -44,8 +76,8 @@ export type DashboardMetrics = {
 
 export type AttentionItem = {
   key: string;
-  source: "task" | "github" | "slack" | "inbox";
-  target: "issue" | "prs" | "inbox";
+  source: "task" | "github" | "gitlab" | "slack" | "inbox" | "chat" | "meeting" | "whatsapp";
+  target: "issue" | "prs" | "gitlab-mrs" | "inbox" | "chat" | "calendar" | "whatsapp";
   entityId: string | null;
   context: string;
   title: string;
@@ -99,35 +131,99 @@ export function dashboardMetrics(raw: DashboardInput): DashboardMetrics {
   const input = gated(raw);
   return {
     overdue: input.issues.filter((issue) => isOverdue(issue, input.viewerIds, input.today)).length,
-    reviews: distinctPrCount(input.prs, (pr) => pr.bucket === "needs_review"),
+    reviews:
+      distinctPrCount(input.prs, (pr) => pr.bucket === "needs_review")
+      + distinctPrCount(input.mrs ?? [], (pr) => pr.bucket === "needs_review"),
     inbox: input.notifications.filter((notification) => !notification.read).length,
-    mentions: input.slack?.mentions.length ?? 0,
+    mentions: (input.slack?.mentions.length ?? 0) + (input.chat?.mentions.length ?? 0),
   };
 }
 
-function prAttention(pr: GithubPr): AttentionItem | null {
+function prAttention(pr: GithubPr, source: "github" | "gitlab"): AttentionItem | null {
   const changesRequested = pr.bucket === "mine" && pr.reviewDecision === "changes_requested";
   const conflicting = pr.mergeable === "conflicting";
   const needsReview = pr.bucket === "needs_review";
-  if (!changesRequested && !conflicting && !needsReview) return null;
+  const failed = pr.bucket === "mine" && pr.ciStatus === "failure";
+  if (!changesRequested && !conflicting && !needsReview && !failed) return null;
 
-  const critical = changesRequested || conflicting;
+  const critical = changesRequested || conflicting || failed;
   return {
-    key: `github:${pr.id}`,
-    source: "github",
-    target: "prs",
+    key: `${source}:${pr.id}`,
+    source,
+    target: source === "github" ? "prs" : "gitlab-mrs",
     entityId: pr.id,
-    context: `${pr.repo} #${pr.number}`,
+    context: `${pr.repo} ${source === "github" ? "#" : "!"}${pr.number}`,
     title: pr.title ?? "Untitled pull request",
     detail: changesRequested
       ? "Changes requested"
       : conflicting
         ? "Merge conflict"
-        : "Review requested",
+        : failed
+          ? "Pipeline failed"
+          : "Review requested",
     tone: critical ? "danger" : "info",
     rank: critical ? 1 : 2,
     sortAt: pr.updatedAt ?? "",
   };
+}
+
+/** A meeting shows from an hour before it starts until it ends. */
+const MEETING_SHOWN_MS = 60 * 60_000;
+
+function meetingItems(events: GoogleEvent[], now: Date): AttentionItem[] {
+  const at = now.getTime();
+  return events
+    .filter((e) => !e.allDay && new Date(e.startAt).getTime() - at <= MEETING_SHOWN_MS && new Date(e.endAt).getTime() > at)
+    .map((e) => ({
+      key: `meeting:${e.id}:${e.startAt}`,
+      source: "meeting" as const,
+      target: "calendar" as const,
+      entityId: e.id,
+      context: new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Dhaka", hour: "numeric", minute: "2-digit" }).format(
+        new Date(e.startAt),
+      ),
+      title: e.title,
+      detail: new Date(e.startAt).getTime() > at ? "Starting soon" : "Happening now",
+      tone: "warning" as const,
+      rank: 0.5,
+      // Equal ranks sort newest first, so the soonest meeting needs the largest key.
+      sortAt: String(Number.MAX_SAFE_INTEGER - new Date(e.startAt).getTime()),
+    }));
+}
+
+/** One row per Google Chat conversation: a mention outranks a plain direct message. */
+function chatItems(chat: ChatCatchup | undefined): AttentionItem[] {
+  if (!chat) return [];
+  const rows = new Map<string, AttentionItem>();
+  const row = (conversationId: string, rest: Pick<AttentionItem, "context" | "title" | "detail" | "sortAt">) =>
+    rows.set(conversationId, {
+      key: `chat:${conversationId}`,
+      source: "chat",
+      target: "chat",
+      entityId: conversationId,
+      tone: "warning",
+      rank: 3,
+      ...rest,
+    });
+  for (const c of chat.conversations) {
+    if (c.kind === "channel" || c.unreadCount === 0) continue;
+    row(c.id, {
+      context: c.name ?? "Direct message",
+      title: c.latestSnippet ?? "New message",
+      detail: "Direct message",
+      sortAt: c.latestTs ?? "",
+    });
+  }
+  // Oldest first, so each conversation ends on its newest mention.
+  for (const m of [...chat.mentions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    row(m.conversationId, {
+      context: m.userName ?? "Google Chat",
+      title: m.text?.trim() || "You were mentioned",
+      detail: "Mention",
+      sortAt: m.createdAt,
+    });
+  }
+  return [...rows.values()];
 }
 
 function compareAttention(a: AttentionItem, b: AttentionItem): number {
@@ -155,16 +251,38 @@ export function attentionItems(raw: DashboardInput, limit = 8): AttentionItem[] 
       sortAt: issue.dueDate ?? "",
     }));
 
-  const prsById = new Map<string, AttentionItem>();
-  for (const pr of input.prs) {
-    const candidate = prAttention(pr);
+  const prsByKey = new Map<string, AttentionItem>();
+  const tagged = [
+    ...input.prs.map((pr) => [pr, "github"] as const),
+    ...(input.mrs ?? []).map((pr) => [pr, "gitlab"] as const),
+  ];
+  for (const [pr, source] of tagged) {
+    const candidate = prAttention(pr, source);
     if (!candidate) continue;
-    const existing = prsById.get(pr.id);
+    const existing = prsByKey.get(candidate.key);
     if (!existing || compareAttention(candidate, existing) < 0) {
-      prsById.set(pr.id, candidate);
+      prsByKey.set(candidate.key, candidate);
     }
   }
-  items.push(...prsById.values());
+  items.push(...prsByKey.values());
+
+  items.push(...meetingItems(input.events ?? [], input.now ?? new Date()));
+  items.push(...chatItems(input.chat));
+  for (const account of input.whatsapp ?? []) {
+    if (account.unread === 0) continue;
+    items.push({
+      key: `whatsapp:${account.id}`,
+      source: "whatsapp",
+      target: "whatsapp",
+      entityId: account.id,
+      context: account.name,
+      title: `${account.unread} unread`,
+      detail: "WhatsApp",
+      tone: "info",
+      rank: 3,
+      sortAt: "",
+    });
+  }
 
   for (const mention of input.slack?.mentions ?? []) {
     items.push({

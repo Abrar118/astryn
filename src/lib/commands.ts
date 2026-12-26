@@ -1194,6 +1194,7 @@ export type ModuleId =
   | "google-drive"
   | "google-chat"
   | "gmail"
+  | "whatsapp"
   | "google-tasks";
 
 export type Capability =
@@ -1452,3 +1453,12 @@ export const listJiraStatuses = (): Promise<WorkflowState[]> => invoke("list_jir
 export const listJiraUsers = (): Promise<User[]> => invoke("list_jira_users");
 export const getJiraMe = (): Promise<Me | null> => invoke("get_jira_me");
 export const getJiraIssueDetail = (id: string): Promise<JiraDetailResult> => invoke("get_jira_issue_detail", { id });
+
+// ---- WhatsApp (WhatsApp Web in one window per account) ----
+
+export type WhatsappAccount = { id: string; name: string; unread: number };
+
+export const listWhatsappAccounts = (): Promise<WhatsappAccount[]> => invoke("list_whatsapp_accounts");
+export const addWhatsappAccount = (name: string): Promise<void> => invoke("add_whatsapp_account", { name });
+export const openWhatsappAccount = (id: string): Promise<void> => invoke("open_whatsapp_account", { id });
+export const removeWhatsappAccount = (id: string): Promise<void> => invoke("remove_whatsapp_account", { id });

@@ -7,6 +7,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use futures_util::stream::{self, StreamExt};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
@@ -23,11 +24,11 @@ use crate::gitlab::mr_detail::{
 };
 use crate::gitlab::mr_diff::{build_diff, diffs_path, parse_diff_page, DIFF_MAX_PAGES};
 use crate::gitlab::mrs::{
-    mine_path, parse_mr_page, parse_viewer, repo_mrs_path, review_requests_path, MR_MAX_PAGES,
-    PER_SCOPE_CAP, VIEWER_PATH,
+    ci_status, mine_path, parse_mr_page, parse_viewer, repo_mrs_path, review_requests_path,
+    MR_MAX_PAGES, PER_SCOPE_CAP, VIEWER_PATH,
 };
 use crate::gitlab::repositories::{catalog_path, parse_catalog_page, CATALOG_MAX_PAGES};
-use crate::gitlab::{page_items, str_at, GitlabError, GlabCli, PAGE_LEN};
+use crate::gitlab::{page_items, project_api_path, str_at, GitlabError, GlabCli, PAGE_LEN};
 
 impl From<GitlabError> for CmdError {
     fn from(e: GitlabError) -> Self {
@@ -171,6 +172,49 @@ fn outcome(bucket: &str, result: Result<bool, &GitlabError>) -> BucketSyncResult
     }
 }
 
+/// How many of my newest MRs get their pipeline status read each sync.
+const PIPELINE_CHECKS: usize = 20;
+const PARALLEL_PIPELINE_CHECKS: usize = 4;
+
+/// GitLab's MR list has no `head_pipeline`; only the single-MR endpoint does.
+/// A failed read leaves that MR's status as the list gave it.
+async fn add_pipelines<F, Fut>(mrs: &mut [ParsedPr], fetch: &F)
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Value, GitlabError>>,
+{
+    let requests: Vec<(usize, String)> = mrs
+        .iter()
+        .take(PIPELINE_CHECKS)
+        .enumerate()
+        .filter_map(|(i, mr)| {
+            let repo = parse_project_path(&mr.repo)?;
+            Some((
+                i,
+                format!("{}/merge_requests/{}", project_api_path(&repo), mr.number),
+            ))
+        })
+        .collect();
+    let details: Vec<(usize, Result<Value, GitlabError>)> =
+        stream::iter(requests.into_iter().map(|(i, path)| {
+            let request = fetch(path);
+            async move { (i, request.await) }
+        }))
+        .buffer_unordered(PARALLEL_PIPELINE_CHECKS)
+        .collect()
+        .await;
+    for (i, detail) in details {
+        let status = detail.ok().and_then(|v| {
+            v.pointer("/head_pipeline/status")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+        if let Some(status) = status {
+            mrs[i].ci_status = Some(ci_status(Some(&status)).into());
+        }
+    }
+}
+
 pub async fn sync_gitlab_mrs_logic<F, Fut>(
     pool: &SqlitePool,
     generation: &AtomicU64,
@@ -189,7 +233,8 @@ where
     let mut results = Vec::new();
 
     match fetch_mrs(mine_path, &fetch, PER_SCOPE_CAP).await {
-        Ok((mrs, truncated)) => {
+        Ok((mut mrs, truncated)) => {
+            add_pipelines(&mut mrs, &fetch).await;
             changed(generation, gen0)?;
             ch::replace_scope(pool, GITLAB, "mine", &mrs, &now, truncated)
                 .await
@@ -842,5 +887,47 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(chosen_host(&pool).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn pipelines_are_read_from_each_of_my_mrs() {
+        let mut mrs = vec![pipeline_mr(1), pipeline_mr(2)];
+        add_pipelines(&mut mrs, &|path: String| async move {
+            if path.ends_with("/merge_requests/1") {
+                Ok(json!({"head_pipeline": {"status": "failed"}}))
+            } else {
+                Err(GitlabError::Server)
+            }
+        })
+        .await;
+        assert_eq!(mrs[0].ci_status.as_deref(), Some("failure"));
+        // A failed read keeps what the list said.
+        assert_eq!(mrs[1].ci_status.as_deref(), Some("none"));
+    }
+
+    fn pipeline_mr(number: i64) -> ParsedPr {
+        ParsedPr {
+            id: format!("group/app#{number}"),
+            repo: "group/app".into(),
+            number,
+            title: None,
+            draft: false,
+            mergeable: None,
+            ci_status: Some("none".into()),
+            review_decision: None,
+            author_login: None,
+            author_avatar: None,
+            comment_count: None,
+            branch: None,
+            base_branch: None,
+            url: None,
+            linear_identifier: None,
+            updated_at: None,
+            merged_at: None,
+            additions: None,
+            deletions: None,
+            changed_files: None,
+            reviewers: Vec::new(),
+        }
     }
 }

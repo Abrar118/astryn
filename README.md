@@ -41,7 +41,17 @@ On first run, a picker lets you choose which modules and screens to turn on.
 
 - **Landing view** that opens on launch with at-a-glance readouts, a ranked **attention queue** across your active sources, a due-date load scale, and an agenda for the week.
 - **Source status panel** — shows the state of each integration, and Linear, GitHub and Slack link straight to their Settings panes.
-- **Reads the cache only** — the Dashboard never starts provider syncs of its own.
+- **Reads the cache only** — the Dashboard never starts provider syncs of its own; the app shell keeps the cache fresh.
+- **Needs-you queue** also covers GitLab merge requests, failed pipelines, Google Chat mentions and direct messages, meetings about to start, and unread WhatsApp.
+
+### Live updates and notifications
+
+- **Background sync while the app runs** — Google Chat every minute; GitHub, GitLab and Jira every two; Linear and Google Calendar every five. Astryn has no server, so this is polling, not push.
+- **Desktop notifications** for new review requests, changes requested, failed pipelines, Chat mentions and direct messages, newly assigned Jira or Linear tickets, meetings starting within ten minutes, and WhatsApp unread counts. Nothing is sent while the app is closed.
+
+### WhatsApp
+
+- **WhatsApp Web in its own window**, up to five accounts, each with a separate login (macOS 14 or newer for separate logins on a Mac). Astryn reads only the unread count from the window title, injects nothing and stores no messages.
 
 ### Local tasks
 
