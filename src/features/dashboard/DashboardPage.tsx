@@ -14,6 +14,11 @@ import {
   useSlackCatchup,
   useSlackStatus,
 } from "@/lib/queries";
+import { openWhatsappAccount, errorText } from "@/lib/commands";
+import { useGitlabMrs, useGitlabStatus } from "@/lib/gitlabQueries";
+import { useGoogleChatCatchup, useGoogleEvents, useGoogleReady } from "@/lib/googleQueries";
+import { useWhatsappAccounts } from "@/lib/whatsappQueries";
+import { gooeyToast } from "goey-toast";
 import { useTasks, useViewer } from "@/lib/taskQueries";
 import { useWorkspace, type ViewKind } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
@@ -21,7 +26,7 @@ import { trackerModulesActive, viewActive, useModules } from "@/lib/modules";
 import { cn } from "@/lib/utils";
 import { setInboxSource } from "@/features/inbox/InboxPage";
 import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
-import { dhakaToday } from "@/lib/dates";
+import { addDays, dhakaToday } from "@/lib/dates";
 import {
   attentionItems,
   dashboardMetrics,
@@ -236,6 +241,10 @@ const SOURCE_LABEL: Record<AttentionItem["source"], string> = {
   github: "github",
   slack: "slack",
   inbox: "inbox",
+  gitlab: "gitlab",
+  chat: "chat",
+  meeting: "meeting",
+  whatsapp: "whatsapp",
 };
 
 const TONE_LAMP: Record<AttentionItem["tone"], Lamp> = {
@@ -486,6 +495,10 @@ export function DashboardPage() {
     inbox: linearOn,
     github: isActive("github"),
     slack: isActive("slack"),
+    gitlab: isActive("gitlab"),
+    chat: isActive("google-chat"),
+    calendar: isActive("google-calendar"),
+    whatsapp: isActive("whatsapp"),
   };
   const docsOn = isActive("docs");
   const shown = (view: ViewKind) => viewActive(view, isActive, disabledScreens);
@@ -502,6 +515,12 @@ export function DashboardPage() {
   const githubQuery = useGithubPrs();
   const slackStatusQuery = useSlackStatus();
   const slackQuery = useSlackCatchup();
+  const gitlabStatusQuery = useGitlabStatus();
+  const gitlabQuery = useGitlabMrs();
+  const chatReady = useGoogleReady("google-chat");
+  const chatQuery = useGoogleChatCatchup();
+  const eventsQuery = useGoogleEvents({ start: today, end: addDays(today, 1) });
+  const whatsappAccounts = useWhatsappAccounts().data;
   const docsStatusQuery = useDocsStatus();
   const docsSourcesQuery = useDocsSources();
 
@@ -510,7 +529,20 @@ export function DashboardPage() {
   const notifications = inboxOn ? notificationsQuery.data?.notifications ?? [] : [];
   const prs = githubQuery.data?.prs ?? [];
   const slack = slackQuery.data;
-  const input = { issues, prs, notifications, slack, viewerIds, today, active };
+  const input = {
+    issues,
+    prs,
+    notifications,
+    slack,
+    viewerIds,
+    today,
+    active,
+    mrs: gitlabQuery.data?.prs,
+    chat: chatQuery.data,
+    events: eventsQuery.data,
+    whatsapp: whatsappAccounts,
+    now,
+  };
   const metrics = dashboardMetrics(input);
   const attention = attentionItems(input);
   const workload = workloadBuckets(issues, viewerIds);
@@ -524,15 +556,31 @@ export function DashboardPage() {
     || (inboxOn && notificationsQuery.isError && notificationsQuery.data === undefined)
     || (githubQuery.isError && githubQuery.data === undefined)
     || (slackQuery.isError && slackQuery.data === undefined)
+    || (gitlabQuery.isError && gitlabQuery.data === undefined)
+    || (chatQuery.isError && chatQuery.data === undefined)
+    || (eventsQuery.isError && eventsQuery.data === undefined)
   );
+
+  const openWhatsapp = (id: string) => {
+    openWhatsappAccount(id).catch((err) => gooeyToast.error("Couldn't open WhatsApp", { description: errorText(err) }));
+  };
 
   const openAttention = (item: AttentionItem) => {
     if (item.target === "issue" && item.entityId) {
       setParams({ issue: item.entityId });
       return;
     }
+    if (item.target === "whatsapp" && item.entityId) {
+      openWhatsapp(item.entityId);
+      return;
+    }
+    if (item.target === "chat") {
+      setInboxSource("google-chat");
+      setActiveView("inbox");
+      return;
+    }
     if (item.source === "slack") setInboxSource("slack");
-    setActiveView(item.target);
+    if (item.target !== "whatsapp") setActiveView(item.target);
   };
   const openSlack = () => {
     setInboxSource("slack");
@@ -626,6 +674,48 @@ export function DashboardPage() {
       onOpen: () => (githubConfigured ? setActiveView("prs") : openProviderSettings("github")),
     });
   }
+  if (active.gitlab) {
+    const state = gitlabStatusQuery.data?.state;
+    sources.push({
+      key: "gitlab",
+      name: "GitLab",
+      ...providerStatus(
+        gitlabStatusQuery,
+        gitlabStatusQuery.isError || gitlabQuery.isError,
+        state,
+        { status: "Connected", detail: gitlabStatusQuery.data?.state === "connected" ? `@${gitlabStatusQuery.data.login}` : "", tone: "success" },
+        "Connect GitLab in Settings",
+      ),
+      onOpen: () => setActiveView(state === "not_configured" ? "settings" : "gitlab-mrs"),
+    });
+  }
+  if (active.chat) {
+    sources.push({
+      key: "google-chat",
+      name: "Google Chat",
+      ...(chatReady.loaded && !chatReady.ready
+        ? { status: "Set up", detail: "Sign in to Google in Settings", tone: "off" as const }
+        : {
+            status: "Connected",
+            detail: chatQuery.data?.lastSyncedAt ? `Last sync ${relativeTime(chatQuery.data.lastSyncedAt)}` : "",
+            tone: "success" as const,
+          }),
+      onOpen: () => {
+        setInboxSource("google-chat");
+        setActiveView("inbox");
+      },
+    });
+  }
+  for (const account of whatsappAccounts ?? []) {
+    sources.push({
+      key: `whatsapp-${account.id}`,
+      name: account.name,
+      status: "Open",
+      detail: "WhatsApp",
+      tone: "success",
+      onOpen: () => openWhatsapp(account.id),
+    });
+  }
   if (active.slack) {
     sources.push({
       key: "slack",
@@ -669,14 +759,18 @@ export function DashboardPage() {
   }
 
   const readouts: Readout[] = [];
-  if (active.github) {
+  if (active.github || active.gitlab) {
     readouts.push({
       key: "reviews",
       label: "Reviews",
-      value: githubQuery.data ? metrics.reviews : null,
-      setup: githubStatusQuery.data?.state === "not_configured",
+      value: githubQuery.data || gitlabQuery.data ? metrics.reviews : null,
+      setup: active.github && githubStatusQuery.data?.state === "not_configured",
       actionLabel: "Open pull requests",
-      onOpen: () => (githubConfigured ? setActiveView("prs") : openProviderSettings("github")),
+      onOpen: () => {
+        if (!active.github) setActiveView("gitlab-mrs");
+        else if (githubConfigured) setActiveView("prs");
+        else openProviderSettings("github");
+      },
     });
   }
   if (inboxOn) {

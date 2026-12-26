@@ -1,3 +1,4 @@
+import { CODE_EVERY_MS, liveSync, syncFailed, syncOk } from "./liveSync";
 import { useEffect } from "react";
 import {
   keepPreviousData,
@@ -521,8 +522,7 @@ export function useGithubSync(enabled: boolean) {
   return useQuery({
     queryKey: ["github-sync"],
     enabled: enabled && on,
-    refetchInterval: 5 * 60_000,
-    refetchOnWindowFocus: false,
+    ...liveSync(CODE_EVERY_MS),
     queryFn: async () => {
       try {
         const results = await syncGithubPrs();
@@ -537,13 +537,13 @@ export function useGithubSync(enabled: boolean) {
               return result.reason ? `${scope} — ${result.reason}` : scope;
             })
             .join(", ");
-          gooeyToast.error("Some pull request scopes couldn't refresh", {
-            description: scopes,
-          });
+          syncFailed("github", "Some pull request scopes couldn't refresh", scopes);
+        } else {
+          syncOk("github");
         }
         return results;
       } catch (err) {
-        if (!isModuleOff(err)) gooeyToast.error("Couldn't refresh pull requests", { description: errorText(err) });
+        if (!isModuleOff(err)) syncFailed("github", "Couldn't refresh pull requests", errorText(err));
         throw err;
       }
     },

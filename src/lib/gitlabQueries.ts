@@ -1,5 +1,5 @@
+import { CODE_EVERY_MS, liveSync, syncFailed, syncOk } from "./liveSync";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { gooeyToast } from "goey-toast";
 import {
   errorText,
   getGitlabMrDetail,
@@ -78,27 +78,27 @@ export function useGitlabSync(enabled: boolean) {
   return useQuery({
     queryKey: ["gitlab-sync"],
     enabled: enabled && on,
-    refetchInterval: 5 * 60_000,
-    refetchOnWindowFocus: false,
+    ...liveSync(CODE_EVERY_MS),
     queryFn: async () => {
       try {
         const results = await syncGitlabMrs();
         await qc.invalidateQueries({ queryKey: ["gitlab-mrs"] });
         const failed = results.filter((result) => !result.ok);
         if (failed.length > 0) {
-          gooeyToast.error("Some GitLab scopes couldn't refresh", {
-            description: failed
-              .map((r) => {
-                const scope = r.bucket.replace(/^repo:/, "");
-                return r.reason ? `${scope} — ${r.reason}` : scope;
-              })
-              .join(", "),
-          });
+          const scopes = failed
+            .map((r) => {
+              const scope = r.bucket.replace(/^repo:/, "");
+              return r.reason ? `${scope} — ${r.reason}` : scope;
+            })
+            .join(", ");
+          syncFailed("gitlab", "Some GitLab scopes couldn't refresh", scopes);
+        } else {
+          syncOk("gitlab");
         }
         return results;
       } catch (err) {
         if (!isModuleOff(err)) {
-          gooeyToast.error("Couldn't refresh GitLab merge requests", { description: errorText(err) });
+          syncFailed("gitlab", "Couldn't refresh GitLab merge requests", errorText(err));
         }
         throw err;
       }

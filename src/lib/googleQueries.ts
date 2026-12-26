@@ -17,6 +17,7 @@ import {
   type IssueFilters,
   type ModuleId,
 } from "./commands";
+import { CHAT_EVERY_MS, liveSync, PLANNER_EVERY_MS, syncFailed, syncOk } from "./liveSync";
 import { GOOGLE_MODULES, useModules } from "./modules";
 
 /** Google hooks, keyed `google-*`. Status is offline (keychain + settings) so it is not module-gated. */
@@ -62,17 +63,16 @@ export function useGoogleCalendarSync() {
     queryKey: ["google-calendar-sync"],
     queryFn: async () => {
       const r = await syncGoogleCalendar();
+      syncOk("google-calendar");
       void qc.invalidateQueries({ queryKey: ["google-events"] });
       void qc.invalidateQueries({ queryKey: ["google-calendars"] });
       return r;
     },
     enabled: on && signedIn,
-    staleTime: 5 * 60_000,
-    retry: false,
-    refetchOnWindowFocus: false,
+    ...liveSync(PLANNER_EVERY_MS),
   });
   useEffect(() => {
-    if (sync.error) gooeyToast.error("Google Calendar sync failed", { description: errorText(sync.error) });
+    if (sync.error) syncFailed("google-calendar", "Google Calendar sync failed", errorText(sync.error));
   }, [sync.error]);
   return sync;
 }
@@ -157,17 +157,16 @@ export function useGoogleChatSync(enabled: boolean) {
   const sync = useQuery({
     queryKey: ["google-chat-sync"],
     enabled: enabled && on,
-    refetchInterval: 5 * 60_000,
-    refetchOnWindowFocus: false,
-    retry: false,
+    ...liveSync(CHAT_EVERY_MS),
     queryFn: async () => {
       const r = await syncGoogleChat();
+      syncOk("google-chat");
       await qc.invalidateQueries({ queryKey: ["google-chat-catchup"] });
       return r;
     },
   });
   useEffect(() => {
-    if (sync.error) gooeyToast.error("Couldn't refresh Google Chat", { description: errorText(sync.error) });
+    if (sync.error) syncFailed("google-chat", "Couldn't refresh Google Chat", errorText(sync.error));
   }, [sync.error]);
   return sync;
 }

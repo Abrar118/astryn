@@ -824,8 +824,15 @@ where
         }
     }
 
-    for (scope, query) in scopes {
-        match fetch_scope(&auth, query, &fetch_page).await {
+    // Every scope is its own search, so ask for them all at once.
+    let fetched = futures_util::future::join_all(scopes.into_iter().map(|(scope, query)| {
+        let (auth, fetch_page) = (&auth, &fetch_page);
+        async move { (scope, fetch_scope(auth, query, fetch_page).await) }
+    }))
+    .await;
+
+    for (scope, result) in fetched {
+        match result {
             Ok((prs, truncated)) => {
                 // Abort the whole sync if the credential changed mid-flight: a
                 // partial (shortened) summary is ambiguous, so surface an error

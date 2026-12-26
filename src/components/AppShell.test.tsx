@@ -15,6 +15,8 @@ vi.mock("@/lib/commands", async (orig) => ({
 }));
 vi.mock("goey-toast", () => ({ gooeyToast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/lib/queries", () => ({ useSyncLoop: () => ({ isSyncing: false, refresh: vi.fn() }) }));
+vi.mock("@/lib/useBackgroundSync", () => ({ useBackgroundSync: vi.fn() }));
+vi.mock("@/features/alerts/useAlerts", () => ({ useAlerts: vi.fn() }));
 vi.mock("@/lib/tabs", () => ({
   WorkspaceProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   useWorkspace: () => ({ active: { view: "dashboard" }, setActiveView: vi.fn(), addTab: vi.fn() }),

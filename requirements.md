@@ -36,6 +36,9 @@
 - **Microsoft Teams chat provider (module spec 2, chat part).** A `teams` module (provides `chat`) with its own catch-up board for unread Teams chats and @mentions, rendered by the provider-neutral `features/chat/` board that Slack now also uses. Microsoft Graph via a device-code sign-in (§4 Microsoft Teams). Live verification against a real tenant is pending. See `docs/superpowers/specs/2026-10-28-teams-chat-provider-design.md`.
 - **Reports** — Daily Scrum and Weekly Review generators. Rust (`generators/facts.rs`) builds a deterministic fact sheet from the local cache (Linear issues + GitHub PRs); an optional OpenAI-compatible endpoint (`generators/llm.rs`, streamed) turns it into prose, with the fact sheet as the offline/no-endpoint fallback.
 
+- **Live updates and notifications.** The app shell keeps GitHub, GitLab, Google Chat and Google Calendar (and Jira/Linear) syncing while the app runs, and raises desktop notifications for new items. No server, so no push.
+- **WhatsApp module.** `[CHOICE]` WhatsApp Web in one window per account. A deliberate exception to the Rust-only network rule: the window is WhatsApp's own page, gets no Tauri capability, and Astryn reads only its title.
+
 **Planned:** multiple color themes (§3 UI direction).
 
 ---

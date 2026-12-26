@@ -31,6 +31,7 @@ pub enum ModuleId {
     GoogleDrive,
     GoogleChat,
     Gmail,
+    Whatsapp,
 }
 
 impl ModuleId {
@@ -85,7 +86,7 @@ pub struct ModuleState {
 use Capability as C;
 use ModuleKind as K;
 
-static MANIFEST: [ModuleSpec; 18] = [
+static MANIFEST: [ModuleSpec; 19] = [
     ModuleSpec {
         id: ModuleId::Linear,
         kind: K::Provider,
@@ -210,6 +211,13 @@ static MANIFEST: [ModuleSpec; 18] = [
         id: ModuleId::LocalTasks,
         kind: K::Provider,
         provides: &[C::Tracker],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::Whatsapp,
+        kind: K::Provider,
+        provides: &[],
         requires: &[],
         optional: &[],
     },
@@ -547,6 +555,10 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "get_google_chat_messages"
         | "google_chat_open_link" => Some(ModuleId::GoogleChat),
         "sync_gmail" | "list_gmail_inbox" | "gmail_open_link" => Some(ModuleId::Gmail),
+        "list_whatsapp_accounts"
+        | "add_whatsapp_account"
+        | "open_whatsapp_account"
+        | "remove_whatsapp_account" => Some(ModuleId::Whatsapp),
         _ => None,
     }
 }
@@ -611,6 +623,7 @@ mod tests {
             ),
             ("google_chat.rs", include_str!("../commands/google_chat.rs")),
             ("gmail.rs", include_str!("../commands/gmail.rs")),
+            ("whatsapp.rs", include_str!("../commands/whatsapp.rs")),
         ] {
             let src = src.replace("\r\n", "\n");
             for chunk in src.split("#[tauri::command]").skip(1) {

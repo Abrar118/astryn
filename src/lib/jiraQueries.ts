@@ -1,5 +1,5 @@
+import { CODE_EVERY_MS, liveSync, syncFailed, syncOk } from "./liveSync";
 import { useQuery, type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { gooeyToast } from "goey-toast";
 import { errorText, getJiraIssueDetail, getJiraStatus, listJiraProjects, listJiraTasks, syncJira } from "./commands";
 import { useModules } from "./modules";
 import { isModuleOff } from "./queries";
@@ -50,15 +50,15 @@ export function useJiraSync() {
   return useQuery({
     queryKey: ["jira-sync", ready, status?.projectKeys.join(",")],
     enabled: ready,
-    refetchInterval: 5 * 60_000,
-    refetchOnWindowFocus: false,
+    ...liveSync(CODE_EVERY_MS),
     queryFn: async () => {
       try {
         const result = await syncJira(false);
+        syncOk("jira");
         invalidateJiraTasks(qc);
         return result;
       } catch (err) {
-        if (!isModuleOff(err)) gooeyToast.error("Couldn't refresh Jira", { description: errorText(err) });
+        if (!isModuleOff(err)) syncFailed("jira", "Couldn't refresh Jira", errorText(err));
         throw err;
       }
     },
