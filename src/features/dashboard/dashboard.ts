@@ -145,7 +145,8 @@ export function dashboardMetrics(raw: DashboardInput): DashboardMetrics {
 function prAttention(pr: GithubPr, source: "github" | "gitlab"): AttentionItem | null {
   if (pr.bucket === "merged") return null;
   const changesRequested = pr.bucket === "mine" && pr.reviewDecision === "changes_requested";
-  const conflicting = pr.mergeable === "conflicting";
+  // Someone else's conflict is theirs to fix.
+  const conflicting = pr.mergeable === "conflicting" && (pr.bucket === "mine" || pr.bucket === "assigned");
   const needsReview = pr.bucket === "needs_review";
   const failed = pr.bucket === "mine" && pr.ciStatus === "failure";
   if (!changesRequested && !conflicting && !needsReview && !failed) return null;

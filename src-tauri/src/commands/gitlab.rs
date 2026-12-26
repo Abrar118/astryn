@@ -15,7 +15,9 @@ use tauri::State;
 
 use super::github::{link_jira_if_on, BucketSyncResult, PrDashboard};
 use super::{AppState, CmdError};
-use crate::code_host::{parse_project_path, ParsedPr, PrDetail, PrDiff, RepositoryCatalog};
+use crate::code_host::{
+    parse_project_path, ParsedPr, PrDetail, PrDiff, RepositoryCatalog, RepositoryName,
+};
 use crate::db::code_host::{self as ch, GITLAB};
 use crate::db::gitlab as gdb;
 use crate::gitlab::cli::valid_host;
@@ -24,7 +26,7 @@ use crate::gitlab::mr_detail::{
 };
 use crate::gitlab::mr_diff::{build_diff, diffs_path, parse_diff_page, DIFF_MAX_PAGES};
 use crate::gitlab::mrs::{
-    ci_status, mine_path, parse_mr_page, parse_viewer, repo_mrs_path, review_requests_path,
+    ci_status, mine_path, parse_mr_page, parse_viewer, repo_mrs_path, review_requests_path, Viewer,
     MERGED_PATH, MR_MAX_PAGES, PER_SCOPE_CAP, VIEWER_PATH,
 };
 use crate::gitlab::repositories::{catalog_path, parse_catalog_page, CATALOG_MAX_PAGES};
@@ -239,6 +241,58 @@ where
     read
 }
 
+const PARALLEL_SCOPES: usize = 4;
+
+/// One cached MR listing.
+enum Scope {
+    Mine,
+    /// GitLab lists review requests across every project, so this needs no
+    /// favorites (unlike Bitbucket).
+    NeedsReview,
+    /// What I merged lately, so a ticket still shows its MR while it is tested.
+    Merged,
+    Favorite(RepositoryName),
+}
+
+impl Scope {
+    fn bucket(&self) -> &str {
+        match self {
+            Scope::Mine => "mine",
+            Scope::NeedsReview => "needs_review",
+            Scope::Merged => "merged",
+            Scope::Favorite(repo) => &repo.scope,
+        }
+    }
+
+    async fn list<F, Fut>(
+        &self,
+        viewer: &Viewer,
+        fetch: &F,
+    ) -> Result<(Vec<ParsedPr>, bool), GitlabError>
+    where
+        F: Fn(String) -> Fut,
+        Fut: Future<Output = Result<Value, GitlabError>>,
+    {
+        match self {
+            Scope::Mine => fetch_mrs(mine_path, fetch, PER_SCOPE_CAP).await,
+            Scope::NeedsReview => {
+                let (mut mrs, truncated) =
+                    fetch_mrs(|p| review_requests_path(viewer, p), fetch, PER_SCOPE_CAP).await?;
+                mrs.retain(|m| {
+                    !m.author_login
+                        .as_deref()
+                        .is_some_and(|a| a.eq_ignore_ascii_case(&viewer.username))
+                });
+                Ok((mrs, truncated))
+            }
+            Scope::Merged => Ok((parse_mr_page(&fetch(MERGED_PATH.into()).await?)?, false)),
+            Scope::Favorite(repo) => {
+                fetch_mrs(|p| repo_mrs_path(repo, p), fetch, PER_SCOPE_CAP).await
+            }
+        }
+    }
+}
+
 pub async fn sync_gitlab_mrs_logic<F, Fut>(
     pool: &SqlitePool,
     generation: &AtomicU64,
@@ -254,105 +308,80 @@ where
     changed(generation, gen0)?;
     let db = |_| CmdError::Internal;
 
-    let mut results = Vec::new();
     let cached = gdb::pipelines(pool).await.map_err(db)?;
     let tickets = crate::db::jira::identifiers(pool).await.map_err(db)?;
-    let mut known = Pipelines::new();
-
-    match fetch_mrs(mine_path, &fetch, PER_SCOPE_CAP).await {
-        Ok((mut mrs, truncated)) => {
-            add_pipelines(
-                &mut mrs,
-                &mut known,
-                &cached,
-                PIPELINE_CHECKS,
-                |_| true,
-                &fetch,
-            )
-            .await;
-            changed(generation, gen0)?;
-            ch::replace_scope(pool, GITLAB, "mine", &mrs, &now, truncated)
-                .await
-                .map_err(db)?;
-            results.push(outcome("mine", Ok(truncated)));
-        }
-        Err(e) => results.push(outcome("mine", Err(&e))),
-    }
-
-    // GitLab can list review requests across every project, so this scope needs
-    // no favorites (unlike Bitbucket).
-    match fetch_mrs(|p| review_requests_path(&viewer, p), &fetch, PER_SCOPE_CAP).await {
-        Ok((mut mrs, truncated)) => {
-            mrs.retain(|m| {
-                !m.author_login
-                    .as_deref()
-                    .is_some_and(|a| a.eq_ignore_ascii_case(&viewer.username))
-            });
-            add_pipelines(
-                &mut mrs,
-                &mut known,
-                &cached,
-                PIPELINE_CHECKS,
-                |_| true,
-                &fetch,
-            )
-            .await;
-            changed(generation, gen0)?;
-            ch::replace_scope(pool, GITLAB, "needs_review", &mrs, &now, truncated)
-                .await
-                .map_err(db)?;
-            results.push(outcome("needs_review", Ok(truncated)));
-        }
-        Err(e) => results.push(outcome("needs_review", Err(&e))),
-    }
-
-    // What I merged lately, so a ticket still shows its MR while it is being tested.
-    match fetch(MERGED_PATH.into())
-        .await
-        .and_then(|page| parse_mr_page(&page))
-    {
-        Ok(mrs) => {
-            changed(generation, gen0)?;
-            ch::replace_scope(pool, GITLAB, "merged", &mrs, &now, false)
-                .await
-                .map_err(db)?;
-            results.push(outcome("merged", Ok(false)));
-        }
-        Err(e) => results.push(outcome("merged", Err(&e))),
-    }
-
+    let mut scopes = vec![Scope::Mine, Scope::NeedsReview, Scope::Merged];
     let favorites = ch::load_favorites(pool, GITLAB).await.map_err(db)?;
-    let mut checks_left = PIPELINE_CHECKS;
-    for favorite in &favorites {
-        let Some(repo) = parse_project_path(favorite) else {
-            continue;
+    scopes.extend(
+        favorites
+            .iter()
+            .filter_map(|f| parse_project_path(f))
+            .map(Scope::Favorite),
+    );
+
+    // Every scope is its own listing, so several are read at once.
+    let listed: Vec<(Scope, Result<(Vec<ParsedPr>, bool), GitlabError>)> =
+        stream::iter(scopes.into_iter().map(|scope| {
+            let (viewer, fetch) = (&viewer, &fetch);
+            async move {
+                let mrs = scope.list(viewer, fetch).await;
+                (scope, mrs)
+            }
+        }))
+        .buffered(PARALLEL_SCOPES)
+        .collect()
+        .await;
+
+    let mut results = Vec::new();
+    let mut known = Pipelines::new();
+    let mut favorite_checks = PIPELINE_CHECKS;
+    let names_ticket = |mr: &ParsedPr| {
+        let (branch, title) = (mr.branch.as_deref(), mr.title.as_deref());
+        issue_keys(branch.unwrap_or(""), title.unwrap_or(""))
+            .iter()
+            .any(|key| tickets.contains(key))
+    };
+    for (scope, listing) in listed {
+        let bucket = scope.bucket();
+        let (mut mrs, truncated) = match listing {
+            Ok(listing) => listing,
+            Err(e) => {
+                results.push(outcome(bucket, Err(&e)));
+                continue;
+            }
         };
-        match fetch_mrs(|p| repo_mrs_path(&repo, p), &fetch, PER_SCOPE_CAP).await {
-            Ok((mut mrs, truncated)) => {
-                // A whole project's MRs are too many to read, but the ones behind
-                // a ticket show their pipeline there.
-                checks_left -= add_pipelines(
+        match scope {
+            Scope::Mine | Scope::NeedsReview => {
+                add_pipelines(
                     &mut mrs,
                     &mut known,
                     &cached,
-                    checks_left,
-                    |mr| {
-                        let (branch, title) = (mr.branch.as_deref(), mr.title.as_deref());
-                        issue_keys(branch.unwrap_or(""), title.unwrap_or(""))
-                            .iter()
-                            .any(|key| tickets.contains(key))
-                    },
+                    PIPELINE_CHECKS,
+                    |_| true,
                     &fetch,
                 )
                 .await;
-                changed(generation, gen0)?;
-                ch::replace_scope(pool, GITLAB, &repo.scope, &mrs, &now, truncated)
-                    .await
-                    .map_err(db)?;
-                results.push(outcome(&repo.scope, Ok(truncated)));
             }
-            Err(e) => results.push(outcome(&repo.scope, Err(&e))),
+            // A whole project's MRs are too many to read, but the ones behind a
+            // ticket show their pipeline there.
+            Scope::Favorite(_) => {
+                favorite_checks -= add_pipelines(
+                    &mut mrs,
+                    &mut known,
+                    &cached,
+                    favorite_checks,
+                    names_ticket,
+                    &fetch,
+                )
+                .await;
+            }
+            Scope::Merged => {}
         }
+        changed(generation, gen0)?;
+        ch::replace_scope(pool, GITLAB, bucket, &mrs, &now, truncated)
+            .await
+            .map_err(db)?;
+        results.push(outcome(bucket, Ok(truncated)));
     }
     Ok(results)
 }
@@ -1048,6 +1077,27 @@ mod tests {
         assert!(in_project.contains(&(2, "failure")));
         assert!(in_project.contains(&(5, "failure")));
         assert!(in_project.contains(&(6, "none")));
+    }
+
+    #[tokio::test]
+    async fn listings_overlap_instead_of_waiting_for_each_other() {
+        let (_d, pool) = pool().await;
+        let (now, most) = (AtomicU64::new(0), AtomicU64::new(0));
+        let generation = AtomicU64::new(0);
+        sync_gitlab_mrs_logic(&pool, &generation, "now".into(), |p: String| {
+            let r = fake_api(&p);
+            let (now, most) = (&now, &most);
+            async move {
+                most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                tokio::task::yield_now().await;
+                now.fetch_sub(1, Ordering::SeqCst);
+                r
+            }
+        })
+        .await
+        .unwrap();
+        // Mine, review requests and merged.
+        assert_eq!(most.load(Ordering::SeqCst), 3);
     }
 
     fn pipeline_mr(number: i64) -> ParsedPr {

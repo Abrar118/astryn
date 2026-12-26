@@ -1,4 +1,4 @@
-import { CODE_EVERY_MS, liveSync, syncFailed, syncOk } from "./liveSync";
+import { CODE_EVERY_MS, MINUTE, liveSync, syncFailed, syncOk } from "./liveSync";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   errorText,
@@ -43,7 +43,8 @@ export function useGitlabMrDetail(repo: string | null, number: number | null) {
     queryKey: ["gitlab-mr-detail", repo, number],
     enabled: on && repo !== null && number !== null,
     queryFn: () => getGitlabMrDetail(repo!, number!),
-    staleTime: Infinity,
+    // Checks and reviews move on: opening it again after a minute reads it again.
+    staleTime: MINUTE,
     gcTime: Infinity,
   });
 }

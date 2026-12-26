@@ -1,3 +1,6 @@
+import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { syncOnFocus } from "./liveSync";
 import { useGitlabStatus, useGitlabSync } from "./gitlabQueries";
 import { useGoogleCalendarSync, useGoogleChatSync, useGoogleReady } from "./googleQueries";
 import { useGithubStatus, useGithubSync } from "./queries";
@@ -8,6 +11,8 @@ import { useGithubStatus, useGithubSync } from "./queries";
  * nothing syncs twice. (Linear and Jira already run from the app shell.)
  */
 export function useBackgroundSync() {
+  const qc = useQueryClient();
+  useEffect(() => syncOnFocus(qc), [qc]);
   const github = useGithubStatus().data?.state;
   useGithubSync(github === "connected" || github === "unverified");
   const gitlab = useGitlabStatus().data?.state;

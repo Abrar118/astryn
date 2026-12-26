@@ -118,6 +118,58 @@ struct SpaceUnread {
 /// Spaces read at the same time: quicker, while staying well inside Chat's rate limit.
 const PARALLEL_SPACES: usize = 6;
 
+/// The unread replies of one thread I wrote in; `None` when there are none, I
+/// never took part, or it can't be read.
+async fn thread_unread<A: ChatApi>(
+    api: &A,
+    found: &SpaceUnread,
+    thread_id: String,
+    me: &str,
+    now: OffsetDateTime,
+) -> Result<Option<(cdb::ThreadInsert, Vec<cdb::MessageInsert>)>, CmdError> {
+    let space_id = &found.space.id;
+    let items = match api
+        .messages(space_id, &chat::thread_filter(space_id, &thread_id), 100)
+        .await
+    {
+        Ok(i) => i,
+        Err(e) if skippable(&e) => return Ok(None),
+        Err(e) => return Err(map_google_err(e)),
+    };
+    let all = chat::parse_messages(&items);
+    if !all.iter().any(|m| chat::is_mine(m, Some(me))) {
+        return Ok(None);
+    }
+    let since = match api.thread_read_state(space_id, &thread_id).await {
+        Ok(v) => chat::last_read(&v)
+            .map(|t| chat::unread_since(Some(t), now))
+            .unwrap_or(found.since),
+        Err(e) if skippable(&e) => found.since,
+        Err(e) => return Err(map_google_err(e)),
+    };
+    let mut replies: Vec<&ParsedMessage> = all
+        .iter()
+        .filter(|m| chat::is_unread(m, since, Some(me)))
+        .collect();
+    replies.sort_by_key(|m| std::cmp::Reverse(m.created));
+    let Some(latest) = replies.first() else {
+        return Ok(None);
+    };
+    let row = cdb::ThreadInsert {
+        space_id: space_id.clone(),
+        thread_id,
+        unread_replies: replies.len() as i64,
+        has_mention: replies.iter().any(|m| chat::mentions_me(m, Some(me))),
+        latest_at: latest.created_at.clone(),
+        latest_message_id: latest.id.clone(),
+    };
+    let messages = replies
+        .iter()
+        .map(|m| message_row(space_id, m, Some(me)))
+        .collect();
+    Ok(Some((row, messages)))
+}
+
 /// One space's unread messages; `None` when there are none or it can't be read.
 async fn space_unread<A: ChatApi>(
     api: &A,
@@ -257,48 +309,17 @@ pub async fn sync_logic<A: ChatApi>(
     let mut thread_rows: Vec<cdb::ThreadInsert> = Vec::new();
     let mut thread_msgs: Vec<cdb::MessageInsert> = Vec::new();
     if let Some(me_id) = me.as_deref() {
-        for ((i, thread_id), _) in candidates {
-            let space_id = found[i].space.id.clone();
-            let items = match api
-                .messages(&space_id, &chat::thread_filter(&space_id, &thread_id), 100)
-                .await
-            {
-                Ok(i) => i,
-                Err(e) if skippable(&e) => continue,
-                Err(e) => return Err(map_google_err(e)),
-            };
-            let all = chat::parse_messages(&items);
-            if !all.iter().any(|m| chat::is_mine(m, Some(me_id))) {
-                continue;
-            }
-            let thread_since = match api.thread_read_state(&space_id, &thread_id).await {
-                Ok(v) => chat::last_read(&v)
-                    .map(|t| chat::unread_since(Some(t), now))
-                    .unwrap_or(found[i].since),
-                Err(e) if skippable(&e) => found[i].since,
-                Err(e) => return Err(map_google_err(e)),
-            };
-            let mut replies: Vec<&ParsedMessage> = all
-                .iter()
-                .filter(|m| chat::is_unread(m, thread_since, me.as_deref()))
-                .collect();
-            replies.sort_by_key(|m| std::cmp::Reverse(m.created));
-            let Some(latest) = replies.first() else {
-                continue;
-            };
-            thread_rows.push(cdb::ThreadInsert {
-                space_id: space_id.clone(),
-                thread_id: thread_id.clone(),
-                unread_replies: replies.len() as i64,
-                has_mention: replies.iter().any(|m| chat::mentions_me(m, me.as_deref())),
-                latest_at: latest.created_at.clone(),
-                latest_message_id: latest.id.clone(),
-            });
-            thread_msgs.extend(
-                replies
-                    .iter()
-                    .map(|m| message_row(&space_id, m, me.as_deref())),
-            );
+        let read: Vec<Option<(cdb::ThreadInsert, Vec<cdb::MessageInsert>)>> =
+            stream::iter(candidates.into_iter().map(|((i, thread_id), _)| {
+                let space = &found[i];
+                async move { thread_unread(api, space, thread_id, me_id, now).await }
+            }))
+            .buffered(PARALLEL_SPACES)
+            .try_collect()
+            .await?;
+        for (row, messages) in read.into_iter().flatten() {
+            thread_rows.push(row);
+            thread_msgs.extend(messages);
         }
     }
 

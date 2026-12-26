@@ -1,3 +1,4 @@
+import { MINUTE } from "./liveSync";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { gooeyToast } from "goey-toast";
 import {
@@ -41,7 +42,8 @@ export function useBitbucketPrDetail(repo: string | null, number: number | null)
     queryKey: ["bitbucket-pr-detail", repo, number],
     enabled: on && repo !== null && number !== null,
     queryFn: () => getBitbucketPrDetail(repo!, number!),
-    staleTime: Infinity,
+    // Checks and reviews move on: opening it again after a minute reads it again.
+    staleTime: MINUTE,
     gcTime: Infinity,
   });
 }

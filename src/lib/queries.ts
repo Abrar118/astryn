@@ -1,4 +1,4 @@
-import { CODE_EVERY_MS, liveSync, syncFailed, syncOk } from "./liveSync";
+import { CODE_EVERY_MS, MINUTE, liveSync, syncFailed, syncOk } from "./liveSync";
 import { useEffect } from "react";
 import {
   keepPreviousData,
@@ -476,7 +476,8 @@ export function useGithubPrDetail(repo: string | null, number: number | null) {
     queryKey: ["github-pr-detail", repo, number],
     enabled: repo !== null && number !== null,
     queryFn: () => getGithubPrDetail(repo!, number!),
-    staleTime: Infinity,
+    // Checks and reviews move on: opening it again after a minute reads it again.
+    staleTime: MINUTE,
     gcTime: Infinity,
   });
 }

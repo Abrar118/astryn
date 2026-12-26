@@ -381,6 +381,7 @@ describe("attentionItems: GitLab, Google Chat, meetings and WhatsApp", () => {
       mrs: [
         pr({ id: "g/app#1", ciStatus: "failure", jiraIssues }),
         pr({ id: "g/app#2", bucket: "merged", mergeable: "conflicting" }),
+        pr({ id: "g/app#3", bucket: "repo:g/app", mergeable: "conflicting" }),
       ],
     });
     expect(items.map((i) => [i.ticket, i.detail])).toEqual([["PROJ-1", "Pipeline failed"]]);
