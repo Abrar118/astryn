@@ -36,6 +36,10 @@ pub fn mine_path(page: usize) -> String {
     format!("merge_requests?scope=created_by_me&{LIST_QUERY}&per_page={PAGE_LEN}&page={page}")
 }
 
+/// The viewer's most recently updated merged MRs, one page.
+pub const MERGED_PATH: &str =
+    "merge_requests?scope=created_by_me&state=merged&order_by=updated_at&sort=desc&per_page=50&page=1";
+
 /// Open MRs that list the viewer as a reviewer, across every project.
 pub fn review_requests_path(viewer: &Viewer, page: usize) -> String {
     format!(

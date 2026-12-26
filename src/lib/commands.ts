@@ -401,6 +401,16 @@ export type PrReviewer = {
   state: "approved" | "changes_requested" | "commented" | "dismissed" | "pending";
 };
 
+/** A synced Jira ticket named in a pull request's branch or title. */
+export type JiraRef = {
+  id: string;
+  identifier: string;
+  title: string;
+  stateName: string | null;
+  stateType: string;
+  stateColor: string;
+};
+
 export type GithubPr = {
   id: string;
   bucket: PrScope;
@@ -429,6 +439,8 @@ export type GithubPr = {
   linearStateColor: string | null;
   linearPriority: number | null;
   reviewers: PrReviewer[];
+  /** Empty while the Jira module is off or no synced ticket matches. */
+  jiraIssues: JiraRef[];
 };
 
 export type GithubSyncMeta = {

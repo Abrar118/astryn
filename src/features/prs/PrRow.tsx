@@ -2,6 +2,7 @@ import type { KeyboardEvent, MouseEvent } from "react";
 import { MessageSquare, MoreHorizontal } from "lucide-react";
 import { useWorkspace } from "@/lib/tabs";
 import { timeAgo } from "@/features/drawer/timeAgo";
+import { StatusIcon } from "@/features/drawer/issueGlyphs";
 import type { GithubPr } from "@/lib/commands";
 import { BranchGraph } from "./BranchGraph";
 import {
@@ -78,7 +79,7 @@ export function PrRow({
       <PrHealthLamp pr={pr} className="pointer-events-none relative z-10 flex h-5 items-center" />
 
       <div className="pointer-events-none relative z-10 flex min-w-0 flex-col gap-1.5">
-        {/* Line 1: title; Linear identifier, time and actions pinned right */}
+        {/* Line 1: title; linked tickets, time and actions pinned right */}
         <div className="flex h-5 items-center gap-3">
           <span className="min-w-0 truncate text-[14px] font-medium text-foreground">
             {title}
@@ -98,6 +99,23 @@ export function PrRow({
                 {pr.linearIdentifier}
               </button>
             )}
+            {pr.jiraIssues.map((ticket) => (
+              <button
+                key={ticket.id}
+                type="button"
+                aria-label={`Open ${ticket.identifier}`}
+                title={`${ticket.title}${ticket.stateName ? ` · ${ticket.stateName}` : ""}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openIssueTab(ticket.id);
+                }}
+                onKeyDown={(event) => event.stopPropagation()}
+                className="dash-control pointer-events-auto relative z-20 flex items-center gap-1.5 rounded-md border border-input px-1.5 font-mono text-[12px] leading-5 text-foreground transition-colors hover:bg-background"
+              >
+                <StatusIcon type={ticket.stateType} color={ticket.stateColor} />
+                {ticket.identifier}
+              </button>
+            ))}
             <span data-testid="pr-updated" className="text-[12px] tabular-nums text-muted-foreground">{relative}</span>
             <button
               type="button"

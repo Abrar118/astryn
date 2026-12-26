@@ -34,7 +34,7 @@ function pr(over: Partial<GithubPr> & Pick<GithubPr, "id" | "bucket" | "repo">):
     linearStateName: null,
     linearStateType: null,
     linearStateColor: null,
-    linearPriority: null,
+    linearPriority: null, jiraIssues: [],
     reviewers: [],
     ...over,
   };

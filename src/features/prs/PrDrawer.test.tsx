@@ -11,6 +11,8 @@ vi.mock("@/lib/queries", () => ({
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(() => Promise.resolve()) }));
 
+vi.mock("@/lib/tabs", () => ({ useWorkspace: () => ({ openIssueTab: vi.fn() }) }));
+
 import { PrDrawer } from "./PrDrawer";
 
 const seed = {
@@ -39,7 +41,7 @@ const seed = {
   linearStateName: null,
   linearStateType: null,
   linearStateColor: null,
-  linearPriority: null,
+  linearPriority: null, jiraIssues: [],
   reviewers: [],
 } satisfies GithubPr;
 

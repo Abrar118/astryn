@@ -20,6 +20,7 @@ import { useGoogleChatCatchup, useGoogleEvents, useGoogleReady } from "@/lib/goo
 import { useWhatsappAccounts } from "@/lib/whatsappQueries";
 import { gooeyToast } from "goey-toast";
 import { useTasks, useViewer } from "@/lib/taskQueries";
+import { requestPr } from "@/features/prs/requestedPr";
 import { useWorkspace, type ViewKind } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
 import { trackerModulesActive, viewActive, useModules } from "@/lib/modules";
@@ -578,6 +579,9 @@ export function DashboardPage() {
       setInboxSource("google-chat");
       setActiveView("inbox");
       return;
+    }
+    if ((item.source === "github" || item.source === "gitlab") && item.entityId) {
+      requestPr(item.source, item.entityId);
     }
     if (item.source === "slack") setInboxSource("slack");
     if (item.target !== "whatsapp") setActiveView(item.target);

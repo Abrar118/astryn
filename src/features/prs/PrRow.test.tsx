@@ -15,7 +15,7 @@ const base: GithubPr = {
   authorLogin: "octocat", authorAvatar: "https://a/x.png", commentCount: 3, branch: "eng-9", baseBranch: "main",
   url: "https://x", linearIdentifier: "ENG-9", linearIssueId: "iss-1", updatedAt: "2026-06-20T00:00:00Z",
   mergedAt: null, additions: 120, deletions: 8, changedFiles: 5,
-  linearStateName: null, linearStateType: null, linearStateColor: null, linearPriority: null, reviewers: [],
+  linearStateName: null, linearStateType: null, linearStateColor: null, linearPriority: null, jiraIssues: [], reviewers: [],
 };
 
 afterEach(cleanup);
@@ -70,6 +70,16 @@ describe("PrRow", () => {
     render(<PrRow pr={base} onOpen={onOpen} />);
     fireEvent.click(screen.getByRole("button", { name: /ENG-9/ }));
     expect(openIssueTab).toHaveBeenCalledWith("iss-1");
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("opens each linked Jira ticket from its chip", () => {
+    const ticket = (n: number) => ({ id: `jr_${n}`, identifier: `PROJ-${n}`, title: "Fix login", stateName: "Doing", stateType: "started", stateColor: "#fff" });
+    const onOpen = vi.fn();
+    render(<PrRow pr={{ ...base, jiraIssues: [ticket(1), ticket(2)] }} onOpen={onOpen} />);
+    expect(screen.getByRole("button", { name: "Open PROJ-1" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open PROJ-2" }));
+    expect(openIssueTab).toHaveBeenCalledWith("jr_2");
     expect(onOpen).not.toHaveBeenCalled();
   });
 

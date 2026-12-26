@@ -140,6 +140,7 @@ export function dashboardMetrics(raw: DashboardInput): DashboardMetrics {
 }
 
 function prAttention(pr: GithubPr, source: "github" | "gitlab"): AttentionItem | null {
+  if (pr.bucket === "merged") return null;
   const changesRequested = pr.bucket === "mine" && pr.reviewDecision === "changes_requested";
   const conflicting = pr.mergeable === "conflicting";
   const needsReview = pr.bucket === "needs_review";
@@ -147,6 +148,14 @@ function prAttention(pr: GithubPr, source: "github" | "gitlab"): AttentionItem |
   if (!changesRequested && !conflicting && !needsReview && !failed) return null;
 
   const critical = changesRequested || conflicting || failed;
+  const state = changesRequested
+    ? "Changes requested"
+    : conflicting
+      ? "Merge conflict"
+      : failed
+        ? "Pipeline failed"
+        : "Review requested";
+  const ticket = pr.jiraIssues[0]?.identifier;
   return {
     key: `${source}:${pr.id}`,
     source,
@@ -154,13 +163,7 @@ function prAttention(pr: GithubPr, source: "github" | "gitlab"): AttentionItem |
     entityId: pr.id,
     context: `${pr.repo} ${source === "github" ? "#" : "!"}${pr.number}`,
     title: pr.title ?? "Untitled pull request",
-    detail: changesRequested
-      ? "Changes requested"
-      : conflicting
-        ? "Merge conflict"
-        : failed
-          ? "Pipeline failed"
-          : "Review requested",
+    detail: ticket ? `${ticket} · ${state}` : state,
     tone: critical ? "danger" : "info",
     rank: critical ? 1 : 2,
     sortAt: pr.updatedAt ?? "",

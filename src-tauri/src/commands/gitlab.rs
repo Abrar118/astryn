@@ -2,7 +2,7 @@
 //! are the provider-neutral ones the GitHub PR workspace already uses, so the
 //! same UI renders them. No credential is stored or returned: `glab` owns auth.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tauri::State;
 
-use super::github::{BucketSyncResult, PrDashboard};
+use super::github::{link_jira_if_on, BucketSyncResult, PrDashboard};
 use super::{AppState, CmdError};
 use crate::code_host::{parse_project_path, ParsedPr, PrDetail, PrDiff, RepositoryCatalog};
 use crate::db::code_host::{self as ch, GITLAB};
@@ -25,10 +25,11 @@ use crate::gitlab::mr_detail::{
 use crate::gitlab::mr_diff::{build_diff, diffs_path, parse_diff_page, DIFF_MAX_PAGES};
 use crate::gitlab::mrs::{
     ci_status, mine_path, parse_mr_page, parse_viewer, repo_mrs_path, review_requests_path,
-    MR_MAX_PAGES, PER_SCOPE_CAP, VIEWER_PATH,
+    MERGED_PATH, MR_MAX_PAGES, PER_SCOPE_CAP, VIEWER_PATH,
 };
 use crate::gitlab::repositories::{catalog_path, parse_catalog_page, CATALOG_MAX_PAGES};
 use crate::gitlab::{page_items, project_api_path, str_at, GitlabError, GlabCli, PAGE_LEN};
+use crate::issue_ref::issue_keys;
 
 impl From<GitlabError> for CmdError {
     fn from(e: GitlabError) -> Self {
@@ -172,21 +173,35 @@ fn outcome(bucket: &str, result: Result<bool, &GitlabError>) -> BucketSyncResult
     }
 }
 
-/// How many of my newest MRs get their pipeline status read each sync.
+/// How many MRs per scope get their pipeline status read each sync. The favorite
+/// projects share one such budget.
 const PIPELINE_CHECKS: usize = 20;
 const PARALLEL_PIPELINE_CHECKS: usize = 4;
 
-/// GitLab's MR list has no `head_pipeline`; only the single-MR endpoint does.
-/// A failed read leaves that MR's status as the list gave it.
-async fn add_pipelines<F, Fut>(mrs: &mut [ParsedPr], fetch: &F)
+/// Pipeline statuses by MR id.
+type Pipelines = HashMap<String, String>;
+
+/// GitLab's MR list has no `head_pipeline`; only the single-MR endpoint does, so
+/// the first `limit` MRs that `wanted` accepts are read one by one. `known` holds
+/// what this sync already read (an MR can be in several scopes). A failed read
+/// falls back to `cached`, so a hiccup doesn't look like a pipeline that vanished.
+/// Returns how many were read.
+async fn add_pipelines<F, Fut>(
+    mrs: &mut [ParsedPr],
+    known: &mut Pipelines,
+    cached: &Pipelines,
+    limit: usize,
+    wanted: impl Fn(&ParsedPr) -> bool,
+    fetch: &F,
+) -> usize
 where
     F: Fn(String) -> Fut,
     Fut: Future<Output = Result<Value, GitlabError>>,
 {
     let requests: Vec<(usize, String)> = mrs
         .iter()
-        .take(PIPELINE_CHECKS)
         .enumerate()
+        .filter(|(_, mr)| !known.contains_key(&mr.id) && wanted(mr))
         .filter_map(|(i, mr)| {
             let repo = parse_project_path(&mr.repo)?;
             Some((
@@ -194,7 +209,9 @@ where
                 format!("{}/merge_requests/{}", project_api_path(&repo), mr.number),
             ))
         })
+        .take(limit)
         .collect();
+    let read = requests.len();
     let details: Vec<(usize, Result<Value, GitlabError>)> =
         stream::iter(requests.into_iter().map(|(i, path)| {
             let request = fetch(path);
@@ -204,15 +221,22 @@ where
         .collect()
         .await;
     for (i, detail) in details {
-        let status = detail.ok().and_then(|v| {
-            v.pointer("/head_pipeline/status")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-        if let Some(status) = status {
-            mrs[i].ci_status = Some(ci_status(Some(&status)).into());
+        let id = mrs[i].id.clone();
+        let status = match detail {
+            Ok(v) => ci_status(v.pointer("/head_pipeline/status").and_then(Value::as_str)).into(),
+            Err(_) => match cached.get(&id) {
+                Some(status) => status.clone(),
+                None => continue,
+            },
+        };
+        known.insert(id, status);
+    }
+    for mr in mrs {
+        if let Some(status) = known.get(&mr.id) {
+            mr.ci_status = Some(status.clone());
         }
     }
+    read
 }
 
 pub async fn sync_gitlab_mrs_logic<F, Fut>(
@@ -231,10 +255,21 @@ where
     let db = |_| CmdError::Internal;
 
     let mut results = Vec::new();
+    let cached = gdb::pipelines(pool).await.map_err(db)?;
+    let tickets = crate::db::jira::identifiers(pool).await.map_err(db)?;
+    let mut known = Pipelines::new();
 
     match fetch_mrs(mine_path, &fetch, PER_SCOPE_CAP).await {
         Ok((mut mrs, truncated)) => {
-            add_pipelines(&mut mrs, &fetch).await;
+            add_pipelines(
+                &mut mrs,
+                &mut known,
+                &cached,
+                PIPELINE_CHECKS,
+                |_| true,
+                &fetch,
+            )
+            .await;
             changed(generation, gen0)?;
             ch::replace_scope(pool, GITLAB, "mine", &mrs, &now, truncated)
                 .await
@@ -253,6 +288,15 @@ where
                     .as_deref()
                     .is_some_and(|a| a.eq_ignore_ascii_case(&viewer.username))
             });
+            add_pipelines(
+                &mut mrs,
+                &mut known,
+                &cached,
+                PIPELINE_CHECKS,
+                |_| true,
+                &fetch,
+            )
+            .await;
             changed(generation, gen0)?;
             ch::replace_scope(pool, GITLAB, "needs_review", &mrs, &now, truncated)
                 .await
@@ -262,13 +306,45 @@ where
         Err(e) => results.push(outcome("needs_review", Err(&e))),
     }
 
+    // What I merged lately, so a ticket still shows its MR while it is being tested.
+    match fetch(MERGED_PATH.into())
+        .await
+        .and_then(|page| parse_mr_page(&page))
+    {
+        Ok(mrs) => {
+            changed(generation, gen0)?;
+            ch::replace_scope(pool, GITLAB, "merged", &mrs, &now, false)
+                .await
+                .map_err(db)?;
+            results.push(outcome("merged", Ok(false)));
+        }
+        Err(e) => results.push(outcome("merged", Err(&e))),
+    }
+
     let favorites = ch::load_favorites(pool, GITLAB).await.map_err(db)?;
+    let mut checks_left = PIPELINE_CHECKS;
     for favorite in &favorites {
         let Some(repo) = parse_project_path(favorite) else {
             continue;
         };
         match fetch_mrs(|p| repo_mrs_path(&repo, p), &fetch, PER_SCOPE_CAP).await {
-            Ok((mrs, truncated)) => {
+            Ok((mut mrs, truncated)) => {
+                // A whole project's MRs are too many to read, but the ones behind
+                // a ticket show their pipeline there.
+                checks_left -= add_pipelines(
+                    &mut mrs,
+                    &mut known,
+                    &cached,
+                    checks_left,
+                    |mr| {
+                        let (branch, title) = (mr.branch.as_deref(), mr.title.as_deref());
+                        issue_keys(branch.unwrap_or(""), title.unwrap_or(""))
+                            .iter()
+                            .any(|key| tickets.contains(key))
+                    },
+                    &fetch,
+                )
+                .await;
                 changed(generation, gen0)?;
                 ch::replace_scope(pool, GITLAB, &repo.scope, &mrs, &now, truncated)
                     .await
@@ -496,7 +572,9 @@ pub async fn sync_gitlab_mrs(
 pub async fn list_gitlab_mrs(state: State<'_, AppState>) -> Result<PrDashboard, CmdError> {
     state.require(crate::modules::ModuleId::Gitlab)?;
     let include_tracker = state.capability(crate::modules::Capability::Tracker);
-    list_gitlab_mrs_logic(&state.pool, include_tracker).await
+    let mut dashboard = list_gitlab_mrs_logic(&state.pool, include_tracker).await?;
+    link_jira_if_on(&state, &mut dashboard.prs).await?;
+    Ok(dashboard)
 }
 
 #[tauri::command]
@@ -568,6 +646,11 @@ mod tests {
         if path == "user" {
             return Ok(user("me"));
         }
+        if path == MERGED_PATH {
+            let mut merged = mr_json(9, "acme/web");
+            merged["merged_at"] = json!("2026-10-26T10:00:00.000Z");
+            return Ok(json!([merged]));
+        }
         if path.starts_with("merge_requests?scope=created_by_me") {
             return Ok(json!([mr_json(1, "acme/web")]));
         }
@@ -614,10 +697,14 @@ mod tests {
         let results = run_sync(&pool, fake_api).await;
         assert!(results.iter().all(|r| r.ok), "{results:?}");
         let buckets: Vec<_> = results.iter().map(|r| r.bucket.as_str()).collect();
-        assert_eq!(buckets, ["mine", "needs_review", "repo:acme/platform/api"]);
+        assert_eq!(
+            buckets,
+            ["mine", "needs_review", "merged", "repo:acme/platform/api"]
+        );
 
         let dash = list_gitlab_mrs_logic(&pool, false).await.unwrap();
         assert_eq!(ids_in(&dash.prs, "mine"), ["acme/web#1"]);
+        assert_eq!(ids_in(&dash.prs, "merged"), ["acme/web#9"]);
         // The viewer's own MR is not a review request.
         assert_eq!(ids_in(&dash.prs, "needs_review"), ["acme/platform/api#2"]);
         assert_eq!(
@@ -628,7 +715,7 @@ mod tests {
             2
         );
         assert_eq!(dash.favorite_repos, ["acme/platform/api"]);
-        assert_eq!(dash.meta.len(), 3);
+        assert_eq!(dash.meta.len(), 4);
     }
 
     #[tokio::test]
@@ -890,19 +977,77 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pipelines_are_read_from_each_of_my_mrs() {
-        let mut mrs = vec![pipeline_mr(1), pipeline_mr(2)];
-        add_pipelines(&mut mrs, &|path: String| async move {
-            if path.ends_with("/merge_requests/1") {
-                Ok(json!({"head_pipeline": {"status": "failed"}}))
-            } else {
-                Err(GitlabError::Server)
+    async fn a_failed_pipeline_read_keeps_the_last_known_status() {
+        let mut mrs = vec![pipeline_mr(1), pipeline_mr(2), pipeline_mr(3)];
+        let cached = Pipelines::from([("group/app#2".into(), "failure".into())]);
+        let mut known = Pipelines::new();
+        let read = add_pipelines(
+            &mut mrs,
+            &mut known,
+            &cached,
+            PIPELINE_CHECKS,
+            |_| true,
+            &|path: String| async move {
+                if path.ends_with("/merge_requests/1") {
+                    Ok(json!({"head_pipeline": {"status": "success"}}))
+                } else {
+                    Err(GitlabError::Server)
+                }
+            },
+        )
+        .await;
+        assert_eq!(read, 3);
+        let status = |i: usize| mrs[i].ci_status.as_deref();
+        assert_eq!(status(0), Some("success"));
+        assert_eq!(status(1), Some("failure"));
+        assert_eq!(status(2), Some("none"));
+    }
+
+    #[tokio::test]
+    async fn favorite_projects_read_pipelines_only_for_ticket_mrs_and_never_twice() {
+        let (_d, pool) = pool().await;
+        sqlx::query("INSERT INTO jira_issues (id, identifier, title, url, created_at, updated_at) VALUES ('jr_1','PROJ-5','x','u','t','t')")
+            .execute(&pool).await.unwrap();
+        set_gitlab_repo_favorite_logic(&pool, "acme/platform/api".into(), true)
+            .await
+            .unwrap();
+        let reads = std::sync::Mutex::new(Vec::new());
+        run_sync(&pool, |path| {
+            let single = path.starts_with("projects/") && !path.contains('?');
+            if single {
+                reads.lock().unwrap().push(path.to_string());
+                return Ok(json!({"head_pipeline": {"status": "failed"}}));
             }
+            if path.starts_with("projects/") {
+                let mut ticket = mr_json(5, "acme/platform/api");
+                ticket["source_branch"] = json!("PROJ-5_login");
+                let mut plain = mr_json(6, "acme/platform/api");
+                plain["source_branch"] = json!("chore");
+                return Ok(json!([mr_json(2, "acme/platform/api"), ticket, plain]));
+            }
+            fake_api(path)
         })
         .await;
-        assert_eq!(mrs[0].ci_status.as_deref(), Some("failure"));
-        // A failed read keeps what the list said.
-        assert_eq!(mrs[1].ci_status.as_deref(), Some("none"));
+        let mut numbers: Vec<String> = reads
+            .into_inner()
+            .unwrap()
+            .iter()
+            .map(|p| p.rsplit('/').next().unwrap().to_string())
+            .collect();
+        numbers.sort();
+        // 1: mine, 2: my review (also in the project), 5: the ticket's MR.
+        assert_eq!(numbers, ["1", "2", "5"]);
+
+        let dash = list_gitlab_mrs_logic(&pool, false).await.unwrap();
+        let in_project: Vec<_> = dash
+            .prs
+            .iter()
+            .filter(|r| r.bucket.starts_with("repo:"))
+            .map(|r| (r.number, r.ci_status.as_deref().unwrap()))
+            .collect();
+        assert!(in_project.contains(&(2, "failure")));
+        assert!(in_project.contains(&(5, "failure")));
+        assert!(in_project.contains(&(6, "none")));
     }
 
     fn pipeline_mr(number: i64) -> ParsedPr {

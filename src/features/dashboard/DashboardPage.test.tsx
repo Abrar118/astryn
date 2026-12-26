@@ -79,6 +79,7 @@ function pr(overrides: Partial<GithubPr> = {}): GithubPr {
     linearStateColor: "#818cf8",
     linearPriority: 1,
     reviewers: [],
+    jiraIssues: [],
     ...overrides,
   };
 }

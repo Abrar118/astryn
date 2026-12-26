@@ -82,6 +82,7 @@ function pr(overrides: Partial<GithubPr> = {}): GithubPr {
     linearStateColor: "#64748b",
     linearPriority: 0,
     reviewers: [],
+    jiraIssues: [],
     ...overrides,
   };
 }
@@ -371,6 +372,18 @@ describe("module gating", () => {
 
 describe("attentionItems: GitLab, Google Chat, meetings and WhatsApp", () => {
   const base = { issues: [], prs: [], notifications: [], slack: undefined, viewerIds: [], today: "2026-12-26" };
+
+  it("names the Jira ticket of a merge request, and leaves merged ones out", () => {
+    const jiraIssues = [{ id: "jr_1", identifier: "PROJ-1", title: "x", stateName: null, stateType: "started", stateColor: "" }];
+    const items = attentionItems({
+      ...base,
+      mrs: [
+        pr({ id: "g/app#1", ciStatus: "failure", jiraIssues }),
+        pr({ id: "g/app#2", bucket: "merged", mergeable: "conflicting" }),
+      ],
+    });
+    expect(items.map((i) => i.detail)).toEqual(["PROJ-1 · Pipeline failed"]);
+  });
 
   it("lists a failed pipeline on my MR, a direct chat, a meeting about to start and unread WhatsApp", () => {
     const items = attentionItems({

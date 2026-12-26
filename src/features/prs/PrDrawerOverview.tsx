@@ -4,7 +4,9 @@ import { gooeyToast } from "goey-toast";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { GitCommitHorizontal, MessageSquare, UserRoundCheck } from "lucide-react";
-import type { GithubPr, GithubPrDetail } from "@/lib/commands";
+import type { GithubPr, GithubPrDetail, JiraRef } from "@/lib/commands";
+import { useWorkspace } from "@/lib/tabs";
+import { StatusIcon } from "@/features/drawer/issueGlyphs";
 import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
 import { timeAgo } from "@/features/drawer/timeAgo";
 import { useCodeHost } from "./codeHost";
@@ -64,6 +66,37 @@ function Markdown({ children }: { children: string }) {
 
 function Legend({ children }: { children: string }) {
   return <h2 className="mb-2.5 text-[12px] font-medium text-muted-foreground">{children}</h2>;
+}
+
+/** The tickets this pull request names: synced Jira ones open in Astryn, any other key is just shown. */
+function RelatedTickets({ jira, other }: { jira: JiraRef[]; other: string | null }) {
+  const { openIssueTab } = useWorkspace();
+  if (jira.length === 0) {
+    return other
+      ? <span className="font-mono text-[13px] text-foreground">{other}</span>
+      : <span className="text-[13px] text-muted-foreground">Not linked</span>;
+  }
+  return (
+    <ul className="-mx-2">
+      {jira.map((ticket) => (
+        <li key={ticket.id}>
+          <button
+            type="button"
+            aria-label={`Open ${ticket.identifier}`}
+            onClick={() => openIssueTab(ticket.id)}
+            className="dash-control w-full rounded-md px-2 py-1 text-left transition-colors hover:bg-accent"
+          >
+            <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+              <StatusIcon type={ticket.stateType} color={ticket.stateColor} />
+              <span className="font-mono text-foreground">{ticket.identifier}</span>
+              <span className="truncate">{ticket.stateName}</span>
+            </span>
+            <span className="block truncate text-[13px] text-foreground">{ticket.title}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function Actor({
@@ -294,13 +327,7 @@ export function PrDrawerOverview({
 
         <section className="px-4 py-3.5">
           <Legend>related to</Legend>
-          {detail?.linearIdentifier ?? seed.linearIdentifier ? (
-            <span className="font-mono text-[13px] text-foreground">
-              {detail?.linearIdentifier ?? seed.linearIdentifier}
-            </span>
-          ) : (
-            <span className="text-[13px] text-muted-foreground">Not linked</span>
-          )}
+          <RelatedTickets jira={seed.jiraIssues} other={detail?.linearIdentifier ?? seed.linearIdentifier} />
         </section>
 
         <section className="px-4 py-3.5">

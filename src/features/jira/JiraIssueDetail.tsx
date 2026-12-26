@@ -10,6 +10,7 @@ import { timeAgo } from "@/features/drawer/timeAgo";
 import type { JiraChild, JiraDetail, JiraDetailResult } from "@/lib/commands";
 import { useJiraIssueDetail } from "@/lib/jiraQueries";
 import { safeExternalUrl } from "@/lib/links";
+import { JiraCode } from "./JiraCode";
 
 function openExternal(href: string) {
   const url = safeExternalUrl(href);
@@ -147,6 +148,16 @@ export function JiraIssueDetail({
   if (!data) {
     return mode === "page" ? <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Loading…</div> : null;
   }
-  const body = <TaskDetailView model={jiraDetailModel(data)} mode={mode} onClose={onClose} docLinks={docLinks} />;
+  const model = jiraDetailModel(data);
+  // Opening a merge request switches the pane, so the drawer gets out of the way.
+  const code = <JiraCode ticketId={id} identifier={model.identifier} onNavigate={mode === "drawer" ? onClose : undefined} />;
+  const body = (
+    <TaskDetailView
+      model={{ ...model, slots: { ...model.slots, sections: code } }}
+      mode={mode}
+      onClose={onClose}
+      docLinks={docLinks}
+    />
+  );
   return mode === "page" ? <div className="flex h-full w-full flex-col">{body}</div> : body;
 }

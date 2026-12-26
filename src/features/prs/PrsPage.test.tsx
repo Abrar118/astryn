@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { GithubPr } from "@/lib/commands";
 
 const hooks = vi.hoisted(() => ({
@@ -21,6 +21,7 @@ vi.mock("@/lib/tabs", () => ({ useWorkspace: () => ({ setActiveView, openIssueTa
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
 import { PrsPage } from "./PrsPage";
+import { requestPr } from "./requestedPr";
 
 beforeEach(() => localStorage.clear());
 afterEach(() => { cleanup(); refetch.mockClear(); });
@@ -35,7 +36,7 @@ function pr(
     ciStatus: "success", reviewDecision: null, authorLogin: "octocat", authorAvatar: null,
     commentCount: 0, branch: "b", baseBranch: "main", url: "https://x", linearIdentifier: null, linearIssueId: null,
     updatedAt: "2026-06-20T00:00:00Z", mergedAt: null, additions: 1, deletions: 0, changedFiles: 1,
-    linearStateName: null, linearStateType: null, linearStateColor: null, linearPriority: null, reviewers: [],
+    linearStateName: null, linearStateType: null, linearStateColor: null, linearPriority: null, jiraIssues: [], reviewers: [],
     ...over,
   };
 }
@@ -170,6 +171,18 @@ describe("PrsPage", () => {
     expect(group).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(group);
     expect(localStorage.getItem("astryn:prs:group-by-repo:v1")).toBe("false");
+  });
+
+  it("opens the pull request another screen asked for, once", () => {
+    setup({ state: "connected", login: "octocat" }, [pr("o/r#7", "needs_review", { number: 7 })]);
+    requestPr("github", "o/r#7");
+    const { unmount } = render(<PrsPage />);
+    expect(screen.getByRole("dialog", { name: "o/r pull request 7" })).toBeInTheDocument();
+    unmount();
+    render(<PrsPage />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => requestPr("github", "o/r#7"));
+    expect(screen.getByRole("dialog", { name: "o/r pull request 7" })).toBeInTheDocument();
   });
 
   it("opens and closes the pull request drawer from a row", () => {
