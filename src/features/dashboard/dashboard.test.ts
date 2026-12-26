@@ -382,7 +382,7 @@ describe("attentionItems: GitLab, Google Chat, meetings and WhatsApp", () => {
         pr({ id: "g/app#2", bucket: "merged", mergeable: "conflicting" }),
       ],
     });
-    expect(items.map((i) => i.detail)).toEqual(["PROJ-1 · Pipeline failed"]);
+    expect(items.map((i) => [i.ticket, i.detail])).toEqual([["PROJ-1", "Pipeline failed"]]);
   });
 
   it("lists a failed pipeline on my MR, a direct chat, a meeting about to start and unread WhatsApp", () => {

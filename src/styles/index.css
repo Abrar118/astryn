@@ -328,6 +328,34 @@
   padding-block: 12px;
 }
 
+.dash-queue-group {
+  padding: 10px 16px 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+/* Sits over the end of its row, so the row's columns don't shift on hover. */
+.dash-queue-dismiss {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  transform: translateY(-50%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--muted-foreground);
+}
+
+.dash-queue-dismiss:hover {
+  color: var(--foreground);
+}
+
 .dash-source-row {
   grid-template-columns: 8px auto minmax(0, 1fr) auto;
   padding-block: 9px;

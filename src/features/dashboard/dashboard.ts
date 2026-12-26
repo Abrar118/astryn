@@ -82,6 +82,8 @@ export type AttentionItem = {
   context: string;
   title: string;
   detail: string;
+  /** The Jira ticket a pull request belongs to. */
+  ticket?: string;
   tone: "danger" | "warning" | "info" | "neutral";
   rank: number;
   sortAt: string;
@@ -155,7 +157,6 @@ function prAttention(pr: GithubPr, source: "github" | "gitlab"): AttentionItem |
       : failed
         ? "Pipeline failed"
         : "Review requested";
-  const ticket = pr.jiraIssues[0]?.identifier;
   return {
     key: `${source}:${pr.id}`,
     source,
@@ -163,7 +164,8 @@ function prAttention(pr: GithubPr, source: "github" | "gitlab"): AttentionItem |
     entityId: pr.id,
     context: `${pr.repo} ${source === "github" ? "#" : "!"}${pr.number}`,
     title: pr.title ?? "Untitled pull request",
-    detail: ticket ? `${ticket} · ${state}` : state,
+    detail: state,
+    ticket: pr.jiraIssues[0]?.identifier,
     tone: critical ? "danger" : "info",
     rank: critical ? 1 : 2,
     sortAt: pr.updatedAt ?? "",
@@ -237,7 +239,7 @@ function compareAttention(a: AttentionItem, b: AttentionItem): number {
   return timeOrder || a.key.localeCompare(b.key);
 }
 
-export function attentionItems(raw: DashboardInput, limit = 8): AttentionItem[] {
+export function attentionItems(raw: DashboardInput, limit = Infinity): AttentionItem[] {
   const input = gated(raw);
   const items: AttentionItem[] = input.issues
     .filter((issue) => isOverdue(issue, input.viewerIds, input.today))

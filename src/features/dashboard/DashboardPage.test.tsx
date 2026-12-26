@@ -292,6 +292,7 @@ function setPopulatedFixtures() {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   setPopulatedFixtures();
   setActiveView.mockReset();
   setParams.mockReset();
@@ -487,7 +488,7 @@ describe("DashboardPage", () => {
 
   it("gives the queue one tab stop and moves through it with j / k", () => {
     render(<DashboardPage />);
-    const rows = within(screen.getByRole("list", { name: "Needs you" })).getAllByRole("button");
+    const rows = within(screen.getByRole("list", { name: "Needs you" })).getAllByRole("button", { name: /^Open/ });
     expect(rows.length).toBeGreaterThan(1);
     expect(rows.filter((r) => r.tabIndex === 0)).toHaveLength(1);
     rows[0].focus();
@@ -496,6 +497,60 @@ describe("DashboardPage", () => {
     expect(rows[1].tabIndex).toBe(0);
     fireEvent.keyDown(rows[1], { key: "k" });
     expect(document.activeElement).toBe(rows[0]);
+  });
+
+  const names = (list: string) => {
+    const el = screen.queryByRole("list", { name: list });
+    return el ? within(el).queryAllByRole("button", { name: /^Open/ }).map((b) => b.getAttribute("aria-label")) : [];
+  };
+
+  it("lists what arrived since the last look on its own", () => {
+    vi.useFakeTimers();
+    const first = render(<DashboardPage />);
+    // A first run has nothing to compare with.
+    expect(screen.queryByText("New since you last looked")).toBeNull();
+    vi.advanceTimersByTime(5_000);
+    first.unmount();
+
+    queryState.githubPrs = {
+      data: { prs: [pr(), pr({ id: "gam/app#300", number: 300 })], meta: [] }, isLoading: false, isError: false,
+    };
+    render(<DashboardPage />);
+    expect(names("New since you last looked")).toEqual(["Open github gam/app #300"]);
+    expect(names("Needs you")).not.toContain("Open github gam/app #300");
+    // The mark stays while you look, and goes once you leave the window.
+    act(() => { vi.advanceTimersByTime(5_000); });
+    expect(names("New since you last looked")).toHaveLength(1);
+    act(() => { window.dispatchEvent(new Event("blur")); });
+    expect(names("New since you last looked")).toHaveLength(0);
+    expect(names("Needs you")).toContain("Open github gam/app #300");
+  });
+
+  it("dismisses an item until it changes, and restores it", () => {
+    const name = "Open github gam/app #218";
+    const { unmount } = render(<DashboardPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss gam/app #218" }));
+    expect(names("Needs you")).not.toContain(name);
+    fireEvent.click(screen.getByRole("button", { name: "1 dismissed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore gam/app #218" }));
+    expect(names("Needs you")).toContain(name);
+
+    // By keyboard: x dismisses the focused row and the next one takes focus.
+    const row = screen.getByRole("button", { name });
+    row.focus();
+    fireEvent.keyDown(row, { key: "x" });
+    expect(names("Needs you")).not.toContain(name);
+    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Open/);
+    unmount();
+
+    render(<DashboardPage />);
+    expect(names("Needs you")).not.toContain(name);
+    cleanup();
+    queryState.githubPrs = {
+      data: { prs: [pr({ updatedAt: "2026-07-27T10:00:00Z" })], meta: [] }, isLoading: false, isError: false,
+    };
+    render(<DashboardPage />);
+    expect([...names("Needs you"), ...names("New since you last looked")]).toContain(name);
   });
 
   it("keeps overdue work out of the week agenda", () => {
