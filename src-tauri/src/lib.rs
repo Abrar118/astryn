@@ -20,6 +20,7 @@ mod modules;
 mod secrets;
 mod slack;
 mod teams;
+mod tray;
 mod whatsapp;
 
 use std::sync::Arc;
@@ -106,7 +107,18 @@ pub fn run() {
         return;
     }
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Astryn can be running with no window, so opening it again must bring that
+    // one back: a second copy would sync into the same database. Development
+    // builds skip this to run beside an installed Astryn.
+    let builder = if cfg!(debug_assertions) {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show_main(app)
+        }))
+    };
+    let app = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -117,6 +129,11 @@ pub fn run() {
             {
                 api.prevent_close();
                 let _ = window.hide();
+            }
+            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                if tray::keep_running(window) {
+                    api.prevent_close();
+                }
             }
             // Hidden windows must not keep the app running after the main one is gone.
             tauri::WindowEvent::Destroyed if window.label() == "main" => {
@@ -239,7 +256,11 @@ pub fn run() {
             });
 
             app.manage(whatsapp::Unread::default());
+            app.manage(tray::Tray::default());
             let state = app.state::<AppState>();
+            let keep_running = tauri::async_runtime::block_on(tray::load_keep_running(&state.pool))
+                .expect("failed to load the window setting");
+            tray::apply(app.handle(), keep_running);
             if state.module_active(modules::ModuleId::Whatsapp) {
                 let accounts = tauri::async_runtime::block_on(whatsapp::load_accounts(&state.pool))
                     .expect("failed to load WhatsApp accounts");
@@ -438,6 +459,8 @@ pub fn run() {
             commands::google_tasks::update_google_task,
             commands::google_tasks::delete_google_task,
             commands::jira::get_jira_status,
+            tray::get_keep_running,
+            tray::set_keep_running,
             commands::mcp::get_mcp_status,
             commands::mcp::set_mcp_access,
             commands::mcp::regenerate_mcp_token,
@@ -471,8 +494,19 @@ pub fn run() {
             commands::whatsapp::open_whatsapp_account,
             commands::whatsapp::remove_whatsapp_account
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running tauri application");
+    app.run(|_app, _event| {
+        // macOS: clicking the Dock icon brings a hidden window back.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } = _event
+        {
+            tray::show_main(_app);
+        }
+    });
 }
 
 #[cfg(test)]

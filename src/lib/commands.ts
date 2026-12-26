@@ -1445,6 +1445,11 @@ export type McpStatus = {
   command: string;
   args: string[];
 };
+/** Whether closing the window keeps Astryn running in the tray. */
+export const getKeepRunning = (): Promise<boolean> => invoke("get_keep_running");
+/** Resolves to the setting as it now is: still off when the desktop has no tray. */
+export const setKeepRunning = (on: boolean): Promise<boolean> => invoke("set_keep_running", { on });
+
 export const getMcpStatus = (): Promise<McpStatus> => invoke("get_mcp_status");
 export const setMcpAccess = (enabled: boolean, readWrite: boolean): Promise<McpStatus> =>
   invoke("set_mcp_access", { enabled, readWrite });
