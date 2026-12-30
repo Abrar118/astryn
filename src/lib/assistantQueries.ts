@@ -68,6 +68,8 @@ export function useAttention() {
     queryKey: ASSISTANT_KEYS.attention,
     queryFn: listAttention,
     enabled,
+    // Local data only, no model call: new mail and nearing meetings show up by themselves.
+    refetchInterval: 60_000,
   });
 }
 

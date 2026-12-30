@@ -350,26 +350,6 @@
   padding-right: 32px;
 }
 
-.dash-queue-dismiss {
-  position: absolute;
-  top: 50%;
-  right: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  transform: translateY(-50%);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--card);
-  color: var(--muted-foreground);
-}
-
-.dash-queue-dismiss:hover {
-  color: var(--foreground);
-}
-
 .dash-source-row {
   grid-template-columns: 8px auto minmax(0, 1fr) auto;
   padding-block: 9px;

@@ -77,8 +77,8 @@ export type DashboardMetrics = {
 
 export type AttentionItem = {
   key: string;
-  source: "task" | "github" | "gitlab" | "slack" | "inbox" | "chat" | "meeting" | "whatsapp";
-  target: "issue" | "prs" | "gitlab-mrs" | "inbox" | "chat" | "calendar" | "whatsapp";
+  source: "task" | "github" | "gitlab" | "bitbucket" | "slack" | "inbox" | "chat" | "meeting" | "mail" | "whatsapp";
+  target: "issue" | "prs" | "gitlab-mrs" | "bitbucket-prs" | "inbox" | "chat" | "calendar" | "whatsapp";
   entityId: string | null;
   context: string;
   title: string;
@@ -88,6 +88,10 @@ export type AttentionItem = {
   tone: "danger" | "warning" | "info" | "neutral";
   rank: number;
   sortAt: string;
+  reason?: string;
+  action?: string;
+  assistantKey?: string;
+  labelled?: boolean | null;
 };
 
 export type WorkloadBucket = {

@@ -23,6 +23,7 @@ use crate::modules::ModuleId;
 pub const LAST_BRIEF_KEY: &str = "assistant_last_brief";
 pub const BRIEF_CHANGED_EVENT: &str = "assistant-brief-changed";
 
+const OTHER_MODEL: &str = "Another model is loaded:";
 const TICK_INTERVAL: StdDuration = StdDuration::from_secs(30);
 const BRIEF_LIMIT: StdDuration = StdDuration::from_secs(120);
 const MAX_BRIEF_LAG: Duration = Duration::hours(4);
@@ -195,7 +196,7 @@ fn brief_request(ranked: &[RankedItem], items: &[Item], reminders: &[ReminderRow
 }
 
 fn fallback_reason(err: &str) -> String {
-    if err.starts_with("Another model is loaded:") {
+    if err.starts_with(OTHER_MODEL) {
         return "another model is loaded.".to_string();
     }
     let mut chars = err.chars();
@@ -228,6 +229,7 @@ async fn rank_items(state: &AppState, items: Vec<Item>) -> Result<Vec<RankedItem
 
 pub(crate) async fn run_brief_with(
     state: &AppState,
+    manual: bool,
     replace: bool,
     now: OffsetDateTime,
     on_stored: impl FnOnce(),
@@ -280,6 +282,8 @@ pub(crate) async fn run_brief_with(
                 false,
             )
         }
+        // The owner is there to answer: ask whether to replace that model.
+        Err(err) if manual && err.starts_with(OTHER_MODEL) => return Err(err),
         Err(err) => {
             let ranked = rank_items(state, items).await?;
             (fallback_brief(&fallback_reason(&err), &ranked), false)
@@ -304,7 +308,7 @@ pub async fn run_brief(app: &AppHandle, replace: bool) -> Result<BriefRow, Strin
     let state = app.state::<AppState>();
     let now = OffsetDateTime::now_utc();
     let app_for_emit = app.clone();
-    run_brief_with(&state, replace, now, move || {
+    run_brief_with(&state, true, replace, now, move || {
         let _ = app_for_emit.emit(BRIEF_CHANGED_EVENT, ());
     })
     .await
@@ -369,7 +373,7 @@ pub(crate) async fn tick_with(
             if db::save_setting(&state.pool, LAST_BRIEF_KEY, &slot_str)
                 .await
                 .is_ok()
-                && run_brief_with(state, false, now, &mut on_brief)
+                && run_brief_with(state, false, false, now, &mut on_brief)
                     .await
                     .is_ok()
             {
@@ -792,13 +796,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_manual_brief_asks_about_another_model_and_stores_nothing() {
+        let (url, _) = serve(vec![(
+            "200 OK",
+            json!({ "data": [
+                { "id": "other", "status": { "value": "loaded" } },
+                { "id": "ours", "status": { "value": "unloaded" } }
+            ] }),
+        )])
+        .await;
+        let (_d, state) = test_state(&[ModuleId::Llm]).await;
+        enable_assistant(&state, Vec::new()).await;
+        configure_llamacpp(&state, &url).await;
+        let now = calendar::parse_instant("2026-12-30T03:05:00Z").unwrap();
+        let err = run_brief_with(&state, true, false, now, || {})
+            .await
+            .unwrap_err();
+        assert_eq!(err, "Another model is loaded: other");
+        assert!(store::latest_brief(&state.pool).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
     async fn turning_off_during_a_brief_stores_nothing() {
         let (_d, state) = test_state(&[ModuleId::Llm]).await;
         enable_assistant(&state, Vec::new()).await;
         configure_llamacpp(&state, &closed_port_url()).await;
         let now = calendar::parse_instant("2026-12-30T03:05:00Z").unwrap();
         // Ends the brief's wait for the model the way a shutdown does.
-        let brief = run_brief_with(&state, false, now, || {});
+        let brief = run_brief_with(&state, false, false, now, || {});
         tokio::pin!(brief);
         assert!(futures_poll_once(brief.as_mut()).await.is_none());
         state.assistant.generation.fetch_add(1, Ordering::SeqCst);
@@ -834,7 +859,7 @@ mod tests {
         seed_overdue_linear(&state_down).await;
 
         let mut emitted = 0usize;
-        let brief = run_brief_with(&state_down, false, now, || emitted += 1)
+        let brief = run_brief_with(&state_down, false, false, now, || emitted += 1)
             .await
             .unwrap();
         assert!(!brief.by_model);
@@ -863,7 +888,7 @@ mod tests {
         seed_overdue_linear(&state_other).await;
 
         let mut emitted2 = 0usize;
-        let brief2 = run_brief_with(&state_other, false, now, || emitted2 += 1)
+        let brief2 = run_brief_with(&state_other, false, false, now, || emitted2 += 1)
             .await
             .unwrap();
         assert!(!brief2.by_model);
