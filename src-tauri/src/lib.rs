@@ -257,6 +257,7 @@ pub fn run() {
                 clickup_generation: std::sync::atomic::AtomicU64::new(0),
                 llm_generation: std::sync::atomic::AtomicU64::new(0),
                 assistant: assistant::engine::AssistantState::default(),
+                phone: phone::server::PhoneServer::default(),
                 bitbucket,
                 gitlab,
                 google,
@@ -277,7 +278,22 @@ pub fn run() {
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { mcp::start_on_launch(&handle).await });
-            assistant::schedule::start(app.handle().clone());
+            let phone_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                phone_handle
+                    .state::<AppState>()
+                    .phone
+                    .apply(&phone_handle)
+                    .await;
+            });
+            let push_handle = app.handle().clone();
+            assistant::schedule::start(app.handle().clone(), move |_kind| {
+                let app = push_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = app.state::<AppState>();
+                    state.phone.push_scheduled(&state.pool).await;
+                });
+            });
 
             // macOS: replace the default app menu with one that OMITS "Close
             // Window" so its Cmd+W accelerator doesn't fire before the webview.
@@ -544,7 +560,9 @@ pub fn run() {
                 let state = app.state::<AppState>();
                 let _ = tauri::async_runtime::block_on(tokio::time::timeout(
                     std::time::Duration::from_secs(5),
-                    assistant::engine::shut_down(&state),
+                    async {
+                        tokio::join!(state.phone.stop(), assistant::engine::shut_down(&state));
+                    },
                 ));
             }
             _ => {}

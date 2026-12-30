@@ -150,6 +150,7 @@ pub async fn authenticate(
         let mut tx = pool.begin().await?;
         delete_session_tx(&mut tx, id).await?;
         tx.commit().await?;
+        super::events::notify_session_removed(pool, id);
         return Ok(None);
     }
 
@@ -192,10 +193,33 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<PhoneRow>, sqlx::Error> {
     Ok(rows)
 }
 
+/// Checks whether a session still exists and has not expired without refreshing `last_used_at`.
+pub async fn session_active(pool: &SqlitePool, id: i64, now: OffsetDateTime) -> bool {
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT created_at, last_used_at FROM phone_sessions WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    let Some((created_at, last_used_at)) = row else {
+        return false;
+    };
+    match (parse_instant(&created_at), parse_instant(&last_used_at)) {
+        (Some(created), Some(last_used)) => {
+            now - last_used <= IDLE_EXPIRY && now - created <= MAX_AGE
+        }
+        _ => false,
+    }
+}
+
 pub async fn remove(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let removed = delete_session_tx(&mut tx, id).await?;
     tx.commit().await?;
+    if removed {
+        super::events::notify_session_removed(pool, id);
+    }
     Ok(removed)
 }
 
@@ -207,7 +231,9 @@ pub async fn remove_all(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM phone_sessions")
         .execute(&mut *tx)
         .await?;
-    tx.commit().await
+    tx.commit().await?;
+    super::events::notify_all_sessions_removed(pool);
+    Ok(())
 }
 
 pub async fn wipe(pool: &SqlitePool) -> Result<(), sqlx::Error> {

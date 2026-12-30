@@ -81,7 +81,7 @@ impl ToolRunner for AppToolRunner<'_> {
     }
 }
 
-fn validate_text(text: &str) -> Result<String, String> {
+pub(crate) fn validate_text(text: &str) -> Result<String, String> {
     let trimmed = text.trim();
     let len = trimmed.chars().count();
     if len == 0 || len > MAX_USER_CHARS {

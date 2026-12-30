@@ -383,6 +383,7 @@ pub async fn set_enabled_modules(
     if disabled.contains(&ModuleId::Llm) {
         crate::assistant::engine::shut_down(&state).await;
     }
+    state.phone.apply(&app).await;
     if disabled.contains(&ModuleId::Whatsapp) {
         crate::whatsapp::close_all(&app);
     } else if state.module_active(ModuleId::Whatsapp) {
