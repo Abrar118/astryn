@@ -186,7 +186,8 @@ pub struct Captured {
 
 async fn read_capped<R: AsyncRead + Unpin>(mut r: R, cap: usize) -> Result<Vec<u8>, GitlabError> {
     let mut buf = Vec::new();
-    let mut chunk = [0u8; 16 * 1024];
+    // Heap-allocated: lives across await; an array bloats every caller's future and overflows Windows' main-thread stack.
+    let mut chunk = vec![0u8; 16 * 1024];
     loop {
         let n = r.read(&mut chunk).await.map_err(|_| GitlabError::Network)?;
         if n == 0 {
@@ -495,6 +496,20 @@ mod tests {
         assert_eq!(cli.binary().await, Err(GitlabError::NotInstalled));
         assert_eq!(cli.api(None, "user").await, Err(GitlabError::NotInstalled));
         assert!(cli.auth_hosts().await.is_empty());
+    }
+
+    #[test]
+    fn the_futures_stay_small_enough_for_the_main_thread() {
+        let cli = GlabCli::with_candidates(vec![], None);
+        let api = cli.api(None, "user");
+        let auth = cli.auth_hosts();
+        let api_size = std::mem::size_of_val(&api);
+        let auth_size = std::mem::size_of_val(&auth);
+        assert!(api_size < 8 * 1024, "api future is {api_size} bytes");
+        assert!(
+            auth_size < 8 * 1024,
+            "auth_hosts future is {auth_size} bytes"
+        );
     }
 
     #[cfg(unix)]
