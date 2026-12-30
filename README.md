@@ -43,11 +43,16 @@ On first run, a picker lets you choose which modules and screens to turn on.
 - **Source status panel** — shows the state of each integration, and Linear, GitHub and Slack link straight to their Settings panes.
 - **Reads the cache only** — the Dashboard never starts provider syncs of its own; the app shell keeps the cache fresh.
 - **Needs-you queue** also covers GitLab merge requests, failed pipelines, Google Chat mentions and direct messages, meetings about to start, and unread WhatsApp.
+- **New since you last looked** — items that arrived or changed since your last visit come first. Dismiss one with `x`; it comes back when it changes.
+- **My tickets** — your in-progress and next Jira and Linear tickets, each with its merge request and pipeline.
 
 ### Live updates and notifications
 
 - **Background sync while the app runs** — Google Chat every minute; GitHub, GitLab and Jira every two; Linear and Google Calendar every five. Astryn has no server, so this is polling, not push.
-- **Desktop notifications** for new review requests, changes requested, failed pipelines, Chat mentions and direct messages, newly assigned Jira or Linear tickets, meetings starting within ten minutes, and WhatsApp unread counts. Nothing is sent while the app is closed.
+- **Desktop notifications** for new review requests, changes requested, failed pipelines, Chat mentions and direct messages, newly assigned Jira or Linear tickets, meetings starting within ten minutes, and WhatsApp unread counts. Nothing is sent while the app is not running.
+- **Tray icon** — closing the window keeps Astryn syncing and notifying; open or quit it from the tray. Settings → Appearance changes this (off by default on Linux, where not every desktop has a tray).
+- **Jira tickets linked to code** — a ticket key in a branch name or title links the merge request, its pipeline and the ticket, both ways.
+- **Agent access** — a coding agent such as Claude Code can also read Jira tickets, merge requests and pipelines, and, behind its own switch, Google Chat mentions.
 
 ### WhatsApp
 

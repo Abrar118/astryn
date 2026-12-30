@@ -1,7 +1,7 @@
 //! SQLite cache of Jira issues, in the neutral Issue read-shape so the list,
 //! calendar and graph screens treat them like any other tracker's tasks.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
@@ -27,6 +27,22 @@ const ISSUE_TABLES: [&str; 5] = [
     "jira_relations",
     "jira_comments",
 ];
+
+/// Every synced ticket's key.
+pub async fn identifiers(pool: &SqlitePool) -> Result<HashSet<String>, sqlx::Error> {
+    let keys: Vec<String> = sqlx::query_scalar("SELECT upper(identifier) FROM jira_issues")
+        .fetch_all(pool)
+        .await?;
+    Ok(keys.into_iter().collect())
+}
+
+/// The synced ticket with this key, in any case.
+pub async fn id_for_key(pool: &SqlitePool, key: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM jira_issues WHERE upper(identifier) = upper(?1)")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
+}
 
 /// Drop the cached issues and the sync cursor (kept: credentials, picked projects).
 pub async fn wipe_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {

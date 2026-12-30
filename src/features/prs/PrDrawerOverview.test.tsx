@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { GithubPr, GithubPrDetail } from "@/lib/commands";
 import { PrDrawerOverview } from "./PrDrawerOverview";
 
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(() => Promise.resolve()) }));
+const openIssueTab = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/tabs", () => ({ useWorkspace: () => ({ openIssueTab }) }));
 afterEach(cleanup);
 
 const seed = {
@@ -19,7 +21,8 @@ const seed = {
   changedFiles: 2,
   reviewers: [{ login: "lee", avatar: null, state: "approved" }],
   linearIdentifier: "ENG-42",
-} as GithubPr;
+  jiraIssues: [],
+} as unknown as GithubPr;
 
 const detail = {
   body: "## Summary\n\nShip it.\n\n<script>unsafe()</script>",
@@ -130,5 +133,12 @@ describe("PrDrawerOverview", () => {
 
     expect(screen.getByText("lee")).toBeInTheDocument();
     expect(screen.getAllByText("live-reviewer")).not.toHaveLength(0);
+  });
+
+  it("opens the Jira ticket the pull request names", () => {
+    const ticket = { id: "jr_1", identifier: "PROJ-1", title: "Fix login", stateName: "Doing", stateType: "started", stateColor: "#fff" };
+    render(<PrDrawerOverview seed={{ ...seed, jiraIssues: [ticket] }} detail={detail} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open PROJ-1" }));
+    expect(openIssueTab).toHaveBeenCalledWith("jr_1");
   });
 });

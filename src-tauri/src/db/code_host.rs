@@ -4,9 +4,12 @@
 //! functions take a `PrTables` naming them. Table names are compile-time
 //! constants, never user input, so formatting them into SQL is safe.
 
+use std::collections::HashMap;
+
 use sqlx::SqlitePool;
 
 use crate::code_host::{parse_project_path, parse_repo_name, ParsedPr, RepositoryName, Reviewer};
+use crate::issue_ref::issue_keys;
 
 #[derive(Debug, Clone, Copy)]
 pub struct PrTables {
@@ -74,6 +77,21 @@ pub struct PrRow {
     pub reviewers_raw: Option<String>,
     #[sqlx(skip)]
     pub reviewers: Vec<Reviewer>,
+    /// Synced Jira tickets named in the branch or title; filled by `link_jira`.
+    #[sqlx(skip)]
+    pub jira_issues: Vec<JiraRef>,
+}
+
+/// The Jira ticket a pull request belongs to, as much as a chip shows.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct JiraRef {
+    pub id: String,
+    pub identifier: String,
+    pub title: String,
+    pub state_name: Option<String>,
+    pub state_type: String,
+    pub state_color: String,
 }
 
 #[derive(Debug, serde::Serialize, sqlx::FromRow)]
@@ -199,6 +217,31 @@ pub async fn list_rows(
     Ok(rows)
 }
 
+/// Fill each row's `jira_issues`. Jira and Linear keys look alike, so only
+/// tickets Astryn has synced count. Matching on read also links rows cached
+/// before their ticket arrived.
+pub async fn link_jira(pool: &SqlitePool, rows: &mut [PrRow]) -> Result<(), sqlx::Error> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let tickets: HashMap<String, JiraRef> = sqlx::query_as::<_, JiraRef>(
+        "SELECT id, identifier, title, state_name, state_type, state_color FROM jira_issues",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|t| (t.identifier.to_uppercase(), t))
+    .collect();
+    for r in rows {
+        let (branch, title) = (r.branch.as_deref(), r.title.as_deref());
+        r.jira_issues = issue_keys(branch.unwrap_or(""), title.unwrap_or(""))
+            .iter()
+            .filter_map(|key| tickets.get(key).cloned())
+            .collect();
+    }
+    Ok(())
+}
+
 pub async fn load_meta(pool: &SqlitePool, t: PrTables) -> Result<Vec<SyncMeta>, sqlx::Error> {
     sqlx::query_as::<_, SyncMeta>(&format!(
         "SELECT bucket, fetched_count, truncated, last_synced_at FROM {}",
@@ -271,4 +314,66 @@ pub async fn set_favorite(
     }
     tx.commit().await?;
     Ok(favorites)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn row(pool: &SqlitePool, t: PrTables, id: &str, branch: &str, title: &str) {
+        sqlx::query(&format!(
+            "INSERT INTO {} (id, bucket, repo, number, title, draft, branch, linear_identifier, synced_at)
+             VALUES (?1, 'mine', 'o/r', 1, ?2, 0, ?3, ?4, 'now')",
+            t.prs
+        ))
+        .bind(id)
+        .bind(title)
+        .bind(branch)
+        .bind(crate::issue_ref::extract_linear_identifier(branch, title))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn links_only_synced_jira_tickets_and_leaves_linear_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::db::init_pool(&dir.path().join("astryn/t.db"))
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO jira_issues (id, identifier, title, url, state_name, created_at, updated_at) VALUES
+            ('jr_1','PROJ-12','Login','u','Doing','t','t'), ('jr_2','PROJ-13','Logout','u','Doing','t','t')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO issues (id, identifier, title, url, created_at, updated_at, synced_at) VALUES ('iss-1','ENG-9','x','u','t','t','t')")
+            .execute(&pool).await.unwrap();
+
+        for t in [GITHUB, GITLAB, BITBUCKET] {
+            row(
+                &pool,
+                t,
+                "1",
+                "feature-2/proj-12-login",
+                "Login and PROJ-13",
+            )
+            .await;
+            row(&pool, t, "2", "fix/PROJ-12_again", "More login").await;
+            row(&pool, t, "3", "release-2024", "PROJ-99 not synced").await;
+            row(&pool, t, "4", "eng-9-widget", "Widget").await;
+            let mut rows = list_rows(&pool, t, true).await.unwrap();
+            link_jira(&pool, &mut rows).await.unwrap();
+            let linked = |id: &str| {
+                let r = rows.iter().find(|r| r.id == id).unwrap();
+                let keys: Vec<&str> = r
+                    .jira_issues
+                    .iter()
+                    .map(|j| j.identifier.as_str())
+                    .collect();
+                (keys, r.linear_issue_id.as_deref())
+            };
+            assert_eq!(linked("1"), (vec!["PROJ-12", "PROJ-13"], None));
+            assert_eq!(linked("2"), (vec!["PROJ-12"], None));
+            assert_eq!(linked("3"), (vec![], None));
+            assert_eq!(linked("4"), (vec![], Some("iss-1")));
+        }
+    }
 }

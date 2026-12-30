@@ -12,6 +12,7 @@ import {
   attentionItems,
   dashboardMetrics,
   dueLoad,
+  myTickets,
   noModulesActive,
   weekPreview,
   workloadBuckets,
@@ -82,6 +83,7 @@ function pr(overrides: Partial<GithubPr> = {}): GithubPr {
     linearStateColor: "#64748b",
     linearPriority: 0,
     reviewers: [],
+    jiraIssues: [],
     ...overrides,
   };
 }
@@ -372,6 +374,19 @@ describe("module gating", () => {
 describe("attentionItems: GitLab, Google Chat, meetings and WhatsApp", () => {
   const base = { issues: [], prs: [], notifications: [], slack: undefined, viewerIds: [], today: "2026-12-26" };
 
+  it("names the Jira ticket of a merge request, and leaves merged ones out", () => {
+    const jiraIssues = [{ id: "jr_1", identifier: "PROJ-1", title: "x", stateName: null, stateType: "started", stateColor: "" }];
+    const items = attentionItems({
+      ...base,
+      mrs: [
+        pr({ id: "g/app#1", ciStatus: "failure", jiraIssues }),
+        pr({ id: "g/app#2", bucket: "merged", mergeable: "conflicting" }),
+        pr({ id: "g/app#3", bucket: "repo:g/app", mergeable: "conflicting" }),
+      ],
+    });
+    expect(items.map((i) => [i.ticket, i.detail])).toEqual([["PROJ-1", "Pipeline failed"]]);
+  });
+
   it("lists a failed pipeline on my MR, a direct chat, a meeting about to start and unread WhatsApp", () => {
     const items = attentionItems({
       ...base,
@@ -401,5 +416,23 @@ describe("attentionItems: GitLab, Google Chat, meetings and WhatsApp", () => {
   it("drops the rows of a source that is off", () => {
     const items = attentionItems({ ...base, whatsapp: [{ id: "w", name: "P", unread: 1 }], active: { whatsapp: false } });
     expect(items).toEqual([]);
+  });
+});
+
+describe("myTickets", () => {
+  it("lists my started tickets first, then the ones to start, from shared trackers only", () => {
+    const mine = (id: string, stateType: string, over: Partial<IssueListItem> = {}) =>
+      issue({ id, stateType, assigneeId: "viewer", dueDate: null, ...over });
+    const tickets = myTickets([
+      mine("jr_todo", "unstarted"),
+      mine("jr_due", "unstarted", { dueDate: "2026-08-01" }),
+      mine("jr_old", "started", { updatedAt: "2026-07-01T00:00:00Z" }),
+      mine("iss-new", "started", { updatedAt: "2026-07-20T00:00:00Z" }),
+      mine("jr_backlog", "backlog"),
+      mine("jr_done", "completed"),
+      mine("jr_other", "started", { assigneeId: "someone" }),
+      mine("lt_local", "started"),
+    ], ["viewer"]);
+    expect(tickets.map((t) => t.id)).toEqual(["iss-new", "jr_old", "jr_due", "jr_todo"]);
   });
 });

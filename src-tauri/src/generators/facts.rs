@@ -153,7 +153,8 @@ pub async fn assemble(
     }
 
     // GitHub, Bitbucket and GitLab caches share their columns; 'merged' is the
-    // GitHub bucket for merged PRs, the others stamp `merged_at` on 'mine' rows.
+    // GitHub and GitLab bucket for merged PRs, Bitbucket stamps `merged_at` on
+    // 'mine' rows.
     const PR_COLS: &str = "repo, number, title, draft, ci_status, review_decision";
     let mut merged_prs: Vec<FactPr> = Vec::new();
     let mut open_prs: Vec<FactPr> = Vec::new();

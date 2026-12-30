@@ -401,6 +401,16 @@ export type PrReviewer = {
   state: "approved" | "changes_requested" | "commented" | "dismissed" | "pending";
 };
 
+/** A synced Jira ticket named in a pull request's branch or title. */
+export type JiraRef = {
+  id: string;
+  identifier: string;
+  title: string;
+  stateName: string | null;
+  stateType: string;
+  stateColor: string;
+};
+
 export type GithubPr = {
   id: string;
   bucket: PrScope;
@@ -429,6 +439,8 @@ export type GithubPr = {
   linearStateColor: string | null;
   linearPriority: number | null;
   reviewers: PrReviewer[];
+  /** Empty while the Jira module is off or no synced ticket matches. */
+  jiraIssues: JiraRef[];
 };
 
 export type GithubSyncMeta = {
@@ -1427,15 +1439,22 @@ export const clearJiraCredentials = (): Promise<void> => invoke("clear_jira_cred
 export type McpStatus = {
   enabled: boolean;
   readWrite: boolean;
+  /** Whether agents may read Google Chat mentions. */
+  chat: boolean;
   port: number;
   listening: boolean;
   /** What the agent's MCP config launches (not a secret). */
   command: string;
   args: string[];
 };
+/** Whether closing the window keeps Astryn running in the tray. */
+export const getKeepRunning = (): Promise<boolean> => invoke("get_keep_running");
+/** Resolves to the setting as it now is: still off when the desktop has no tray. */
+export const setKeepRunning = (on: boolean): Promise<boolean> => invoke("set_keep_running", { on });
+
 export const getMcpStatus = (): Promise<McpStatus> => invoke("get_mcp_status");
-export const setMcpAccess = (enabled: boolean, readWrite: boolean): Promise<McpStatus> =>
-  invoke("set_mcp_access", { enabled, readWrite });
+export const setMcpAccess = (access: Pick<McpStatus, "enabled" | "readWrite" | "chat">): Promise<McpStatus> =>
+  invoke("set_mcp_access", access);
 export const regenerateMcpToken = (): Promise<McpStatus> => invoke("regenerate_mcp_token");
 export const getJiraStatus = (): Promise<JiraStatus> => invoke("get_jira_status");
 export const testJiraConnection = (): Promise<JiraStatus> => invoke("test_jira_connection");

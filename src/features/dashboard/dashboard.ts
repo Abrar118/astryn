@@ -8,6 +8,7 @@ import type {
   SlackCatchup,
 } from "@/lib/commands";
 import { addDays } from "@/lib/dates";
+import { trackerOf } from "@/lib/tracker";
 import { fmtDate } from "@/features/issues/IssueRow";
 
 export type DashboardInput = {
@@ -82,6 +83,8 @@ export type AttentionItem = {
   context: string;
   title: string;
   detail: string;
+  /** The Jira ticket a pull request belongs to. */
+  ticket?: string;
   tone: "danger" | "warning" | "info" | "neutral";
   rank: number;
   sortAt: string;
@@ -140,13 +143,22 @@ export function dashboardMetrics(raw: DashboardInput): DashboardMetrics {
 }
 
 function prAttention(pr: GithubPr, source: "github" | "gitlab"): AttentionItem | null {
+  if (pr.bucket === "merged") return null;
   const changesRequested = pr.bucket === "mine" && pr.reviewDecision === "changes_requested";
-  const conflicting = pr.mergeable === "conflicting";
+  // Someone else's conflict is theirs to fix.
+  const conflicting = pr.mergeable === "conflicting" && (pr.bucket === "mine" || pr.bucket === "assigned");
   const needsReview = pr.bucket === "needs_review";
   const failed = pr.bucket === "mine" && pr.ciStatus === "failure";
   if (!changesRequested && !conflicting && !needsReview && !failed) return null;
 
   const critical = changesRequested || conflicting || failed;
+  const state = changesRequested
+    ? "Changes requested"
+    : conflicting
+      ? "Merge conflict"
+      : failed
+        ? "Pipeline failed"
+        : "Review requested";
   return {
     key: `${source}:${pr.id}`,
     source,
@@ -154,13 +166,8 @@ function prAttention(pr: GithubPr, source: "github" | "gitlab"): AttentionItem |
     entityId: pr.id,
     context: `${pr.repo} ${source === "github" ? "#" : "!"}${pr.number}`,
     title: pr.title ?? "Untitled pull request",
-    detail: changesRequested
-      ? "Changes requested"
-      : conflicting
-        ? "Merge conflict"
-        : failed
-          ? "Pipeline failed"
-          : "Review requested",
+    detail: state,
+    ticket: pr.jiraIssues[0]?.identifier,
     tone: critical ? "danger" : "info",
     rank: critical ? 1 : 2,
     sortAt: pr.updatedAt ?? "",
@@ -234,7 +241,7 @@ function compareAttention(a: AttentionItem, b: AttentionItem): number {
   return timeOrder || a.key.localeCompare(b.key);
 }
 
-export function attentionItems(raw: DashboardInput, limit = 8): AttentionItem[] {
+export function attentionItems(raw: DashboardInput, limit = Infinity): AttentionItem[] {
   const input = gated(raw);
   const items: AttentionItem[] = input.issues
     .filter((issue) => isOverdue(issue, input.viewerIds, input.today))
@@ -364,6 +371,29 @@ export function dueLoad(
       count: countByDate.get(date) ?? 0,
     };
   });
+}
+
+/**
+ * Open tickets assigned to me in the shared trackers (Jira and Linear), backlog
+ * left out: in-progress ones first (latest change on top), then the ones to
+ * start by due date and priority.
+ */
+export function myTickets(issues: IssueListItem[], viewerIds: readonly string[]): IssueListItem[] {
+  const started = (issue: IssueListItem) => Number(issue.stateType === "started");
+  return issues
+    .filter((issue) => {
+      const tracker = trackerOf(issue.id);
+      return (tracker === "jira" || tracker === "linear")
+        && viewerIssue(issue, viewerIds)
+        && (issue.stateType === "started" || issue.stateType === "unstarted");
+    })
+    .sort((a, b) => {
+      if (started(a) !== started(b)) return started(b) - started(a);
+      if (started(a)) return b.updatedAt.localeCompare(a.updatedAt);
+      return (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999")
+        || priorityRank(a.priority) - priorityRank(b.priority)
+        || b.updatedAt.localeCompare(a.updatedAt);
+    });
 }
 
 function priorityRank(priority: number): number {

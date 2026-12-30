@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { gooeyToast } from "goey-toast";
 
 /**
@@ -6,7 +7,25 @@ import { gooeyToast } from "goey-toast";
  * means asking each provider again on a short interval while the app runs.
  */
 
-const MINUTE = 60_000;
+export const MINUTE = 60_000;
+
+/** The syncs behind the Dashboard and notifications. */
+const LIVE_KEYS = new Set<unknown>(["github-sync", "gitlab-sync", "jira-sync", "google-chat-sync", "google-calendar-sync"]);
+
+/**
+ * Sync what is older than a minute when the window gets focus. TanStack's own
+ * focus refetch only sees the window being hidden and shown again, not switching
+ * back from another app that was beside it.
+ */
+export function syncOnFocus(qc: QueryClient): () => void {
+  const onFocus = () =>
+    void qc.refetchQueries(
+      { type: "active", predicate: (q) => LIVE_KEYS.has(q.queryKey[0]) && q.isStale() },
+      { cancelRefetch: false },
+    );
+  window.addEventListener("focus", onFocus);
+  return () => window.removeEventListener("focus", onFocus);
+}
 
 /** Options for a sync query that runs every `everyMs`, also while the window is in the background. */
 export function liveSync(everyMs: number) {

@@ -44,7 +44,7 @@ function pr(id: string, bucket: GithubPr["bucket"], over: Partial<GithubPr> = {}
     url: "https://bitbucket.org/acme/api/pull-requests/7", linearIdentifier: null, linearIssueId: null,
     updatedAt: "2026-10-27T10:00:00.123456+00:00", mergedAt: null, additions: null, deletions: null,
     changedFiles: null, linearStateName: null, linearStateType: null, linearStateColor: null,
-    linearPriority: null, reviewers: [],
+    linearPriority: null, jiraIssues: [], reviewers: [],
     ...over,
   };
 }

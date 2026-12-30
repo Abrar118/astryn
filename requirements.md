@@ -37,6 +37,10 @@
 - **Reports** — Daily Scrum and Weekly Review generators. Rust (`generators/facts.rs`) builds a deterministic fact sheet from the local cache (Linear issues + GitHub PRs); an optional OpenAI-compatible endpoint (`generators/llm.rs`, streamed) turns it into prose, with the fact sheet as the offline/no-endpoint fallback.
 
 - **Live updates and notifications.** The app shell keeps GitHub, GitLab, Google Chat and Google Calendar (and Jira/Linear) syncing while the app runs, and raises desktop notifications for new items. No server, so no push.
+- **Jira tickets linked to code.** A Jira key in a branch name or title links GitHub, GitLab and Bitbucket pull requests to synced tickets. Matching happens when lists are read (`db/code_host.rs`), so nothing is stored. GitLab also keeps the owner's 50 latest merged MRs.
+- **Dashboard memory.** "Needs you" puts what is new since the last look first and lets items be dismissed until they change (`needsMemory.ts`, stored on this computer). "My tickets" lists assigned Jira and Linear tickets with their merge request.
+- **Tray.** `[CHOICE]` Closing the main window keeps the app running behind a tray icon (Settings → Appearance; off by default on Linux). Release builds allow one running copy.
+- **Agent access** also offers read-only Jira, merge request and, behind a separate off-by-default switch, Google Chat mention tools (`mcp/work.rs`). Live verification against real accounts is pending for this list.
 - **WhatsApp module.** `[CHOICE]` WhatsApp Web in one window per account. A deliberate exception to the Rust-only network rule: the window is WhatsApp's own page, gets no Tauri capability, and Astryn reads only its title.
 
 **Planned:** multiple color themes (§3 UI direction).

@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { gooeyToast } from "goey-toast";
 import { Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -9,10 +11,11 @@ import {
   useAppearance,
   type Appearance,
 } from "@/lib/appearance";
+import { errorText, getKeepRunning, setKeepRunning } from "@/lib/commands";
 import { cn } from "@/lib/utils";
 import { saveTheme, THEMES, useThemePreference, type Scheme, type ThemeId } from "@/lib/theme";
 import { SectionHeader } from "../SectionHeader";
-import { SettingsPanel, SettingsZone } from "../SettingsPanel";
+import { SettingsPanel, SettingsZone, Switch } from "../SettingsPanel";
 
 /**
  * A miniature of one finish, drawn with that finish's own tokens via `data-theme`:
@@ -179,6 +182,37 @@ function ScaleStepper({
   );
 }
 
+const KEEP_RUNNING_KEY = ["keep-running"];
+
+/** What the window's close button does. */
+function CloseBehavior() {
+  const qc = useQueryClient();
+  const { data: on } = useQuery({ queryKey: KEEP_RUNNING_KEY, queryFn: getKeepRunning });
+  const [busy, setBusy] = useState(false);
+  const change = async (next: boolean) => {
+    setBusy(true);
+    try {
+      const now = await setKeepRunning(next);
+      qc.setQueryData(KEEP_RUNNING_KEY, now);
+      if (next && !now) gooeyToast.error("This desktop has no tray", { description: "Closing the window still quits Astryn." });
+    } catch (e) {
+      gooeyToast.error("Couldn't change this setting", { description: errorText(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (on === undefined) return null;
+  return (
+    <SettingsPanel label="Window">
+      <SettingsZone
+        title="Keep running when the window is closed"
+        hint="Astryn keeps syncing and notifying you from its tray icon, where you can open or quit it. Off: closing the window quits."
+        aside={<Switch label="Keep running when the window is closed" checked={on} disabled={busy} onChange={(v) => void change(v)} />}
+      />
+    </SettingsPanel>
+  );
+}
+
 export function AppearanceSection() {
   const appearance = useAppearance();
   const setScale = (field: keyof Appearance) => (v: number) =>
@@ -190,7 +224,7 @@ export function AppearanceSection() {
 
   return (
     <>
-      <SectionHeader title="Appearance" description="Color theme and interface scale." />
+      <SectionHeader title="Appearance" description="Color theme, interface scale and what closing the window does." />
       <SettingsPanel label="Theme">
         <SettingsZone>
           <ThemePicker />
@@ -226,6 +260,7 @@ export function AppearanceSection() {
           </div>
         )}
       </SettingsPanel>
+      <CloseBehavior />
     </>
   );
 }

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use sqlx::SqlitePool;
 
 use super::code_host::GITLAB;
@@ -36,6 +38,16 @@ pub async fn switch_host(pool: &SqlitePool, host: Option<&str>) -> Result<(), sq
 
 pub async fn load_host(pool: &SqlitePool) -> Result<Option<String>, sqlx::Error> {
     crate::db::load_setting(pool, GITLAB_HOST_KEY).await
+}
+
+/// The last known pipeline status of each cached MR that has one.
+pub async fn pipelines(pool: &SqlitePool) -> Result<HashMap<String, String>, sqlx::Error> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, ci_status FROM gitlab_mrs WHERE ci_status IS NOT NULL AND ci_status <> 'none'",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 #[cfg(test)]

@@ -18,9 +18,42 @@ pub fn extract_linear_identifier(branch: &str, title: &str) -> Option<String> {
     None
 }
 
+/// Every string shaped like an issue key in a branch name, then a title:
+/// uppercased, deduplicated, in reading order. A key ends at anything that isn't
+/// a letter or digit, so `PROJ-12_fix` counts. Callers must check the result
+/// against tickets that exist: `release-2024` has the same shape.
+pub fn issue_keys(branch: &str, title: &str) -> Vec<String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"(?i)[A-Z][A-Z0-9]*-[0-9]+").unwrap());
+    let mut keys: Vec<String> = Vec::new();
+    for s in [branch, title] {
+        for m in re.find_iter(s) {
+            let touches = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+            if touches(s[..m.start()].chars().next_back()) || touches(s[m.end()..].chars().next()) {
+                continue;
+            }
+            let key = m.as_str().to_uppercase();
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn issue_keys_finds_every_candidate_in_reading_order() {
+        assert_eq!(
+            issue_keys("feature-2/proj-12_login", "PROJ-12, OPS-7: fix login"),
+            ["FEATURE-2", "PROJ-12", "OPS-7"]
+        );
+        assert_eq!(issue_keys("feature_PROJ-3", ""), ["PROJ-3"]);
+        assert_eq!(issue_keys("PROJ-12a", "xPROJ- 9PROJ-1 plain"), [""; 0]);
+    }
 
     #[test]
     fn extracts_uppercase_from_branch() {

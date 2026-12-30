@@ -51,10 +51,12 @@ export function AgentAccessSection() {
   const [busy, setBusy] = useState(false);
 
   // Direct async calls, not mutations: nothing here is worth caching, and a failed toggle just reverts.
-  const apply = async (enabled: boolean, readWrite: boolean) => {
+  const apply = async (change: Partial<Pick<McpStatus, "enabled" | "readWrite" | "chat">>) => {
+    if (!status) return;
+    const { enabled, readWrite, chat } = { ...status, ...change };
     setBusy(true);
     try {
-      qc.setQueryData(STATUS_KEY, await setMcpAccess(enabled, readWrite));
+      qc.setQueryData(STATUS_KEY, await setMcpAccess({ enabled, readWrite, chat }));
     } catch (e) {
       gooeyToast.error("Couldn't change agent access", { description: errorText(e) });
       void qc.invalidateQueries({ queryKey: STATUS_KEY });
@@ -86,19 +88,24 @@ export function AgentAccessSection() {
     <div className="flex flex-col gap-4">
       <SectionHeader
         title="Agent access"
-        description="Let a coding agent such as Claude Code work with your local tasks, calendar and reports."
+        description="Let a coding agent such as Claude Code work with your tasks, Jira tickets, merge requests, calendar and reports."
       />
       <SettingsPanel label="Agent access">
         <ConnectionReadout {...readout} />
         <SettingsZone
           title="Allow agents"
           hint="Agents connect through a small launcher that talks to this app. They can only reach the tools below, and only while Astryn is running."
-          aside={<Switch label="Allow agents to connect" checked={status.enabled} disabled={busy} onChange={(on) => void apply(on, status.readWrite)} />}
+          aside={<Switch label="Allow agents to connect" checked={status.enabled} disabled={busy} onChange={(on) => void apply({ enabled: on })} />}
         />
         <SettingsZone
           title="Allow changes"
-          hint="Off: agents can read tasks, the calendar and reports, and refresh from your providers. On: they can also create, edit, comment on and delete local tasks."
-          aside={<Switch label="Allow agents to make changes" checked={status.readWrite} disabled={busy || !status.enabled} onChange={(on) => void apply(status.enabled, on)} />}
+          hint="Off: agents can read tasks, Jira tickets, merge requests and pipelines, the calendar and reports, and refresh from your providers. On: they can also create, edit, comment on and delete local tasks."
+          aside={<Switch label="Allow agents to make changes" checked={status.readWrite} disabled={busy || !status.enabled} onChange={(on) => void apply({ readWrite: on })} />}
+        />
+        <SettingsZone
+          title="Allow Google Chat mentions"
+          hint="On: agents can read unread Chat messages that mention you. These are other people's words and leave this computer with whatever AI service the agent uses, so check that your company is fine with it."
+          aside={<Switch label="Allow agents to read Google Chat mentions" checked={status.chat} disabled={busy || !status.enabled} onChange={(on) => void apply({ chat: on })} />}
         />
         <SettingsZone title="Connect an agent" hint="Add Astryn as an MCP server. The config below holds no credentials.">
           <Snippet label="Claude Code" text={config.cli} />
@@ -106,7 +113,7 @@ export function AgentAccessSection() {
         </SettingsZone>
         <SettingsZone
           title="Your credentials stay private"
-          hint="Linear, GitHub, Jira, Google and AI keys never reach an agent: its tools only return cached tasks, calendar items and report text. The access token for this connection lives in your system keychain, not in the config above."
+          hint="Linear, GitHub, Jira, Google and AI keys never reach an agent: its tools only return tasks, tickets, merge requests, calendar items, report text and, if you allow it, Chat mentions. The access token for this connection lives in your system keychain, not in the config above."
           aside={
             <Button variant="outline" size="sm" onClick={() => void resetToken()} disabled={busy || !status.enabled}>
               Reset access token

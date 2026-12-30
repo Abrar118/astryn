@@ -314,6 +314,7 @@
 
 .dash-queue-row,
 .dash-week-row,
+.dash-ticket-row,
 .dash-source-row {
   display: grid;
   align-items: center;
@@ -328,6 +329,47 @@
   padding-block: 12px;
 }
 
+.dash-ticket-row {
+  grid-template-columns: 16px minmax(0, 6rem) minmax(0, 1fr) auto;
+  padding-block: 9px;
+}
+
+.dash-ticket-state {
+  max-width: 8rem;
+}
+
+.dash-queue-group {
+  padding: 10px 16px 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+/* Shown over the end of its row; the detail text steps aside for it. */
+.dash-queue > li:is(:hover, :focus-within) .dash-queue-detail {
+  padding-right: 32px;
+}
+
+.dash-queue-dismiss {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  transform: translateY(-50%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--muted-foreground);
+}
+
+.dash-queue-dismiss:hover {
+  color: var(--foreground);
+}
+
 .dash-source-row {
   grid-template-columns: 8px auto minmax(0, 1fr) auto;
   padding-block: 9px;
@@ -340,6 +382,7 @@
 
 .dash-queue-row:hover,
 .dash-week-row:hover,
+.dash-ticket-row:hover,
 .dash-source-row:hover {
   background: var(--accent);
 }
@@ -349,6 +392,7 @@
 }
 
 @container dashboard-pane (max-width: 640px) {
+  .dash-ticket-state,
   .dash-queue-source,
   .dash-day-date {
     display: none;

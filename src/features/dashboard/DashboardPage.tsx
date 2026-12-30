@@ -1,7 +1,7 @@
 import { statusHue } from "@/lib/statusHue";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { dueLabel } from "@/features/issues/IssueRow";
 import { relativeTime } from "@/features/inbox/notifications";
 import {
@@ -14,12 +14,16 @@ import {
   useSlackCatchup,
   useSlackStatus,
 } from "@/lib/queries";
-import { openWhatsappAccount, errorText } from "@/lib/commands";
+import { openWhatsappAccount, errorText, type IssueListItem } from "@/lib/commands";
 import { useGitlabMrs, useGitlabStatus } from "@/lib/gitlabQueries";
 import { useGoogleChatCatchup, useGoogleEvents, useGoogleReady } from "@/lib/googleQueries";
 import { useWhatsappAccounts } from "@/lib/whatsappQueries";
 import { gooeyToast } from "goey-toast";
 import { useTasks, useViewer } from "@/lib/taskQueries";
+import { StatusIcon } from "@/features/drawer/issueGlyphs";
+import { linkedPrs, type LinkedPr } from "@/features/prs/linkedPrs";
+import { PIPELINE, prHealth } from "@/features/prs/prBadges";
+import { requestPr } from "@/features/prs/requestedPr";
 import { useWorkspace, type ViewKind } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
 import { trackerModulesActive, viewActive, useModules } from "@/lib/modules";
@@ -31,6 +35,7 @@ import {
   attentionItems,
   dashboardMetrics,
   dueLoad,
+  myTickets,
   noModulesActive,
   weekPreview,
   workloadBuckets,
@@ -38,6 +43,7 @@ import {
   type DueLoadDay,
   type WorkloadBucket,
 } from "./dashboard";
+import { isDismissed, isNew, itemVersion, useNeedsMemory } from "./needsMemory";
 
 function SectionTitle({
   id,
@@ -266,8 +272,65 @@ function QueueMessage({ tone, title, body }: { tone: Lamp; title: string; body: 
   );
 }
 
+/** Rows shown before "Show all". */
+const QUEUE_ROWS = 8;
+
+function AttentionRow({
+  item,
+  active,
+  rowRef,
+  onFocus,
+  onOpen,
+  onDismiss,
+}: {
+  item: AttentionItem;
+  active: boolean;
+  rowRef: (el: HTMLButtonElement | null) => void;
+  onFocus: () => void;
+  onOpen: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <li className="group relative">
+      <button
+        ref={rowRef}
+        type="button"
+        tabIndex={active ? 0 : -1}
+        onFocus={onFocus}
+        onClick={onOpen}
+        aria-label={item.source === "task" ? `Open ${item.context}` : `Open ${item.source} ${item.context}`}
+        aria-keyshortcuts="x"
+        className="dash-control dash-queue-row"
+      >
+        <IndicatorLamp tone={TONE_LAMP[item.tone]} />
+        <span className="dash-queue-source text-[12px] text-muted-foreground">{SOURCE_LABEL[item.source]}</span>
+        <span className="truncate font-mono text-[12px] text-muted-foreground">{item.context}</span>
+        <span className="truncate text-[14px] font-medium text-foreground">{item.title}</span>
+        <span className={cn(
+          "dash-queue-detail text-right text-[12px]",
+          item.tone === "danger" ? "text-destructive" : "text-muted-foreground",
+        )}>
+          {item.ticket && <span className="mr-2 font-mono text-muted-foreground">{item.ticket}</span>}
+          {item.detail}
+        </span>
+      </button>
+      {/* Pointer only: the keyboard dismisses the focused row with x. */}
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={`Dismiss ${item.context}`}
+        title="Dismiss until it changes (x)"
+        onClick={onDismiss}
+        className="dash-control dash-queue-dismiss opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+      >
+        <X className="size-3.5" />
+      </button>
+    </li>
+  );
+}
+
 function AttentionQueue({
-  items,
+  items: all,
   onOpen,
   loading,
   partial,
@@ -280,24 +343,69 @@ function AttentionQueue({
   const headingId = useId();
   const hintId = useId();
   const [cursor, setCursor] = useState(0);
+  const [showAll, setShowAll] = useState(false);
+  const [showDismissed, setShowDismissed] = useState(false);
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const active = Math.min(cursor, Math.max(0, items.length - 1));
+  const versioned = all.map((item) => ({ item, key: item.key, version: itemVersion(item) }));
+  const needs = useNeedsMemory(versioned);
+
+  const dismissed = versioned.filter((v) => isDismissed(needs.memory, v));
+  const waiting = versioned.filter((v) => !isDismissed(needs.memory, v));
+  const fresh = waiting.filter((v) => isNew(needs.memory, v));
+  const ordered = [...fresh, ...waiting.filter((v) => !isNew(needs.memory, v))];
+  const rows = showAll ? ordered : ordered.slice(0, QUEUE_ROWS);
+  const active = Math.min(cursor, Math.max(0, rows.length - 1));
 
   const move = (next: number) => {
-    const target = Math.max(0, Math.min(items.length - 1, next));
+    const target = Math.max(0, Math.min(rows.length - 1, next));
     setCursor(target);
     rowRefs.current[target]?.focus();
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+  // Dismissing the focused row would drop focus to the page; the next row takes its place.
+  const [refocus, setRefocus] = useState(false);
+  useEffect(() => {
+    if (!refocus) return;
+    setRefocus(false);
+    rowRefs.current[active]?.focus();
+  }, [refocus, active]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const focused = rows[rowRefs.current.indexOf(event.target as HTMLButtonElement)];
+    if (event.key === "x" && focused) {
+      event.preventDefault();
+      needs.dismiss(focused);
+      setRefocus(true);
+      return;
+    }
     const keys: Record<string, number> = {
-      j: active + 1, ArrowDown: active + 1, k: active - 1, ArrowUp: active - 1, Home: 0, End: items.length - 1,
+      j: active + 1, ArrowDown: active + 1, k: active - 1, ArrowUp: active - 1, Home: 0, End: rows.length - 1,
     };
     if (!(event.key in keys)) return;
     event.preventDefault();
     move(keys[event.key]);
   };
+
+  const list = (label: string, from: number, to: number) => (
+    <ul aria-label={label} aria-describedby={hintId} className="dash-queue">
+      {rows.slice(from, to).map((row, offset) => {
+        const index = from + offset;
+        return (
+          <AttentionRow
+            key={row.key}
+            item={row.item}
+            active={index === active}
+            rowRef={(el) => { rowRefs.current[index] = el; }}
+            onFocus={() => setCursor(index)}
+            onOpen={() => onOpen(row.item)}
+            onDismiss={() => needs.dismiss(row)}
+          />
+        );
+      })}
+    </ul>
+  );
+  const freshRows = Math.min(fresh.length, rows.length);
 
   return (
     <section aria-labelledby={headingId} className="dash-zone">
@@ -305,18 +413,18 @@ function AttentionQueue({
         <SectionTitle
           size="lg"
           id={headingId}
-          aside={items.length > 0 ? (
+          aside={rows.length > 0 ? (
             <span id={hintId} className="text-[12px] text-muted-foreground">
-              j / k to move · enter to open
+              j / k to move · enter to open · x to dismiss
             </span>
           ) : undefined}
         >
-          Needs you{items.length > 0 && (
-            <span className="ml-2 font-normal tabular-nums text-muted-foreground">{items.length}</span>
+          Needs you{waiting.length > 0 && (
+            <span className="ml-2 font-normal tabular-nums text-muted-foreground">{waiting.length}</span>
           )}
         </SectionTitle>
       </div>
-      {items.length === 0 ? (
+      {rows.length === 0 ? (
         loading ? (
           <QueueMessage tone="off" title="Reading cached attention…" body="Available provider data will appear as it loads." />
         ) : partial ? (
@@ -329,32 +437,45 @@ function AttentionQueue({
           <QueueMessage
             tone="success"
             title="Nothing urgent right now"
-            body="No overdue work, review requests, mentions or unread notifications."
+            body={dismissed.length > 0
+              ? "Everything here is dismissed. An item comes back when it changes."
+              : "No overdue work, review requests, mentions or unread notifications."}
           />
         )
       ) : (
-        <ul aria-label="Needs you" aria-describedby={hintId} onKeyDown={onKeyDown} className="dash-queue">
-          {items.map((item, index) => (
-            <li key={item.key}>
-              <button
-                ref={(el) => { rowRefs.current[index] = el; }}
-                type="button"
-                tabIndex={index === active ? 0 : -1}
-                onFocus={() => setCursor(index)}
-                onClick={() => onOpen(item)}
-                aria-label={item.source === "task" ? `Open ${item.context}` : `Open ${item.source} ${item.context}`}
-                className="dash-control dash-queue-row"
-              >
-                <IndicatorLamp tone={TONE_LAMP[item.tone]} />
-                <span className="dash-queue-source text-[12px] text-muted-foreground">{SOURCE_LABEL[item.source]}</span>
-                <span className="truncate font-mono text-[12px] text-muted-foreground">{item.context}</span>
-                <span className="truncate text-[14px] font-medium text-foreground">{item.title}</span>
-                <span className={cn(
-                  "dash-queue-detail text-right text-[12px]",
-                  item.tone === "danger" ? "text-destructive" : "text-muted-foreground",
-                )}>
-                  {item.detail}
-                </span>
+        <div onKeyDown={onKeyDown}>
+          {freshRows > 0 && (
+            <>
+              <h3 className="dash-queue-group">New since you last looked</h3>
+              {list("New since you last looked", 0, freshRows)}
+              {freshRows < rows.length && <h3 className="dash-queue-group border-t border-border">Earlier</h3>}
+            </>
+          )}
+          {freshRows < rows.length && list("Needs you", freshRows, rows.length)}
+        </div>
+      )}
+      {(ordered.length > QUEUE_ROWS || dismissed.length > 0) && (
+        <div className="flex items-center gap-4 border-t border-border px-4 py-2 text-[12px]">
+          {ordered.length > QUEUE_ROWS && (
+            <button type="button" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)} className={QUEUE_LINK}>
+              {showAll ? "Show fewer" : `Show all ${ordered.length}`}
+            </button>
+          )}
+          {dismissed.length > 0 && (
+            <button type="button" aria-expanded={showDismissed} onClick={() => setShowDismissed((v) => !v)} className={cn(QUEUE_LINK, "ml-auto")}>
+              {dismissed.length} dismissed
+            </button>
+          )}
+        </div>
+      )}
+      {showDismissed && dismissed.length > 0 && (
+        <ul aria-label="Dismissed" className="dash-queue border-t border-border">
+          {dismissed.map(({ key, item }) => (
+            <li key={key} className="flex items-center gap-3 px-4 py-2 text-[13px] text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate">{item.title}</span>
+              <span className="shrink-0 text-[12px]">{item.detail}</span>
+              <button type="button" aria-label={`Restore ${item.context}`} onClick={() => needs.restore(key)} className={QUEUE_LINK}>
+                Restore
               </button>
             </li>
           ))}
@@ -363,6 +484,8 @@ function AttentionQueue({
     </section>
   );
 }
+
+const QUEUE_LINK = "dash-control rounded-md px-1.5 py-0.5 text-[12px] font-medium text-foreground underline-offset-4 hover:underline";
 
 // ── This week: the agenda below the fold ─────────────────────────────────────
 
@@ -430,6 +553,88 @@ function WeekAgenda({
         </ul>
       )}
     </section>
+  );
+}
+
+// ── My tickets: what I am on, with its merge request ─────────────────────────
+
+const TICKET_ROWS = 8;
+
+function MyTickets({
+  tickets,
+  prs,
+  today,
+  onOpen,
+  onOpenAll,
+}: {
+  tickets: IssueListItem[];
+  prs: Parameters<typeof linkedPrs>[1];
+  today: string;
+  onOpen: (id: string) => void;
+  onOpenAll: () => void;
+}) {
+  const headingId = useId();
+  // A ticket is new once, when it is first assigned; later changes are not news.
+  const versioned = tickets.map((ticket) => ({ ticket, key: `ticket:${ticket.id}`, version: "assigned" }));
+  const { memory } = useNeedsMemory(versioned);
+  const fresh = versioned.filter((v) => isNew(memory, v));
+  const rows = [...fresh, ...versioned.filter((v) => !isNew(memory, v))].slice(0, TICKET_ROWS);
+  return (
+    <section aria-labelledby={headingId} className="dash-panel">
+      <div className="flex items-baseline justify-between gap-3 border-b border-border px-4 py-3">
+        <SectionTitle id={headingId}>
+          My tickets
+          {tickets.length > 0 && <span className="ml-2 font-normal tabular-nums text-muted-foreground">{tickets.length}</span>}
+        </SectionTitle>
+        <button type="button" onClick={onOpenAll} className="dash-control flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-foreground underline-offset-4 hover:underline">
+          All issues
+          <ChevronRight className="size-3.5 text-muted-foreground" />
+        </button>
+      </div>
+      {rows.length === 0 ? (
+        <QueueMessage tone="success" title="No open tickets" body="Nothing assigned to you is in progress or waiting to start." />
+      ) : (
+        <ul aria-label="My tickets" className="dash-week-row-list">
+          {rows.map(({ ticket, key }) => {
+            const [link] = linkedPrs(ticket.id, prs);
+            return (
+              <li key={key}>
+                <button type="button" onClick={() => onOpen(ticket.id)} className="dash-control dash-ticket-row">
+                  <StatusIcon type={ticket.stateType} color={ticket.stateColor} />
+                  <span className="truncate font-mono text-[12px] text-muted-foreground">{ticket.identifier}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-[13px] text-foreground">{ticket.title}</span>
+                    {fresh.some((v) => v.key === key) && (
+                      <span className="shrink-0 rounded-md border border-border px-1.5 text-[11px] text-foreground">new</span>
+                    )}
+                  </span>
+                  <span className="flex items-center gap-3 text-[12px] text-muted-foreground">
+                    {link && <TicketCode {...link} />}
+                    {ticket.dueDate && (
+                      <span className={cn("tabular-nums", ticket.dueDate < today && "text-destructive")}>{dueLabel(ticket.dueDate, today)}</span>
+                    )}
+                    <span className="dash-ticket-state truncate">{ticket.stateName}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** A ticket's merge request in a few words: its number and pipeline, or how it stands. */
+function TicketCode({ host, pr }: LinkedPr) {
+  const health = prHealth(pr);
+  const pipeline = pr.bucket !== "merged" && pr.ciStatus && pr.ciStatus !== "none" ? PIPELINE[pr.ciStatus] : null;
+  return (
+    <span className="dash-ticket-code flex items-center gap-1.5">
+      <IndicatorLamp tone={pipeline?.tone ?? health.tone} className={pipeline ? undefined : health.className} />
+      <span className="font-mono">{host === "gitlab" ? "!" : "#"}{pr.number}</span>
+      <span>{pipeline?.label ?? health.label}</span>
+    </span>
   );
 }
 
@@ -578,6 +783,9 @@ export function DashboardPage() {
       setInboxSource("google-chat");
       setActiveView("inbox");
       return;
+    }
+    if ((item.source === "github" || item.source === "gitlab") && item.entityId) {
+      requestPr(item.source, item.entityId);
     }
     if (item.source === "slack") setInboxSource("slack");
     if (item.target !== "whatsapp") setActiveView(item.target);
@@ -819,6 +1027,19 @@ export function DashboardPage() {
           <Readouts readouts={readouts} />
           <AttentionQueue items={attention} onOpen={openAttention} loading={anyLoading} partial={attentionPartial} />
         </section>
+
+        {(linearOn || isActive("jira")) && taskDataAvailable && (
+          <MyTickets
+            tickets={myTickets(issues, viewerIds)}
+            prs={[
+              { host: "gitlab", prs: gitlabQuery.data?.prs },
+              { host: "github", prs },
+            ]}
+            today={today}
+            onOpen={(id) => setParams({ issue: id })}
+            onOpenAll={() => setActiveView(issuesView)}
+          />
+        )}
 
         <div className="dash-lower">
           {active.tracker && (

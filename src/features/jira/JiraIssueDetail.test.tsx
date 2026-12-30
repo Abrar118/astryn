@@ -16,6 +16,8 @@ vi.mock("@/features/drawer/DescriptionEditor", () => ({
 }));
 vi.mock("@/lib/jiraQueries", () => ({ useJiraIssueDetail: () => ({ data: result.value, isError: false }) }));
 
+vi.mock("./JiraCode", () => ({ JiraCode: ({ identifier }: { identifier: string }) => <p>code for {identifier}</p> }));
+
 import { JiraIssueDetail } from "./JiraIssueDetail";
 
 beforeAll(() => {
@@ -43,6 +45,7 @@ describe("JiraIssueDetail", () => {
     render(<JiraIssueDetail id="jr_1" mode="page" onClose={() => {}} />);
     expect(screen.getAllByText("Fix login").length).toBeGreaterThan(0);
     expect(screen.getByText("Looks good to me")).toBeTruthy();
+    expect(screen.getByText("code for PROJ-1")).toBeTruthy();
     expect(screen.getAllByText("Sprint 6").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Bob").length).toBeGreaterThan(0);
     expect(screen.getByTestId("description").getAttribute("data-editable")).toBe("false");

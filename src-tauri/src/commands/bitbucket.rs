@@ -11,7 +11,7 @@ use serde_json::Value;
 use sqlx::SqlitePool;
 use tauri::State;
 
-use super::github::{BucketSyncResult, PrDashboard};
+use super::github::{link_jira_if_on, BucketSyncResult, PrDashboard};
 use super::{AppState, CmdError};
 use crate::bitbucket::pr_detail::{detail_paths, parse_pr_detail, DetailPages};
 use crate::bitbucket::pr_diff::{diff_path, parse_unified_diff};
@@ -586,7 +586,9 @@ pub async fn sync_bitbucket_prs(
 pub async fn list_bitbucket_prs(state: State<'_, AppState>) -> Result<PrDashboard, CmdError> {
     state.require(crate::modules::ModuleId::Bitbucket)?;
     let include_tracker = state.capability(crate::modules::Capability::Tracker);
-    list_bitbucket_prs_logic(&state.pool, include_tracker).await
+    let mut dashboard = list_bitbucket_prs_logic(&state.pool, include_tracker).await?;
+    link_jira_if_on(&state, &mut dashboard.prs).await?;
+    Ok(dashboard)
 }
 
 #[tauri::command]

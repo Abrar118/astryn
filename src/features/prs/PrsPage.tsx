@@ -1,5 +1,5 @@
 import { SetupState } from "@/components/SetupState";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { gooeyToast } from "goey-toast";
 import {
   errorText,
@@ -21,6 +21,7 @@ import { PrSidebar } from "./PrSidebar";
 import { PrToolbar, type PrFilter } from "./PrToolbar";
 import { contributionsToWeeks, prStats } from "./prActivity";
 import { PR_SORTS, waitingLabel, type PrSort } from "./prDisplay";
+import { clearRequestedPr, useRequestedPr } from "./requestedPr";
 import {
   isRepositoryScope,
   loadGroupByRepo,
@@ -187,8 +188,17 @@ function PrWorkspace({ host }: { host: CodeHostApi }) {
   } | null>(null);
   const [selectedPr, setSelectedPr] = useState<{
     pr: GithubPr;
-    origin: HTMLElement;
+    /** The row to refocus on close; none when another screen opened it. */
+    origin: HTMLElement | null;
   } | null>(null);
+
+  const requestedId = useRequestedPr(host.id);
+  useEffect(() => {
+    if (!requestedId || !dashboard) return;
+    const pr = dashboard.prs.find((p) => p.id === requestedId);
+    if (pr) setSelectedPr({ pr, origin: null });
+    clearRequestedPr();
+  }, [requestedId, dashboard]);
 
   if (status?.state === "not_configured") {
     return (

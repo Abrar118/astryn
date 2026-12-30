@@ -1,5 +1,5 @@
 //! Agent access: a local MCP server so a coding agent can work with local
-//! tasks, the calendar, reports and sync.
+//! tasks, Jira tickets, merge requests, the calendar, reports and sync.
 //!
 //! Shape: the agent launches `astryn --mcp` (the stdio shim in `shim.rs`),
 //! which forwards each JSON-RPC line to this server, listening on loopback
@@ -15,6 +15,7 @@ mod protocol;
 pub mod shim;
 mod tools;
 mod window;
+mod work;
 
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, RwLock};
@@ -35,6 +36,7 @@ pub const DEFAULT_PORT: u16 = 47821;
 pub const TOKEN_ACCOUNT: &str = "mcp_token";
 const ENABLED_KEY: &str = "mcp_enabled";
 const READ_WRITE_KEY: &str = "mcp_read_write";
+const CHAT_KEY: &str = "mcp_chat";
 /// Longest request line accepted.
 const MAX_LINE: u64 = 1 << 20;
 const MAX_CONNECTIONS: usize = 8;
@@ -44,6 +46,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct McpSettings {
     pub enabled: bool,
     pub read_write: bool,
+    /// Chat mentions are other people's messages, so they have their own switch.
+    pub chat: bool,
 }
 
 #[derive(Serialize)]
@@ -51,6 +55,7 @@ pub struct McpSettings {
 pub struct McpStatus {
     pub enabled: bool,
     pub read_write: bool,
+    pub chat: bool,
     pub port: u16,
     pub listening: bool,
     /// What to put in the agent's MCP config (not a secret).
@@ -76,13 +81,6 @@ impl McpState {
         }
     }
 
-    pub fn read_write(&self) -> bool {
-        self.settings
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .read_write
-    }
-
     fn settings(&self) -> McpSettings {
         *self.settings.read().unwrap_or_else(|e| e.into_inner())
     }
@@ -92,6 +90,7 @@ impl McpState {
         McpStatus {
             enabled: s.enabled,
             read_write: s.read_write,
+            chat: s.chat,
             port: DEFAULT_PORT,
             listening: *self.listening.lock().unwrap_or_else(|e| e.into_inner()),
             command: std::env::current_exe()
@@ -107,12 +106,14 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<McpSettings, sqlx::Error
     Ok(McpSettings {
         enabled: flag(db::load_setting(pool, ENABLED_KEY).await?),
         read_write: flag(db::load_setting(pool, READ_WRITE_KEY).await?),
+        chat: flag(db::load_setting(pool, CHAT_KEY).await?),
     })
 }
 
 async fn save_settings(pool: &SqlitePool, s: McpSettings) -> Result<(), sqlx::Error> {
     db::save_setting(pool, ENABLED_KEY, &s.enabled.to_string()).await?;
-    db::save_setting(pool, READ_WRITE_KEY, &s.read_write.to_string()).await
+    db::save_setting(pool, READ_WRITE_KEY, &s.read_write.to_string()).await?;
+    db::save_setting(pool, CHAT_KEY, &s.chat.to_string()).await
 }
 
 fn new_token() -> Result<String, CmdError> {
@@ -173,23 +174,15 @@ pub async fn start_on_launch(app: &AppHandle) {
     let _ = reconcile(app).await;
 }
 
-pub async fn set_access(
-    app: &AppHandle,
-    enabled: bool,
-    read_write: bool,
-) -> Result<McpStatus, CmdError> {
+pub async fn set_access(app: &AppHandle, next: McpSettings) -> Result<McpStatus, CmdError> {
     let mcp = app.state::<McpState>();
-    let next = McpSettings {
-        enabled,
-        read_write,
-    };
     let was = mcp.settings();
     save_settings(&app.state::<AppState>().pool, next)
         .await
         .map_err(|_| CmdError::Internal)?;
     *mcp.settings.write().unwrap_or_else(|e| e.into_inner()) = next;
-    // Switching read/write needs no restart: the mode is read on every request.
-    if was.enabled != enabled {
+    // The other switches need no restart: they are read on every request.
+    if was.enabled != next.enabled {
         reconcile(app).await?;
     }
     Ok(mcp.status())
@@ -336,6 +329,22 @@ mod tests {
         data.push(b'\n');
         let mut r = BufReader::new(&data[..]);
         assert_eq!(read_line(&mut r, 256).await, None);
+    }
+
+    #[tokio::test]
+    async fn everything_starts_off_and_each_switch_is_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = db::init_pool(&dir.path().join("astryn/t.db"))
+            .await
+            .unwrap();
+        assert_eq!(load_settings(&pool).await.unwrap(), McpSettings::default());
+        let chat_only = McpSettings {
+            enabled: true,
+            read_write: false,
+            chat: true,
+        };
+        save_settings(&pool, chat_only).await.unwrap();
+        assert_eq!(load_settings(&pool).await.unwrap(), chat_only);
     }
 
     #[test]

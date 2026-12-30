@@ -33,11 +33,17 @@ export function useJiraIssueDetail(id: string) {
   return useQuery({ queryKey: ["jira-issue", id], queryFn: () => getJiraIssueDetail(id), enabled: on });
 }
 
+/** Pull requests carry their Jira tickets, so they follow Jira's cache. */
+function invalidateLinkedPrs(qc: QueryClient) {
+  for (const key of ["github-prs", "gitlab-mrs", "bitbucket-prs"]) qc.invalidateQueries({ queryKey: [key] });
+}
+
 /** Refresh every task view that reads Jira's cache. */
 export function invalidateJiraTasks(qc: QueryClient) {
   for (const root of ["issues", "calendar", "unscheduled", "relations", "workflow-states", "filter-options", "users"]) {
     qc.invalidateQueries({ queryKey: [root, "jira"] });
   }
+  invalidateLinkedPrs(qc);
   qc.invalidateQueries({ queryKey: ["jira-status"] });
 }
 
@@ -75,4 +81,5 @@ export function clearJiraQueries(qc: QueryClient) {
     qc.cancelQueries({ queryKey: key });
     qc.removeQueries({ queryKey: key });
   }
+  invalidateLinkedPrs(qc);
 }

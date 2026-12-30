@@ -863,6 +863,19 @@ where
     Ok(results)
 }
 
+/// Every code host's list gains its Jira tickets here, while the Jira module is on.
+pub(super) async fn link_jira_if_on(
+    state: &AppState,
+    prs: &mut [gdb::PrRow],
+) -> Result<(), CmdError> {
+    if !state.module_active(crate::modules::ModuleId::Jira) {
+        return Ok(());
+    }
+    crate::db::code_host::link_jira(&state.pool, prs)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
 pub async fn list_github_prs_logic(
     pool: &SqlitePool,
     include_tracker: bool,
@@ -1069,7 +1082,9 @@ pub async fn sync_github_prs(
 pub async fn list_github_prs(state: State<'_, AppState>) -> Result<PrDashboard, CmdError> {
     state.require(crate::modules::ModuleId::Github)?;
     let include_tracker = state.capability(crate::modules::Capability::Tracker);
-    list_github_prs_logic(&state.pool, include_tracker).await
+    let mut dashboard = list_github_prs_logic(&state.pool, include_tracker).await?;
+    link_jira_if_on(&state, &mut dashboard.prs).await?;
+    Ok(dashboard)
 }
 
 #[tauri::command]
