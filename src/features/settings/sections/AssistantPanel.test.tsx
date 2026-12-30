@@ -34,6 +34,7 @@ vi.mock("goey-toast", () => ({
 }));
 vi.mock("@/lib/commands", () => commands);
 
+import { ASSISTANT_KEYS } from "@/lib/assistantQueries";
 import { AssistantPanel } from "./AssistantPanel";
 
 const baseStatus: AssistantStatus = {
@@ -309,11 +310,19 @@ describe("AssistantPanel", () => {
     expect(screen.getByText("2")).toBeInTheDocument();
   });
 
-  it("deletes memories and requires two clicks to clear chat", async () => {
+  it("deletes memories and requires two clicks to clear all chats", async () => {
     commands.listAssistantMemories.mockResolvedValue([
       { id: 7, text: "Keep briefs short", createdAt: "2026-12-30T10:00:00Z" },
     ]);
-    renderPanel();
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    render(
+      <QueryClientProvider client={qc}>
+        <AssistantPanel />
+      </QueryClientProvider>,
+    );
 
     const deleteBtn = await screen.findByRole("button", {
       name: "Delete memory: Keep briefs short",
@@ -323,33 +332,36 @@ describe("AssistantPanel", () => {
       expect(commands.deleteAssistantMemory).toHaveBeenCalledWith(7);
     });
 
-    const clearBtn = screen.getByRole("button", { name: "Clear chat" });
+    const clearBtn = screen.getByRole("button", { name: "Clear all chats" });
     await waitFor(() => {
       expect(clearBtn).toBeEnabled();
     });
     fireEvent.click(clearBtn);
-    expect(screen.getByRole("button", { name: "Clear chat?" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear all chats?" })).toBeInTheDocument();
     expect(commands.assistantClearHistory).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear chat?" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all chats?" }));
     await waitFor(() => {
       expect(commands.assistantClearHistory).toHaveBeenCalledTimes(1);
     });
-    expect(screen.getByRole("button", { name: "Clear chat" })).toBeInTheDocument();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ASSISTANT_KEYS.history });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ASSISTANT_KEYS.channels });
+    expect(toastSuccess).toHaveBeenCalledWith("Chats cleared");
+    expect(screen.getByRole("button", { name: "Clear all chats" })).toBeInTheDocument();
   });
 
-  it("resets Clear chat confirmation after 4 seconds", async () => {
+  it("resets Clear all chats confirmation after 4 seconds", async () => {
     renderPanel();
-    const clearBtn = await screen.findByRole("button", { name: "Clear chat" });
+    const clearBtn = await screen.findByRole("button", { name: "Clear all chats" });
 
     vi.useFakeTimers();
     fireEvent.click(clearBtn);
-    expect(screen.getByRole("button", { name: "Clear chat?" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear all chats?" })).toBeInTheDocument();
 
     act(() => {
       vi.advanceTimersByTime(4000);
     });
-    expect(screen.getByRole("button", { name: "Clear chat" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear all chats" })).toBeInTheDocument();
     expect(commands.assistantClearHistory).not.toHaveBeenCalled();
   });
 });

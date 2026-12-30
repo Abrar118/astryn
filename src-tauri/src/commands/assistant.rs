@@ -13,7 +13,7 @@ use super::{AppState, CmdError};
 use crate::assistant::router::{ModelState, RouterError};
 use crate::assistant::triage::RankedItem;
 use crate::assistant::{
-    approvals, chat, engine, items, projects, schedule, sessions, store, tools, triage,
+    approvals, channels, chat, engine, items, projects, schedule, sessions, store, tools, triage,
 };
 use crate::generators::presets;
 use crate::google::calendar;
@@ -176,8 +176,13 @@ pub(crate) fn cancel_chat_logic(state: &AppState) {
 
 pub(crate) async fn assistant_history_logic(
     state: &AppState,
+    channel_id: i64,
 ) -> Result<Vec<store::MessageRow>, CmdError> {
-    store::list_messages(&state.pool, MAX_HISTORY_LIST)
+    channels::get(&state.pool, channel_id)
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .ok_or_else(|| CmdError::Assistant(channels::NOT_FOUND_MSG.to_string()))?;
+    store::list_messages(&state.pool, channel_id, MAX_HISTORY_LIST)
         .await
         .map_err(|_| CmdError::Internal)
 }
@@ -317,12 +322,13 @@ pub async fn get_label_stats(state: State<'_, AppState>) -> Result<store::LabelS
 pub async fn assistant_send(
     app: AppHandle,
     state: State<'_, AppState>,
+    channel_id: i64,
     text: String,
     replace: bool,
     on_text: Channel<String>,
 ) -> Result<store::MessageRow, CmdError> {
     state.require(crate::modules::ModuleId::Llm)?;
-    chat::send(&app, text, replace, &mut |chunk| {
+    chat::send(&app, channel_id, text, replace, &mut |chunk| {
         let _ = on_text.send(chunk.to_string());
     })
     .await
@@ -339,9 +345,10 @@ pub async fn assistant_cancel(state: State<'_, AppState>) -> Result<(), CmdError
 #[tauri::command]
 pub async fn assistant_history(
     state: State<'_, AppState>,
+    channel_id: i64,
 ) -> Result<Vec<store::MessageRow>, CmdError> {
     state.require(crate::modules::ModuleId::Llm)?;
-    assistant_history_logic(&state).await
+    assistant_history_logic(&state, channel_id).await
 }
 
 #[tauri::command]
@@ -350,6 +357,61 @@ pub async fn assistant_clear_history(state: State<'_, AppState>) -> Result<(), C
     store::clear_messages(&state.pool)
         .await
         .map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn list_assistant_channels(
+    state: State<'_, AppState>,
+) -> Result<Vec<channels::ChannelView>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    channels::list(&state.pool)
+        .await
+        .map_err(|_| CmdError::Assistant("Internal error.".to_string()))
+}
+
+#[tauri::command]
+pub async fn create_assistant_channel(
+    state: State<'_, AppState>,
+    name: String,
+    purpose: String,
+) -> Result<channels::ChannelView, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    let now = calendar::format_instant(OffsetDateTime::now_utc());
+    channels::create(&state.pool, &name, &purpose, &now)
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn update_assistant_channel(
+    state: State<'_, AppState>,
+    id: i64,
+    name: String,
+    purpose: String,
+) -> Result<channels::ChannelView, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    channels::update(&state.pool, id, &name, &purpose)
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn delete_assistant_channel(state: State<'_, AppState>, id: i64) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    channels::delete(&state.pool, id)
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn mark_assistant_channel_read(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    channels::mark_read(&state.pool, id)
+        .await
+        .map_err(CmdError::Assistant)
 }
 
 #[tauri::command]

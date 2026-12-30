@@ -149,7 +149,7 @@ export function AssistantDrawer() {
         hidden={tab !== "chat"}
         className="flex min-h-0 flex-1 flex-col"
       >
-        <ChatTab inputRef={inputRef} />
+        <ChatTab inputRef={inputRef} visible={open && tab === "chat"} />
       </div>
 
       {open && tab === "approvals" && (

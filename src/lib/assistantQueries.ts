@@ -8,6 +8,7 @@ import {
   getAssistantSettings,
   getLabelStats,
   listAssistantApprovals,
+  listAssistantChannels,
   listAssistantMemories,
   listAssistantProjects,
   listAssistantReminders,
@@ -27,7 +28,9 @@ export const ASSISTANT_KEYS = {
   memories: ["assistant", "memories"] as const,
   projects: ["assistant", "projects"] as const,
   sessions: ["assistant", "sessions"] as const,
+  channels: ["assistant", "channels"] as const,
   history: ["assistant", "history"] as const,
+  historyOf: (channelId: number) => ["assistant", "history", channelId] as const,
   labelStats: ["assistant", "label-stats"] as const,
 };
 
@@ -131,11 +134,20 @@ export function useAssistantSessions() {
   });
 }
 
-export function useAssistantHistory() {
+export function useAssistantChannels() {
   const enabled = useAssistantDataEnabled();
   return useQuery({
-    queryKey: ASSISTANT_KEYS.history,
-    queryFn: assistantHistory,
+    queryKey: ASSISTANT_KEYS.channels,
+    queryFn: listAssistantChannels,
+    enabled,
+  });
+}
+
+export function useAssistantHistory(channelId: number) {
+  const enabled = useAssistantDataEnabled();
+  return useQuery({
+    queryKey: ASSISTANT_KEYS.historyOf(channelId),
+    queryFn: () => assistantHistory(channelId),
     enabled,
   });
 }

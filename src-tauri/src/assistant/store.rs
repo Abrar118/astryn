@@ -7,12 +7,13 @@ use sqlx::SqlitePool;
 
 const MAX_MEMORIES: i64 = 50;
 
-const TABLES: [&str; 9] = [
+const TABLES: [&str; 10] = [
     "assistant_triage",
     "assistant_labels",
     "assistant_reminders",
     "assistant_memories",
     "assistant_messages",
+    "assistant_channels",
     "assistant_approvals",
     "assistant_briefs",
     "assistant_projects",
@@ -323,14 +324,16 @@ pub async fn delete_memory(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::Err
 
 pub async fn add_message(
     pool: &SqlitePool,
+    channel_id: i64,
     role: &str,
     content: &str,
     now: &str,
 ) -> Result<i64, sqlx::Error> {
     let res = sqlx::query(
-        "INSERT INTO assistant_messages (role, content, created_at)
-         VALUES (?1, ?2, ?3)",
+        "INSERT INTO assistant_messages (channel_id, role, content, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
     )
+    .bind(channel_id)
     .bind(role)
     .bind(content)
     .bind(now)
@@ -339,28 +342,76 @@ pub async fn add_message(
     Ok(res.last_insert_rowid())
 }
 
-/// Returns the newest `limit` messages ordered oldest first.
-pub async fn list_messages(pool: &SqlitePool, limit: i64) -> Result<Vec<MessageRow>, sqlx::Error> {
+/// Inserts a user message and its assistant answer in one transaction if `channel_id`
+/// still exists, returning the answer's id (or `None` if the channel is gone).
+pub async fn add_exchange(
+    pool: &SqlitePool,
+    channel_id: i64,
+    user_text: &str,
+    user_at: &str,
+    answer: &str,
+    answer_at: &str,
+) -> Result<Option<i64>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    // The write comes first: a read first could lose the answer to another writer.
+    let asked = sqlx::query(
+        "INSERT INTO assistant_messages (channel_id, role, content, created_at)
+         SELECT id, 'user', ?2, ?3 FROM assistant_channels WHERE id = ?1",
+    )
+    .bind(channel_id)
+    .bind(user_text)
+    .bind(user_at)
+    .execute(&mut *tx)
+    .await?;
+    if asked.rows_affected() == 0 {
+        return Ok(None);
+    }
+    let res = sqlx::query(
+        "INSERT INTO assistant_messages (channel_id, role, content, created_at)
+         VALUES (?1, 'assistant', ?2, ?3)",
+    )
+    .bind(channel_id)
+    .bind(answer)
+    .bind(answer_at)
+    .execute(&mut *tx)
+    .await?;
+    let answer_id = res.last_insert_rowid();
+    tx.commit().await?;
+    Ok(Some(answer_id))
+}
+
+/// Returns the newest `limit` messages in `channel_id`, ordered oldest first.
+pub async fn list_messages(
+    pool: &SqlitePool,
+    channel_id: i64,
+    limit: i64,
+) -> Result<Vec<MessageRow>, sqlx::Error> {
     sqlx::query_as::<_, MessageRow>(
         "SELECT id, role, content, created_at
          FROM (
            SELECT id, role, content, created_at
            FROM assistant_messages
+           WHERE channel_id = ?1
            ORDER BY id DESC
-           LIMIT ?1
+           LIMIT ?2
          )
          ORDER BY id ASC",
     )
+    .bind(channel_id)
     .bind(limit)
     .fetch_all(pool)
     .await
 }
 
 pub async fn clear_messages(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM assistant_messages")
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
-    Ok(())
+    sqlx::query("UPDATE assistant_channels SET read_message_id = 0")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
 }
 
 pub async fn add_approval(
@@ -708,17 +759,36 @@ mod tests {
         let (_d, pool) = pool().await;
         let now = "2026-12-30T09:00:00Z";
         for i in 1..=5 {
-            add_message(&pool, "user", &format!("m{i}"), now)
+            add_message(&pool, 1, "user", &format!("m{i}"), now)
                 .await
                 .unwrap();
         }
-        let msgs = list_messages(&pool, 3).await.unwrap();
+        let msgs = list_messages(&pool, 1, 3).await.unwrap();
         assert_eq!(
             msgs.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(),
             vec!["m3", "m4", "m5"]
         );
         clear_messages(&pool).await.unwrap();
-        assert!(list_messages(&pool, 10).await.unwrap().is_empty());
+        assert!(list_messages(&pool, 1, 10).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn add_exchange_on_deleted_channel_stores_nothing() {
+        let (_d, pool) = pool().await;
+        let now = "2026-12-30T09:00:00Z";
+        let ch = crate::assistant::channels::create(&pool, "Temp", "", now)
+            .await
+            .unwrap();
+        crate::assistant::channels::delete(&pool, ch.id)
+            .await
+            .unwrap();
+
+        let saved = add_exchange(&pool, ch.id, "hi", now, "hello", now)
+            .await
+            .unwrap();
+        assert_eq!(saved, None);
+        assert!(list_messages(&pool, ch.id, 10).await.unwrap().is_empty());
+        assert!(list_messages(&pool, 1, 10).await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -831,7 +901,7 @@ mod tests {
         save_label(&pool, "k1", "v1", true, now).await.unwrap();
         add_reminder(&pool, "rem", now, now).await.unwrap();
         add_memory(&pool, "mem", now).await.unwrap();
-        add_message(&pool, "user", "hi", now).await.unwrap();
+        add_message(&pool, 1, "user", "hi", now).await.unwrap();
         add_approval(&pool, "kind", "{}", "sum", now).await.unwrap();
         save_brief(&pool, "2026-12-30", "brief", true, now)
             .await

@@ -60,7 +60,7 @@ function useAllHooks() {
   useApprovals();
   useReminders();
   useMemories();
-  useAssistantHistory();
+  useAssistantHistory(1);
   useLabelStats();
 }
 
@@ -100,7 +100,8 @@ afterEach(() => {
 
 describe("assistantQueries", () => {
   it("prefixes every query key with assistant", () => {
-    for (const key of Object.values(ASSISTANT_KEYS)) {
+    for (const entry of Object.values(ASSISTANT_KEYS)) {
+      const key = typeof entry === "function" ? entry(1) : entry;
       expect(key[0]).toBe("assistant");
     }
   });

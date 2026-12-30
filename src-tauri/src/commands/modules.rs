@@ -888,7 +888,10 @@ mod tests {
         crate::assistant::store::add_memory(&pool, "mem", now)
             .await
             .unwrap();
-        crate::assistant::store::add_message(&pool, "user", "hi", now)
+        crate::assistant::store::add_message(&pool, 1, "user", "hi", now)
+            .await
+            .unwrap();
+        crate::assistant::channels::create(&pool, "Side", "Notes", now)
             .await
             .unwrap();
         crate::assistant::store::add_approval(&pool, "kind", "{}", "sum", now)
@@ -933,6 +936,7 @@ mod tests {
             "assistant_reminders",
             "assistant_memories",
             "assistant_messages",
+            "assistant_channels",
             "assistant_approvals",
             "assistant_briefs",
             "assistant_projects",

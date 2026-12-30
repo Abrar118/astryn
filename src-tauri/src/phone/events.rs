@@ -24,9 +24,9 @@ const GONE_CAPACITY: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PhoneEvent {
-    ChatText { delta: String },
-    ChatDone,
-    ChatError { error: String },
+    ChatText { channel_id: i64, delta: String },
+    ChatDone { channel_id: i64 },
+    ChatError { channel_id: i64, error: String },
     Approvals,
     Brief,
 }
@@ -115,13 +115,15 @@ pub async fn stopped(rx: &mut watch::Receiver<bool>) {
 
 fn to_sse_event(ev: PhoneEvent) -> Event {
     match ev {
-        PhoneEvent::ChatText { delta } => Event::default()
+        PhoneEvent::ChatText { channel_id, delta } => Event::default()
             .event("chat-text")
-            .data(json!({ "delta": delta }).to_string()),
-        PhoneEvent::ChatDone => Event::default().event("chat-done").data("{}"),
-        PhoneEvent::ChatError { error } => Event::default()
+            .data(json!({ "channelId": channel_id, "delta": delta }).to_string()),
+        PhoneEvent::ChatDone { channel_id } => Event::default()
+            .event("chat-done")
+            .data(json!({ "channelId": channel_id }).to_string()),
+        PhoneEvent::ChatError { channel_id, error } => Event::default()
             .event("chat-error")
-            .data(json!({ "error": error }).to_string()),
+            .data(json!({ "channelId": channel_id, "error": error }).to_string()),
         PhoneEvent::Approvals => Event::default().event("approvals").data("{}"),
         PhoneEvent::Brief => Event::default().event("brief").data("{}"),
     }
@@ -459,6 +461,7 @@ mod tests {
 
         for i in 0..(BROADCAST_CAPACITY + 10) {
             events.send(PhoneEvent::ChatText {
+                channel_id: 1,
                 delta: i.to_string(),
             });
         }
@@ -472,5 +475,35 @@ mod tests {
             debug.contains("resync"),
             "expected resync event, got {debug}"
         );
+    }
+
+    #[test]
+    fn chat_events_include_channel_id() {
+        let text = format!(
+            "{:?}",
+            to_sse_event(PhoneEvent::ChatText {
+                channel_id: 2,
+                delta: "hi".to_string(),
+            })
+        );
+        assert!(text.contains("chat-text"));
+        assert!(text.contains("channelId"));
+        assert!(text.contains(":2"));
+        assert!(text.contains("hi"));
+
+        let done = format!("{:?}", to_sse_event(PhoneEvent::ChatDone { channel_id: 3 }));
+        assert!(done.contains("chat-done"));
+        assert!(done.contains(r#"{\"channelId\":3}"#) || done.contains(r#"{"channelId":3}"#));
+
+        let err = format!(
+            "{:?}",
+            to_sse_event(PhoneEvent::ChatError {
+                channel_id: 4,
+                error: "bad".to_string(),
+            })
+        );
+        assert!(err.contains("chat-error"));
+        assert!(err.contains("channelId"));
+        assert!(err.contains(":4"));
     }
 }
