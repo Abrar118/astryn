@@ -14,7 +14,9 @@ import {
   setLlmConfig,
   testLlmConnection,
 } from "@/lib/commands";
+import { ASSISTANT_KEYS } from "@/lib/assistantQueries";
 import { SectionHeader } from "../SectionHeader";
+import { AssistantPanel } from "./AssistantPanel";
 import { LocalModelPanel } from "./LocalModelPanel";
 
 const DEFAULT_PROVIDER = "ollama";
@@ -37,7 +39,10 @@ export function AiSection() {
   const [llmModel, setLlmModel] = useState<string | null>(null);
   const [llmKeyInput, setLlmKeyInput] = useState("");
   const [llmSaving, setLlmSaving] = useState(false);
-  const invalidateLlm = () => qc.invalidateQueries({ queryKey: ["llm-config"] });
+  const invalidateLlm = () => {
+    void qc.invalidateQueries({ queryKey: ["llm-config"] });
+    void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+  };
 
   const provider = providerSel ?? llmCfg?.provider ?? DEFAULT_PROVIDER;
   const preset = presets?.find((p) => p.id === provider);
@@ -212,6 +217,7 @@ export function AiSection() {
           </div>
         </form>
       </SettingsPanel>
+      <AssistantPanel />
     </>
   );
 }

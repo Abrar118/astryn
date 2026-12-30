@@ -51,12 +51,12 @@ export function AgentAccessSection() {
   const [busy, setBusy] = useState(false);
 
   // Direct async calls, not mutations: nothing here is worth caching, and a failed toggle just reverts.
-  const apply = async (change: Partial<Pick<McpStatus, "enabled" | "readWrite" | "chat">>) => {
+  const apply = async (change: Partial<Pick<McpStatus, "enabled" | "readWrite" | "chat" | "mail">>) => {
     if (!status) return;
-    const { enabled, readWrite, chat } = { ...status, ...change };
+    const { enabled, readWrite, chat, mail } = { ...status, ...change };
     setBusy(true);
     try {
-      qc.setQueryData(STATUS_KEY, await setMcpAccess({ enabled, readWrite, chat }));
+      qc.setQueryData(STATUS_KEY, await setMcpAccess({ enabled, readWrite, chat, mail }));
     } catch (e) {
       gooeyToast.error("Couldn't change agent access", { description: errorText(e) });
       void qc.invalidateQueries({ queryKey: STATUS_KEY });
@@ -107,13 +107,18 @@ export function AgentAccessSection() {
           hint="On: agents can read unread Chat messages that mention you. These are other people's words and leave this computer with whatever AI service the agent uses, so check that your company is fine with it."
           aside={<Switch label="Allow agents to read Google Chat mentions" checked={status.chat} disabled={busy || !status.enabled} onChange={(on) => void apply({ chat: on })} />}
         />
+        <SettingsZone
+          title="Allow mail"
+          hint="On: agents can read your cached Gmail messages, including their text. Mail leaves this computer with whatever AI service the agent uses."
+          aside={<Switch label="Allow agents to read mail" checked={status.mail} disabled={busy || !status.enabled} onChange={(on) => void apply({ mail: on })} />}
+        />
         <SettingsZone title="Connect an agent" hint="Add Astryn as an MCP server. The config below holds no credentials.">
           <Snippet label="Claude Code" text={config.cli} />
           <Snippet label="Other agents (MCP config)" text={config.json} />
         </SettingsZone>
         <SettingsZone
           title="Your credentials stay private"
-          hint="Linear, GitHub, Jira, Google and AI keys never reach an agent: its tools only return tasks, tickets, merge requests, calendar items, report text and, if you allow it, Chat mentions. The access token for this connection lives in your system keychain, not in the config above."
+          hint="Linear, GitHub, Jira, Google and AI keys never reach an agent: its tools only return tasks, tickets, merge requests, calendar items, report text and, if you allow it, Chat mentions or mail. The access token for this connection lives in your system keychain, not in the config above."
           aside={
             <Button variant="outline" size="sm" onClick={() => void resetToken()} disabled={busy || !status.enabled}>
               Reset access token

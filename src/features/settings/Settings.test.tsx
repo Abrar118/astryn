@@ -45,6 +45,10 @@ const cmd = vi.hoisted(() => ({
   clearSlackToken: vi.fn(),
   testSlackConnection: vi.fn(),
   getLlmConfig: vi.fn().mockResolvedValue(null),
+  assistantStatus: vi.fn().mockResolvedValue({ enabled: false, configured: false, router: "off", ourModel: null, ourModelLoaded: false, otherModel: null }),
+  getAssistantSettings: vi.fn().mockResolvedValue({ enabled: false, briefTimes: [], idleMinutes: 5 }),
+  getLabelStats: vi.fn(),
+  listAssistantMemories: vi.fn(),
   setLlmConfig: vi.fn().mockResolvedValue({ provider: "ollama", baseUrl: "http://localhost:11434", model: "phi4", hasApiKey: false }),
   getLlmPresets: vi.fn().mockResolvedValue([
     { id: "ollama", label: "Ollama (local)", baseUrl: "http://localhost:11434", defaultModel: "llama3.2", needsKey: false, onDevice: false },
