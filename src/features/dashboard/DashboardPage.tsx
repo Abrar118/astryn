@@ -299,7 +299,7 @@ function AttentionRow({
   onLabel?: (itemKey: string, urgent: boolean) => void;
 }) {
   return (
-    <li className="group relative">
+    <li className="group relative" data-labels={item.assistantKey && onLabel ? "" : undefined}>
       <button
         ref={rowRef}
         type="button"

@@ -350,6 +350,11 @@
   padding-right: 32px;
 }
 
+/* The label buttons need the whole space of the detail. */
+.dash-queue > li[data-labels]:is(:hover, :focus-within) .dash-queue-detail {
+  opacity: 0;
+}
+
 .dash-source-row {
   grid-template-columns: 8px auto minmax(0, 1fr) auto;
   padding-block: 9px;
