@@ -130,7 +130,10 @@ fn skippable(e: &GoogleError) -> bool {
 /// Read one message. `Ok(None)` when it is gone or unreadable.
 async fn read_one<A: MailApi>(api: &A, id: &str) -> Result<Option<ParsedMail>, CmdError> {
     match api.message(id).await {
-        Ok(v) => Ok(gmail::parse_message(&v)),
+        // Hostile HTML can take a while to parse: keep it off the async threads.
+        Ok(v) => tokio::task::spawn_blocking(move || gmail::parse_message(&v))
+            .await
+            .map_err(|_| CmdError::Internal),
         Err(e) if skippable(&e) => Ok(None),
         Err(e) => Err(map_google_err(e)),
     }
@@ -248,6 +251,7 @@ where
     A: MailApi,
     F: Fn(&str) -> A,
 {
+    let gen0 = generation.load(Ordering::SeqCst);
     let assigned = gdb::accounts_for_service(pool, ModuleId::Gmail)
         .await
         .map_err(|_| CmdError::Internal)?;
@@ -255,6 +259,9 @@ where
     let mut all_incremental = !assigned.is_empty();
 
     for acct in assigned {
+        if generation.load(Ordering::SeqCst) != gen0 {
+            return Err(CmdError::WorkspaceChanged);
+        }
         let api = api_for(&acct.id);
         match sync_account_logic(pool, &acct.id, generation, &api, now).await {
             Ok(inc) => {
@@ -358,6 +365,8 @@ pub async fn open_link_logic(
 pub async fn sync_gmail(state: State<'_, AppState>) -> Result<GmailSyncSummary, CmdError> {
     state.require(crate::modules::ModuleId::Gmail)?;
     let _g = state.google.gmail_lock.lock().await;
+    // It may have been turned off while this waited for the lock.
+    state.require(crate::modules::ModuleId::Gmail)?;
     let g = &state.google;
     sync_all_logic(
         &state.pool,
@@ -768,6 +777,43 @@ mod tests {
             Ok(letter("m1", &["INBOX"], 2, "bob@x.example", text)),
         );
         f
+    }
+
+    #[tokio::test]
+    async fn turning_gmail_off_between_accounts_stops_the_sync() {
+        let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "a1", "one@corp.example").await;
+        seed_gmail_account(&pool, "a2", "two@corp.example").await;
+        let generation = AtomicU64::new(0);
+        // `a1` fails, then the module is turned off before `a2` starts.
+        struct TurnsOff<'a>(&'a AtomicU64, Fake);
+        impl MailApi for TurnsOff<'_> {
+            async fn profile(&self) -> Result<Value, GoogleError> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Err(GoogleError::NotFound)
+            }
+            async fn recent_ids(&self) -> Result<Vec<String>, GoogleError> {
+                self.1.recent_ids().await
+            }
+            async fn history(
+                &self,
+                start: &str,
+            ) -> Result<(Vec<Value>, Option<String>), GoogleError> {
+                self.1.history(start).await
+            }
+            async fn message(&self, id: &str) -> Result<Value, GoogleError> {
+                self.1.message(id).await
+            }
+        }
+        let started = AtomicU64::new(0);
+        let res = sync_all_logic(&pool, &generation, now(), |_| {
+            started.fetch_add(1, Ordering::SeqCst);
+            TurnsOff(&generation, one_letter("late text"))
+        })
+        .await;
+        assert!(matches!(res, Err(CmdError::WorkspaceChanged)));
+        assert_eq!(started.load(Ordering::SeqCst), 1);
+        assert!(mdb::list_cached(&pool).await.unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -166,6 +166,19 @@ describe("GmailPage", () => {
     expect(screen.queryByText("Done")).toBeNull();
   });
 
+  it("reads an open thread again after a sync, even when the row did not change", async () => {
+    setup();
+    const message = { id: "m1", fromName: "Ada", fromAddr: null, toAddrs: [], ccAddrs: [], subject: "Engine review", snippet: "", dateMs: 1, unread: true, sent: false };
+    getGmailThread.mockResolvedValue([{ ...message, bodyText: "before" }]);
+    const { rerender } = render(<GmailPage />);
+    fireEvent.click(screen.getByRole("button", { name: /^Expand Engine review/ }));
+    await screen.findByText("before");
+    getGmailThread.mockResolvedValue([{ ...message, bodyText: "after" }]);
+    hooks.useGmailInbox.mockReturnValue({ data: inbox, dataUpdatedAt: 2 });
+    rerender(<GmailPage />);
+    await screen.findByText("after");
+  });
+
   it("says so when a thread cannot be read", async () => {
     setup();
     getGmailThread.mockRejectedValue("internal");

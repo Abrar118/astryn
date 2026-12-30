@@ -15,13 +15,15 @@ use super::client::cap_text;
 use super::gmail::part_header;
 
 pub const MAX_BODY_CHARS: usize = 20_000;
-/// HTML beyond this is not parsed: deeply nested markup is slow to parse.
-const MAX_HTML_BYTES: usize = 512 * 1024;
+/// Per message. HTML beyond this is not parsed: hostile markup is slow to parse.
+const MAX_HTML_BYTES: usize = 128 * 1024;
+/// Per part. Far more than `MAX_BODY_CHARS` needs, even with long quotes.
+const MAX_PLAIN_BYTES: usize = 512 * 1024;
 
 /// The message text of a `payload` (a `format=full` MIME tree), preferring
 /// `text/plain` over `text/html`. `None` when it has no readable text.
 pub fn body_text(payload: &Value) -> Option<String> {
-    let (_, text) = extract(payload)?;
+    let (_, text) = extract(payload, &mut { MAX_HTML_BYTES })?;
     let text: String = tidy(&strip_quoted(&text))
         .chars()
         .take(MAX_BODY_CHARS)
@@ -30,7 +32,7 @@ pub fn body_text(payload: &Value) -> Option<String> {
 }
 
 /// `(came from text/plain only, text)` of one MIME part.
-fn extract(part: &Value) -> Option<(bool, String)> {
+fn extract(part: &Value, html_left: &mut usize) -> Option<(bool, String)> {
     let mime = part
         .get("mimeType")
         .and_then(Value::as_str)
@@ -47,7 +49,8 @@ fn extract(part: &Value) -> Option<(bool, String)> {
     }
     // Recursion is bounded: serde_json refuses deeply nested documents.
     if let Some(parts) = part.get("parts").and_then(Value::as_array) {
-        let mut found: Vec<(bool, String)> = parts.iter().filter_map(extract).collect();
+        let mut found: Vec<(bool, String)> =
+            parts.iter().filter_map(|p| extract(p, html_left)).collect();
         if found.is_empty() {
             return None;
         }
@@ -66,10 +69,14 @@ fn extract(part: &Value) -> Option<(bool, String)> {
     };
     let data = part.pointer("/body/data")?.as_str()?;
     let bytes = URL_SAFE_NO_PAD.decode(data.trim_end_matches('=')).ok()?;
-    let mut text = decode_charset(&bytes, part_header(part, "Content-Type"));
-    if !plain {
-        text = html_to_text(&cap_text(text, MAX_HTML_BYTES).0);
-    }
+    let text = decode_charset(&bytes, part_header(part, "Content-Type"));
+    let text = if plain {
+        cap_text(text, MAX_PLAIN_BYTES).0
+    } else {
+        let html = cap_text(text, *html_left).0;
+        *html_left -= html.len().min(*html_left);
+        html_to_text(&html)
+    };
     Some((plain, text)).filter(|(_, t)| !t.trim().is_empty())
 }
 
@@ -113,7 +120,15 @@ fn windows_char(b: u8) -> char {
 fn is_hidden(el: &Element) -> bool {
     if matches!(
         el.name(),
-        "head" | "script" | "style" | "title" | "template" | "noscript"
+        "head"
+            | "script"
+            | "style"
+            | "title"
+            | "template"
+            | "noscript"
+            | "iframe"
+            | "noframes"
+            | "noembed"
     ) || el.attr("hidden").is_some()
     {
         return true;
@@ -244,13 +259,18 @@ fn attribution_lines(lines: &[&str]) -> Option<usize> {
     let re = RE.get_or_init(|| {
         Regex::new(r"^On .{0,300}?(\d{4}|\d{1,2}:\d{2}|@).{0,300}wrote:$").unwrap()
     });
+    // Checked first: the regex is slow on long lines that cannot match.
+    let is_match = |s: &str| s.len() <= 3000 && s.ends_with("wrote:") && re.is_match(s);
     let first = lines.first()?.trim_end();
-    if re.is_match(first) {
+    if !first.starts_with("On ") {
+        return None;
+    }
+    if is_match(first) {
         return Some(1);
     }
     // Mail clients wrap a long attribution inside the address.
     let joined = format!("{first} {}", lines.get(1)?.trim_end());
-    (joined.contains('@') && re.is_match(&joined)).then_some(2)
+    (joined.contains('@') && is_match(&joined)).then_some(2)
 }
 
 /// Drop quoted replies and the signature where the marker is unambiguous. Text
@@ -432,6 +452,29 @@ mod tests {
             body_text(&part("text/html", &html)).as_deref(),
             Some("deep")
         );
+    }
+
+    #[test]
+    fn hostile_mail_is_read_in_reasonable_time() {
+        let began = std::time::Instant::now();
+        let html = "<span>".repeat(4_000) + &"</div>".repeat(4_000);
+        let parts: Vec<Value> = (0..8).map(|_| part("text/html", &html)).collect();
+        body_text(&json!({"mimeType": "multipart/mixed", "parts": parts}));
+        let line = format!("On {}\n", "a@".repeat(300));
+        body_text(&part("text/plain", &line.repeat(16_000)));
+        assert!(began.elapsed().as_secs() < 30);
+    }
+
+    #[test]
+    fn frame_fallback_markup_is_dropped() {
+        for tag in ["iframe", "noframes", "noembed"] {
+            let html = format!("<p>kept</p><{tag}><p>View <a href=x>online</a></p></{tag}>");
+            assert_eq!(
+                body_text(&part("text/html", &html)).as_deref(),
+                Some("kept"),
+                "{tag}"
+            );
+        }
     }
 
     #[test]

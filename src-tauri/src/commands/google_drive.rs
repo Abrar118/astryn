@@ -378,6 +378,8 @@ pub async fn add_gdrive_docs_source(
     state.require(crate::modules::ModuleId::Docs)?;
     state.require(crate::modules::ModuleId::GoogleDrive)?;
     let _g = state.google.drive_lock.lock().await;
+    // It may have been turned off while this waited for the lock.
+    state.require(crate::modules::ModuleId::GoogleDrive)?;
     let aid = resolve_drive_account(&state.pool, account_id.as_deref()).await?;
     let handle = state.google.account(&aid);
     add_drive_source_logic(

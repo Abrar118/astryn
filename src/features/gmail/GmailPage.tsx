@@ -50,7 +50,7 @@ function sender(t: GmailThread): string {
   return t.fromName ?? t.fromAddr ?? "Unknown sender";
 }
 
-/** A thread's cached messages as plain text, set into the row as a well. */
+/** A thread's cached messages as plain text, set into the row as a well. Read again when `version` changes (after each sync). */
 function MailReader({ accountId, threadId, version }: { accountId: string; threadId: string; version: number }) {
   const [messages, setMessages] = useState<GmailMessage[] | "failed" | null>(null);
   useEffect(() => {
@@ -88,7 +88,7 @@ function MailReader({ accountId, threadId, version }: { accountId: string; threa
   );
 }
 
-function MailRow({ thread, showAccount }: { thread: GmailThread; showAccount: boolean }) {
+function MailRow({ thread, showAccount, version }: { thread: GmailThread; showAccount: boolean; version: number }) {
   const who = sender(thread);
   const [open, setOpen] = useState(false);
   return (
@@ -130,7 +130,7 @@ function MailRow({ thread, showAccount }: { thread: GmailThread; showAccount: bo
           <ExternalLink aria-hidden className="size-3.5" />
         </button>
       </div>
-      {open && <MailReader accountId={thread.accountId} threadId={thread.threadId} version={thread.dateMs} />}
+      {open && <MailReader accountId={thread.accountId} threadId={thread.threadId} version={version} />}
     </li>
   );
 }
@@ -143,7 +143,7 @@ function MailRow({ thread, showAccount }: { thread: GmailThread; showAccount: bo
 export function GmailPage() {
   const { setActiveView } = useWorkspace();
   const { ready, needsReconnect, loaded, accounts } = useGoogleReady("gmail");
-  const { data: inbox } = useGmailInbox();
+  const { data: inbox, dataUpdatedAt } = useGmailInbox();
   const sync = useGmailSync(ready);
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -236,7 +236,7 @@ export function GmailPage() {
               ) : (
                 <ul aria-label="Unread threads" className="divide-y divide-border/70">
                   {shown.map((t) => (
-                    <MailRow key={`${t.accountId}:${t.threadId}`} thread={t} showAccount={showAccount} />
+                    <MailRow key={`${t.accountId}:${t.threadId}`} thread={t} showAccount={showAccount} version={dataUpdatedAt} />
                   ))}
                 </ul>
               )}
