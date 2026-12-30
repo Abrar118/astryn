@@ -1,8 +1,5 @@
 //! Content-free Web Push delivery signed with a P-256 VAPID key.
 
-// Used by the phone server added in the next step.
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;

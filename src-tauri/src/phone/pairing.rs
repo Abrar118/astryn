@@ -1,8 +1,5 @@
 //! One-time 8-digit pairing codes for linking a phone.
 
-// Used by the phone server added in the next step.
-#![allow(dead_code)]
-
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 

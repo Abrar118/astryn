@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::SqlitePool;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use time::OffsetDateTime;
 use tokio::sync::watch;
 
@@ -31,6 +31,7 @@ use crate::commands::assistant::{
     complete_assistant_reminder_logic, label_attention_logic, list_assistant_approvals_logic,
     ApprovalView, AssistantStatus,
 };
+use crate::commands::phone::PHONE_CHANGED_EVENT;
 use crate::commands::{AppState, CmdError};
 use crate::google::calendar;
 
@@ -117,6 +118,7 @@ pub trait Backend: Send + Sync + 'static {
         &self,
     ) -> BoxFuture<'static, Result<Vec<assistant_store::ReminderRow>, CmdError>>;
     fn complete_reminder(&self, id: i64) -> BoxFuture<'static, Result<bool, CmdError>>;
+    fn phones_changed(&self) {}
 }
 
 pub struct TauriBackend {
@@ -238,6 +240,10 @@ impl Backend for TauriBackend {
             let state = app.state::<AppState>();
             complete_assistant_reminder_logic(&state, id).await
         })
+    }
+
+    fn phones_changed(&self) {
+        let _ = self.app.emit(PHONE_CHANGED_EVENT, ());
     }
 }
 
@@ -468,6 +474,7 @@ async fn post_pair(State(ctx): State<Arc<PhoneCtx>>, req: Request) -> Response {
     {
         return guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error.");
     }
+    ctx.backend.phones_changed();
     let Ok(cookie) = HeaderValue::from_str(&session_cookie_header(&token)) else {
         return guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error.");
     };
@@ -728,6 +735,7 @@ async fn post_logout(
         return guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error.");
     }
     ctx.events.end_session(session_id);
+    ctx.backend.phones_changed();
     let mut resp = ok_empty();
     resp.headers_mut().insert(
         header::SET_COOKIE,

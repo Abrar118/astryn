@@ -1,8 +1,5 @@
 //! Storage for paired phone sessions and push endpoints.
 
-// Used by the phone server added in the next step.
-#![allow(dead_code)]
-
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use serde::Serialize;

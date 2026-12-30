@@ -181,7 +181,12 @@ pub async fn remove_module_data_logic(
                 .map_err(db_err)?;
             crate::assistant::store::wipe(pool).await.map_err(db_err)?;
             crate::phone::store::wipe(pool).await.map_err(db_err)?;
-            keychain(&store, |s| s.delete(LLM_API_KEY_ACCOUNT)).await?;
+            keychain(&store, |s| {
+                [LLM_API_KEY_ACCOUNT, crate::phone::push::KEY_ACCOUNT]
+                    .iter()
+                    .try_for_each(|a| s.delete(a))
+            })
+            .await?;
         }
         ModuleId::Teams => {
             db::teams::remove_all_teams_data(pool)
@@ -431,6 +436,7 @@ pub async fn remove_module_data(
     }
     if id == ModuleId::Llm && disabled {
         crate::assistant::engine::shut_down(&state).await;
+        state.phone.stop().await;
     }
     remove_module_data_locked(&state.pool, state.secret_store.clone(), &state.modules, id).await?;
     if id == ModuleId::Whatsapp {
@@ -853,6 +859,9 @@ mod tests {
         let (_d, pool) = pool().await;
         let store = std::sync::Arc::new(FakeSecretStore::default());
         store.set("llm_api_key", "x").unwrap();
+        store
+            .set(crate::phone::push::KEY_ACCOUNT, "vapid-key")
+            .unwrap();
         db::save_setting(&pool, "llm_base_url", "u").await.unwrap();
         db::save_setting(&pool, "llm_model", "m").await.unwrap();
         let now = "2026-12-30T09:00:00Z";
@@ -899,6 +908,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(store.get("llm_api_key").unwrap(), None);
+        assert_eq!(store.get(crate::phone::push::KEY_ACCOUNT).unwrap(), None);
         assert_eq!(db::load_setting(&pool, "llm_base_url").await.unwrap(), None);
         assert_eq!(db::load_setting(&pool, "llm_model").await.unwrap(), None);
         for table in [

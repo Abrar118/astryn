@@ -163,10 +163,6 @@ impl Events {
         let _ = self.tx.send(event);
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<PhoneEvent> {
-        self.tx.subscribe()
-    }
-
     pub fn end_session(&self, session_id: i64) {
         let _ = self.gone.send(SessionGone::One(session_id));
     }
@@ -212,6 +208,7 @@ impl Events {
             })
     }
 
+    #[cfg(test)]
     pub fn is_chat_busy(&self) -> bool {
         self.chat_busy.load(Ordering::SeqCst)
     }

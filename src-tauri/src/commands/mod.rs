@@ -39,6 +39,7 @@ pub mod local_llm;
 pub mod local_tasks;
 pub mod mcp;
 pub mod modules;
+pub mod phone;
 pub mod reports;
 pub mod slack;
 pub mod teams;
