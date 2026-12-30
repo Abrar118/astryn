@@ -1341,7 +1341,9 @@ mod tests {
                 category: "primary".into(),
                 important: false,
                 starred: false,
-                unread_inbox: true,
+                unread: true,
+                in_inbox: true,
+                ..Default::default()
             }],
             Some("h1"),
             "now",
@@ -1480,7 +1482,9 @@ mod tests {
                     category: "primary".into(),
                     important: false,
                     starred: false,
-                    unread_inbox: true,
+                    unread: true,
+                    in_inbox: true,
+                    ..Default::default()
                 }],
                 Some("h"),
                 "n",

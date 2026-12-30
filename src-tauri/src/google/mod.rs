@@ -22,6 +22,7 @@ pub mod chat;
 pub mod client;
 pub mod drive;
 pub mod gmail;
+pub mod gmail_body;
 pub mod oauth;
 pub mod scopes;
 pub mod tasks;

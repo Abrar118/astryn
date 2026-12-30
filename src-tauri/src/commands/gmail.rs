@@ -1,15 +1,17 @@
-//! Gmail unread inbox (read-only): per-account metadata of unread inbox mail,
-//! grouped into threads for the Inbox. Sync runs account by account (incremental
-//! through the History API with a full re-read when the history id expires);
-//! one account failing never stops or wipes the others.
+//! Gmail (read-only): each account's last 30 days of inbox and sent mail with
+//! its text, the unread inbox threads for the Inbox, one thread's text and the
+//! unanswered threads. Sync runs account by account (incremental through the
+//! History API with a full re-read when the history id expires); one account
+//! failing never stops or wipes the others.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use futures_util::stream::{self, StreamExt, TryStreamExt};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
 use tauri::State;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use super::google::{map_google_err, AccountSyncResult};
 use super::{AppState, CmdError};
@@ -37,12 +39,32 @@ pub struct GmailSyncSummary {
     pub accounts: Vec<AccountSyncResult>,
 }
 
+/// One cached message of a thread (`GmailMessage` in TS).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailMessage {
+    pub id: String,
+    pub from_name: Option<String>,
+    pub from_addr: Option<String>,
+    pub to_addrs: Vec<String>,
+    pub cc_addrs: Vec<String>,
+    pub subject: String,
+    pub snippet: String,
+    pub date_ms: i64,
+    pub body_text: Option<String>,
+    pub unread: bool,
+    pub sent: bool,
+}
+
+/// Messages read at once.
+const PARALLEL_READS: usize = 4;
+
 /// The Gmail reads one sync makes for one account. A trait so tests can script the answers.
 #[allow(async_fn_in_trait)]
 pub trait MailApi {
     async fn profile(&self) -> Result<Value, GoogleError>;
-    /// Ids of unread inbox messages, newest first, at most `MAX_UNREAD`.
-    async fn unread_ids(&self) -> Result<Vec<String>, GoogleError>;
+    /// Ids of recent inbox and sent messages, newest first, at most `MAX_MESSAGES`.
+    async fn recent_ids(&self) -> Result<Vec<String>, GoogleError>;
     /// History records after `start` and the mailbox's current history id.
     /// `Gone` when the walk was cut short (a full re-read is needed).
     async fn history(&self, start: &str) -> Result<(Vec<Value>, Option<String>), GoogleError>;
@@ -54,8 +76,8 @@ impl MailApi for GoogleAccountHandle {
         self.get_json(&gmail::profile_url()).await
     }
 
-    async fn unread_ids(&self) -> Result<Vec<String>, GoogleError> {
-        let pages = gmail::MAX_UNREAD / gmail::LIST_PAGE;
+    async fn recent_ids(&self) -> Result<Vec<String>, GoogleError> {
+        let pages = gmail::MAX_MESSAGES / gmail::LIST_PAGE;
         let paged = paginate("messages", pages, |t| async move {
             self.get_json(&gmail::list_url(t.as_deref())).await
         })
@@ -64,7 +86,7 @@ impl MailApi for GoogleAccountHandle {
             .items
             .iter()
             .filter_map(|m| m.get("id").and_then(|i| i.as_str()))
-            .take(gmail::MAX_UNREAD)
+            .take(gmail::MAX_MESSAGES)
             .map(str::to_string)
             .collect())
     }
@@ -105,13 +127,36 @@ fn skippable(e: &GoogleError) -> bool {
     )
 }
 
-/// Read one message's metadata. `Ok(None)` when it is gone or unreadable.
+/// Read one message. `Ok(None)` when it is gone or unreadable.
 async fn read_one<A: MailApi>(api: &A, id: &str) -> Result<Option<ParsedMail>, CmdError> {
     match api.message(id).await {
         Ok(v) => Ok(gmail::parse_message(&v)),
         Err(e) if skippable(&e) => Ok(None),
         Err(e) => Err(map_google_err(e)),
     }
+}
+
+/// Read `ids`, a few at a time and in order. Stops once the generation changed.
+async fn read_many<A: MailApi>(
+    api: &A,
+    ids: Vec<String>,
+    generation: &AtomicU64,
+    gen0: u64,
+) -> Result<Vec<(String, Option<ParsedMail>)>, CmdError> {
+    stream::iter(ids.into_iter().map(|id| async move {
+        if generation.load(Ordering::SeqCst) != gen0 {
+            return Err(CmdError::WorkspaceChanged);
+        }
+        let mail = read_one(api, &id).await?;
+        Ok((id, mail))
+    }))
+    .buffered(PARALLEL_READS)
+    .try_collect()
+    .await
+}
+
+fn epoch_ms(at: OffsetDateTime) -> i64 {
+    (at.unix_timestamp_nanos() / 1_000_000) as i64
 }
 
 /// Bring one account's Gmail cache up to date. Returns `Ok(incremental)`.
@@ -127,6 +172,7 @@ pub async fn sync_account_logic<A: MailApi>(
     let gen0 = generation.load(Ordering::SeqCst);
     let db_err = |_| CmdError::Internal;
     let now_s = format_instant(now);
+    let cutoff = epoch_ms(now - Duration::days(gmail::SYNC_DAYS));
 
     let start = gdb::load_sync_value(pool, account_id, mdb::HISTORY_ID_KEY)
         .await
@@ -138,9 +184,9 @@ pub async fn sync_account_logic<A: MailApi>(
                 if ids.len() <= gmail::MAX_CHANGED {
                     let mut upserts = Vec::new();
                     let mut deletes = Vec::new();
-                    for id in ids {
-                        match read_one(api, &id).await? {
-                            Some(m) if m.unread_inbox => upserts.push(m),
+                    for (id, mail) in read_many(api, ids, generation, gen0).await? {
+                        match mail {
+                            Some(m) if m.keeps(cutoff) => upserts.push(m),
                             _ => deletes.push(id),
                         }
                     }
@@ -148,9 +194,17 @@ pub async fn sync_account_logic<A: MailApi>(
                         return Err(CmdError::WorkspaceChanged);
                     }
                     let history_id = latest.unwrap_or(start);
-                    mdb::apply_changes(pool, account_id, &upserts, &deletes, &history_id, &now_s)
-                        .await
-                        .map_err(db_err)?;
+                    mdb::apply_changes(
+                        pool,
+                        account_id,
+                        &upserts,
+                        &deletes,
+                        cutoff,
+                        &history_id,
+                        &now_s,
+                    )
+                    .await
+                    .map_err(db_err)?;
                     return Ok(true);
                 }
             }
@@ -167,15 +221,12 @@ pub async fn sync_account_logic<A: MailApi>(
         .get("historyId")
         .and_then(|h| h.as_str())
         .map(str::to_string);
-    let ids = api.unread_ids().await.map_err(map_google_err)?;
-    let mut mails = Vec::new();
-    for id in ids {
-        if let Some(m) = read_one(api, &id).await? {
-            if m.unread_inbox {
-                mails.push(m);
-            }
-        }
-    }
+    let ids = api.recent_ids().await.map_err(map_google_err)?;
+    let mails: Vec<ParsedMail> = read_many(api, ids, generation, gen0)
+        .await?
+        .into_iter()
+        .filter_map(|(_, mail)| mail.filter(|m| m.keeps(cutoff)))
+        .collect();
     if generation.load(Ordering::SeqCst) != gen0 {
         return Err(CmdError::WorkspaceChanged);
     }
@@ -241,6 +292,51 @@ pub async fn inbox_logic(pool: &SqlitePool) -> Result<GmailInbox, CmdError> {
     })
 }
 
+pub async fn thread_logic(
+    pool: &SqlitePool,
+    account_id: &str,
+    thread_id: &str,
+) -> Result<Vec<MailMessage>, CmdError> {
+    if !valid_account_id(account_id) || !gmail::valid_id(thread_id) {
+        return Err(CmdError::InvalidInput);
+    }
+    let mails = mdb::load_thread(pool, account_id, thread_id)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    let list = |s: String| {
+        s.split(',')
+            .filter(|a| !a.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    Ok(mails
+        .into_iter()
+        .map(|m| MailMessage {
+            id: m.id,
+            from_name: m.from_name,
+            from_addr: m.from_addr,
+            to_addrs: list(m.to_addrs),
+            cc_addrs: list(m.cc_addrs),
+            subject: m.subject,
+            snippet: m.snippet,
+            date_ms: m.date_ms,
+            body_text: m.body_text,
+            unread: m.unread,
+            sent: m.sent,
+        })
+        .collect())
+}
+
+pub async fn unanswered_logic(
+    pool: &SqlitePool,
+    now: OffsetDateTime,
+) -> Result<Vec<MailThread>, CmdError> {
+    let mails = mdb::list_cached(pool)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(gmail::unanswered_threads(mails, epoch_ms(now)))
+}
+
 pub async fn open_link_logic(
     pool: &SqlitePool,
     account_id: &str,
@@ -278,6 +374,24 @@ pub async fn list_gmail_inbox(state: State<'_, AppState>) -> Result<GmailInbox, 
     inbox_logic(&state.pool).await
 }
 
+/// The cached messages of one thread, oldest first, with their plain text.
+#[tauri::command]
+pub async fn get_gmail_thread(
+    state: State<'_, AppState>,
+    account_id: String,
+    thread_id: String,
+) -> Result<Vec<MailMessage>, CmdError> {
+    state.require(crate::modules::ModuleId::Gmail)?;
+    thread_logic(&state.pool, &account_id, &thread_id).await
+}
+
+/// Threads sent to the owner that are still waiting for an answer.
+#[tauri::command]
+pub async fn list_unanswered_mail(state: State<'_, AppState>) -> Result<Vec<MailThread>, CmdError> {
+    state.require(crate::modules::ModuleId::Gmail)?;
+    unanswered_logic(&state.pool, OffsetDateTime::now_utc()).await
+}
+
 /// The https Gmail link for a thread, opened under the owning account via `authuser=<email>`.
 #[tauri::command]
 pub async fn gmail_open_link(
@@ -293,8 +407,8 @@ impl MailApi for std::sync::Arc<GoogleAccountHandle> {
     async fn profile(&self) -> Result<Value, GoogleError> {
         (**self).profile().await
     }
-    async fn unread_ids(&self) -> Result<Vec<String>, GoogleError> {
-        (**self).unread_ids().await
+    async fn recent_ids(&self) -> Result<Vec<String>, GoogleError> {
+        (**self).recent_ids().await
     }
     async fn history(&self, start: &str) -> Result<(Vec<Value>, Option<String>), GoogleError> {
         (**self).history(start).await
@@ -333,11 +447,16 @@ mod tests {
         crate::google::calendar::parse_instant("2026-12-12T00:00:00Z").unwrap()
     }
 
+    /// `internalDate` for a message received `offset` ms into two days ago.
+    fn at(offset: &str) -> String {
+        (epoch_ms(now() - Duration::days(2)) + offset.parse::<i64>().unwrap()).to_string()
+    }
+
     #[derive(Clone, Default)]
     struct Fake {
         fail_profile: Option<GoogleError>,
         history_id: &'static str,
-        unread: Vec<String>,
+        recent: Vec<String>,
         messages: HashMap<String, Result<Value, GoogleError>>,
         history: Option<Result<(Vec<Value>, Option<String>), GoogleError>>,
         calls: Arc<Mutex<Vec<String>>>,
@@ -352,8 +471,8 @@ mod tests {
             }
             Ok(json!({"historyId": self.history_id}))
         }
-        async fn unread_ids(&self) -> Result<Vec<String>, GoogleError> {
-            Ok(self.unread.clone())
+        async fn recent_ids(&self) -> Result<Vec<String>, GoogleError> {
+            Ok(self.recent.clone())
         }
         async fn history(&self, start: &str) -> Result<(Vec<Value>, Option<String>), GoogleError> {
             self.calls.lock().unwrap().push(format!("history:{start}"));
@@ -373,7 +492,7 @@ mod tests {
     fn mail(id: &str, thread: &str, labels: &[&str], date: &str) -> Value {
         json!({
             "id": id, "threadId": thread, "labelIds": labels, "snippet": "s",
-            "internalDate": date,
+            "internalDate": at(date),
             "payload": {"headers": [
                 {"name": "From", "value": "Ada <ada@x.example>"},
                 {"name": "Subject", "value": format!("subject {id}")}
@@ -384,7 +503,7 @@ mod tests {
     fn first_sync_fake() -> Fake {
         let mut f = Fake {
             history_id: "100",
-            unread: vec!["a1".into(), "b2".into(), "c3".into(), "gone".into()],
+            recent: vec!["a1".into(), "b2".into(), "c3".into(), "gone".into()],
             ..Default::default()
         };
         f.messages.insert(
@@ -453,14 +572,14 @@ mod tests {
         let make = |subj: &str| {
             let mut f = Fake {
                 history_id: "100",
-                unread: vec!["m1".into()],
+                recent: vec!["m1".into()],
                 ..Default::default()
             };
             f.messages.insert(
                 "m1".into(),
                 Ok(json!({
                     "id": "m1", "threadId": "t1", "labelIds": ["INBOX", "UNREAD"], "snippet": "s",
-                    "internalDate": "500",
+                    "internalDate": at("500"),
                     "payload": {"headers": [
                         {"name": "From", "value": "Ada <ada@x.example>"},
                         {"name": "Subject", "value": subj}
@@ -617,6 +736,166 @@ mod tests {
             fake.calls.lock().unwrap().as_slice(),
             ["history:100", "profile"]
         );
+    }
+
+    /// A message with a chosen age, sender, recipient and text.
+    fn letter(id: &str, labels: &[&str], days_old: i64, from: &str, text: &str) -> Value {
+        json!({
+            "id": id, "threadId": "t1", "labelIds": labels, "snippet": "s",
+            "internalDate": epoch_ms(now() - Duration::days(days_old)).to_string(),
+            "payload": {
+                "mimeType": "text/plain",
+                "headers": [
+                    {"name": "From", "value": from},
+                    {"name": "To", "value": "me@corp.example"},
+                    {"name": "Subject", "value": "Plan"}
+                ],
+                "body": {"data": base64::Engine::encode(
+                    &base64::engine::general_purpose::URL_SAFE, text)}
+            }
+        })
+    }
+
+    /// An account with one unanswered thread holding `text`.
+    fn one_letter(text: &str) -> Fake {
+        let mut f = Fake {
+            history_id: "1",
+            recent: vec!["m1".into()],
+            ..Default::default()
+        };
+        f.messages.insert(
+            "m1".into(),
+            Ok(letter("m1", &["INBOX"], 2, "bob@x.example", text)),
+        );
+        f
+    }
+
+    #[tokio::test]
+    async fn text_is_cached_readable_and_kept_per_account() {
+        let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "a1", "me@corp.example").await;
+        seed_gmail_account(&pool, "a2", "me@corp.example").await;
+        sync_all_logic(&pool, &AtomicU64::new(0), now(), |aid| {
+            one_letter(if aid == "a1" {
+                "work text"
+            } else {
+                "home text"
+            })
+        })
+        .await
+        .unwrap();
+
+        // Read mail is cached but is not in the Inbox list.
+        assert!(inbox_logic(&pool).await.unwrap().threads.is_empty());
+        for (account, text) in [("a1", "work text"), ("a2", "home text")] {
+            let thread = thread_logic(&pool, account, "t1").await.unwrap();
+            assert_eq!(thread.len(), 1);
+            assert_eq!(thread[0].body_text.as_deref(), Some(text));
+            assert_eq!(thread[0].to_addrs, ["me@corp.example"]);
+        }
+        assert_eq!(unanswered_logic(&pool, now()).await.unwrap().len(), 2);
+
+        // Removing one account's data leaves the other's text.
+        mdb::wipe_gmail_cache_for_account(&pool, "a1")
+            .await
+            .unwrap();
+        assert!(thread_logic(&pool, "a1", "t1").await.unwrap().is_empty());
+        assert_eq!(thread_logic(&pool, "a2", "t1").await.unwrap().len(), 1);
+        let left = unanswered_logic(&pool, now()).await.unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].account_id, "a2");
+
+        assert!(matches!(
+            thread_logic(&pool, "a2", "../x").await,
+            Err(CmdError::InvalidInput)
+        ));
+        assert!(matches!(
+            thread_logic(&pool, "A/2", "t1").await,
+            Err(CmdError::InvalidInput)
+        ));
+    }
+
+    #[tokio::test]
+    async fn mail_outside_the_window_or_the_inbox_and_sent_is_pruned() {
+        let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "a1", "me@corp.example").await;
+        let mut fake = Fake {
+            history_id: "1",
+            recent: ["in", "old", "out", "bin"].map(String::from).to_vec(),
+            ..Default::default()
+        };
+        for (id, labels, days, from) in [
+            ("in", &["INBOX"][..], 2, "bob@x.example"),
+            ("old", &["INBOX"][..], 31, "bob@x.example"),
+            ("out", &["SENT"][..], 1, "me@corp.example"),
+            ("bin", &["SENT", "TRASH"][..], 1, "me@corp.example"),
+        ] {
+            fake.messages
+                .insert(id.into(), Ok(letter(id, labels, days, from, id)));
+        }
+        sync_account_logic(&pool, "a1", &AtomicU64::new(0), &fake, now())
+            .await
+            .unwrap();
+        let cached = |pool: SqlitePool| async move {
+            thread_logic(&pool, "a1", "t1")
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(cached(pool.clone()).await, ["in", "out"]);
+
+        // Archived mail leaves; 29 days later the sent one has aged out too.
+        let mut archive = Fake {
+            history: Some(Ok((
+                vec![json!({"labelsRemoved": [{"message": {"id": "in"}}]})],
+                Some("2".into()),
+            ))),
+            ..Default::default()
+        };
+        archive
+            .messages
+            .insert("in".into(), Ok(letter("in", &[], 2, "bob@x.example", "x")));
+        sync_account_logic(&pool, "a1", &AtomicU64::new(0), &archive, now())
+            .await
+            .unwrap();
+        assert_eq!(cached(pool.clone()).await, ["out"]);
+        let quiet = Fake {
+            history: Some(Ok((Vec::new(), Some("3".into())))),
+            ..Default::default()
+        };
+        sync_account_logic(
+            &pool,
+            "a1",
+            &AtomicU64::new(0),
+            &quiet,
+            now() + Duration::days(30),
+        )
+        .await
+        .unwrap();
+        assert!(cached(pool.clone()).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failed_read_keeps_the_cache() {
+        let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "a1", "me@corp.example").await;
+        sync_account_logic(&pool, "a1", &AtomicU64::new(0), &one_letter("kept"), now())
+            .await
+            .unwrap();
+        let mut fake = one_letter("new");
+        fake.recent = vec!["m1".into(), "m2".into()];
+        fake.messages
+            .insert("m2".into(), Err(GoogleError::RateLimited(None)));
+        assert!(
+            sync_account_logic(&pool, "a1", &AtomicU64::new(0), &fake, now())
+                .await
+                .is_err()
+        );
+        let thread = thread_logic(&pool, "a1", "t1").await.unwrap();
+        assert_eq!(thread.len(), 1);
+        assert_eq!(thread[0].body_text.as_deref(), Some("kept"));
     }
 
     #[tokio::test]

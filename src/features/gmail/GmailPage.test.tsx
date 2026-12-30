@@ -19,7 +19,8 @@ const gmailOpenLink = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/googleQueries", () => hooks);
 vi.mock("@/lib/tabs", () => ({ useWorkspace: () => ({ setActiveView }) }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
-vi.mock("@/lib/commands", () => ({ gmailOpenLink }));
+const getGmailThread = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/commands", () => ({ gmailOpenLink, getGmailThread }));
 
 import { GmailPage, mailTime } from "./GmailPage";
 
@@ -140,6 +141,37 @@ describe("GmailPage", () => {
       expect(openUrl).toHaveBeenCalledWith("https://mail.google.com/mail/?authuser=work%40corp.example#inbox/t1"),
     );
     expect(gmailOpenLink).toHaveBeenCalledWith("a1", "t1");
+  });
+
+  it("expands a row to its thread text, showing markup as literal text", async () => {
+    setup();
+    const markup = '<img src="x" onerror="alert(1)">\n<a href="https://evil.example">click</a>';
+    const message = { fromName: "Ada Lovelace", fromAddr: "ada@x.example", toAddrs: [], ccAddrs: [], subject: "Engine review", snippet: "", dateMs: Date.now(), unread: false };
+    getGmailThread.mockResolvedValue([
+      { ...message, id: "m1", bodyText: markup, sent: false },
+      { ...message, id: "m2", bodyText: "Done", sent: true },
+    ]);
+    const { container } = render(<GmailPage />);
+    expect(getGmailThread).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Expand Engine review/ }));
+    const body = await screen.findByText((_, el) => el?.tagName === "P" && el.textContent === markup);
+    expect(body.children).toHaveLength(0);
+    expect(container.querySelector("img, a")).toBeNull();
+    expect(screen.getByText("You")).toBeTruthy();
+    expect(getGmailThread).toHaveBeenCalledWith("a1", "t1");
+    expect(openUrl).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Collapse Engine review/ }));
+    expect(screen.queryByText("Done")).toBeNull();
+  });
+
+  it("says so when a thread cannot be read", async () => {
+    setup();
+    getGmailThread.mockRejectedValue("internal");
+    render(<GmailPage />);
+    fireEvent.click(screen.getByRole("button", { name: /^Expand Engine review/ }));
+    expect(await screen.findByText("Couldn't read this thread.")).toBeTruthy();
   });
 
   it("asks to sign in and deep-links to Settings when Google is not ready", () => {

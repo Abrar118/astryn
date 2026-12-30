@@ -561,6 +561,7 @@ mod tests {
         assert_eq!(events[0].title, "Standup");
 
         // Unread mail preserved under `default`.
+        apply_migration(&pool, "0081").await;
         let mails = gmail::list_mails(&pool).await.unwrap();
         assert_eq!(mails.len(), 1);
         assert_eq!(mails[0].account_id, "default");
@@ -590,6 +591,60 @@ mod tests {
                 .as_deref(),
             Some("https://docs.google.com/document/d/d1/edit?authuser=owner%40corp.example")
         );
+    }
+
+    #[tokio::test]
+    async fn gmail_text_migration_keeps_cached_mail_and_forces_a_full_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = SqliteConnectOptions::new()
+            .filename(dir.path().join("gmail_0080.db"))
+            .create_if_missing(true);
+        let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+        migrate_before(&pool, "0081").await;
+
+        for (id, email) in [("a1", "one@corp.example"), ("a2", "two@corp.example")] {
+            google::upsert_account(&pool, id, Some(email), &[], "t")
+                .await
+                .unwrap();
+            for (key, value) in [
+                (gmail::HISTORY_ID_KEY, "4242"),
+                (gmail::SYNCED_AT_KEY, "2026-12-29T10:00:00Z"),
+                (google::CALENDAR_SYNCED_AT_KEY, "2026-12-29T10:05:00Z"),
+            ] {
+                google::save_sync_value(&pool, id, key, value)
+                    .await
+                    .unwrap();
+            }
+            sqlx::query(
+                "INSERT INTO gmail_messages
+                   (account_id, id, thread_id, subject, snippet, date_ms, category)
+                 VALUES (?1, 'm1', 't1', 'Hello', 'snippet', 1700000000000, 'primary')",
+            )
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        apply_migration(&pool, "0081").await;
+
+        let mails = gmail::list_mails(&pool).await.unwrap();
+        assert_eq!(mails.len(), 2);
+        let thread = gmail::load_thread(&pool, "a1", "t1").await.unwrap();
+        assert_eq!(thread.len(), 1);
+        let m = &thread[0];
+        assert!(m.unread && m.in_inbox && !m.sent && !m.list_mail);
+        assert_eq!((m.to_addrs.as_str(), m.cc_addrs.as_str()), ("", ""));
+        assert_eq!((&m.body_text, &m.rfc_message_id), (&None, &None));
+        for id in ["a1", "a2"] {
+            let value = |key: &'static str| google::load_sync_value(&pool, id, key);
+            assert_eq!(value(gmail::HISTORY_ID_KEY).await.unwrap(), None);
+            assert!(value(gmail::SYNCED_AT_KEY).await.unwrap().is_some());
+            assert!(value(google::CALENDAR_SYNCED_AT_KEY)
+                .await
+                .unwrap()
+                .is_some());
+        }
     }
 
     #[tokio::test]

@@ -1,5 +1,6 @@
-//! Gmail unread-inbox cache: per-account message metadata plus each account's
-//! incremental-sync history id and synced-at time in `google_account_sync`.
+//! Gmail cache: per-account recent inbox and sent messages with their text, plus
+//! each account's incremental-sync history id and synced-at time in
+//! `google_account_sync`.
 
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
@@ -17,14 +18,19 @@ async fn upsert_mail(
     sqlx::query(
         "INSERT INTO gmail_messages
            (account_id, id, thread_id, from_name, from_addr, subject, snippet, date_ms, category,
-            important, starred)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+            important, starred, unread, in_inbox, sent, to_addrs, cc_addrs, list_mail,
+            rfc_message_id, body_text)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
          ON CONFLICT(account_id, id) DO UPDATE SET
            thread_id = excluded.thread_id, from_name = excluded.from_name,
            from_addr = excluded.from_addr, subject = excluded.subject,
            snippet = excluded.snippet, date_ms = excluded.date_ms,
            category = excluded.category, important = excluded.important,
-           starred = excluded.starred",
+           starred = excluded.starred, unread = excluded.unread,
+           in_inbox = excluded.in_inbox, sent = excluded.sent,
+           to_addrs = excluded.to_addrs, cc_addrs = excluded.cc_addrs,
+           list_mail = excluded.list_mail, rfc_message_id = excluded.rfc_message_id,
+           body_text = excluded.body_text",
     )
     .bind(account_id)
     .bind(&m.id)
@@ -37,6 +43,14 @@ async fn upsert_mail(
     .bind(&m.category)
     .bind(m.important)
     .bind(m.starred)
+    .bind(m.unread)
+    .bind(m.in_inbox)
+    .bind(m.sent)
+    .bind(&m.to_addrs)
+    .bind(&m.cc_addrs)
+    .bind(m.list_mail)
+    .bind(&m.rfc_message_id)
+    .bind(&m.body_text)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -73,12 +87,14 @@ pub async fn replace_all(
     tx.commit().await
 }
 
-/// After an incremental read for `account_id`: apply the changes and advance its history id.
+/// After an incremental read for `account_id`: apply the changes, drop messages
+/// older than `cutoff_ms` and advance its history id.
 pub async fn apply_changes(
     pool: &SqlitePool,
     account_id: &str,
     upserts: &[ParsedMail],
     deletes: &[String],
+    cutoff_ms: i64,
     history_id: &str,
     synced_at: &str,
 ) -> Result<(), sqlx::Error> {
@@ -93,6 +109,11 @@ pub async fn apply_changes(
     for m in upserts {
         upsert_mail(&mut tx, account_id, m).await?;
     }
+    sqlx::query("DELETE FROM gmail_messages WHERE account_id = ?1 AND date_ms < ?2")
+        .bind(account_id)
+        .bind(cutoff_ms)
+        .execute(&mut *tx)
+        .await?;
     save_sync_value_tx(&mut tx, account_id, HISTORY_ID_KEY, history_id).await?;
     save_sync_value_tx(&mut tx, account_id, SYNCED_AT_KEY, synced_at).await?;
     tx.commit().await
@@ -145,6 +166,14 @@ struct MailRow {
     category: String,
     important: bool,
     starred: bool,
+    unread: bool,
+    in_inbox: bool,
+    sent: bool,
+    to_addrs: String,
+    cc_addrs: String,
+    list_mail: bool,
+    rfc_message_id: Option<String>,
+    body_text: Option<String>,
 }
 
 fn into_account_mail(r: MailRow) -> AccountMail {
@@ -162,23 +191,69 @@ fn into_account_mail(r: MailRow) -> AccountMail {
             category: r.category,
             important: r.important,
             starred: r.starred,
-            unread_inbox: true,
+            unread: r.unread,
+            in_inbox: r.in_inbox,
+            sent: r.sent,
+            to_addrs: r.to_addrs,
+            cc_addrs: r.cc_addrs,
+            list_mail: r.list_mail,
+            rfc_message_id: r.rfc_message_id,
+            body_text: r.body_text,
         },
     }
 }
 
-pub async fn list_mails(pool: &SqlitePool) -> Result<Vec<AccountMail>, sqlx::Error> {
-    let rows: Vec<MailRow> = sqlx::query_as(
+/// `body` is the expression read as `body_text`: only the reader needs the text.
+fn select_sql(body: &str, tail: &str) -> String {
+    format!(
         "SELECT m.account_id, NULLIF(a.email, '') AS account_email,
                 m.id, m.thread_id, m.from_name, m.from_addr, m.subject, m.snippet, m.date_ms,
-                m.category, m.important, m.starred
+                m.category, m.important, m.starred, m.unread, m.in_inbox, m.sent,
+                m.to_addrs, m.cc_addrs, m.list_mail, m.rfc_message_id, {body} AS body_text
          FROM gmail_messages m
          LEFT JOIN google_accounts a ON a.id = m.account_id
-         ORDER BY m.date_ms DESC, m.account_id, m.id",
+         {tail}"
     )
-    .fetch_all(pool)
-    .await?;
+}
+
+async fn fetch_mails(pool: &SqlitePool, filter: &str) -> Result<Vec<AccountMail>, sqlx::Error> {
+    let sql = select_sql(
+        "NULL",
+        &format!("{filter} ORDER BY m.date_ms DESC, m.account_id, m.id"),
+    );
+    let rows: Vec<MailRow> = sqlx::query_as(&sql).fetch_all(pool).await?;
     Ok(rows.into_iter().map(into_account_mail).collect())
+}
+
+/// Unread inbox messages (what the Inbox screen shows), without their text.
+pub async fn list_mails(pool: &SqlitePool) -> Result<Vec<AccountMail>, sqlx::Error> {
+    fetch_mails(pool, "WHERE m.unread = 1 AND m.in_inbox = 1").await
+}
+
+/// Every cached message, without its text.
+pub async fn list_cached(pool: &SqlitePool) -> Result<Vec<AccountMail>, sqlx::Error> {
+    fetch_mails(pool, "").await
+}
+
+/// One account's cached messages of a thread with their text, oldest first.
+pub async fn load_thread(
+    pool: &SqlitePool,
+    account_id: &str,
+    thread_id: &str,
+) -> Result<Vec<ParsedMail>, sqlx::Error> {
+    let sql = select_sql(
+        "m.body_text",
+        "WHERE m.account_id = ?1 AND m.thread_id = ?2 ORDER BY m.date_ms, m.id",
+    );
+    let rows: Vec<MailRow> = sqlx::query_as(&sql)
+        .bind(account_id)
+        .bind(thread_id)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| into_account_mail(r).mail)
+        .collect())
 }
 
 #[cfg(test)]
@@ -206,7 +281,9 @@ mod tests {
             category: "updates".into(),
             important: true,
             starred: false,
-            unread_inbox: true,
+            unread: true,
+            in_inbox: true,
+            ..Default::default()
         }
     }
 
@@ -260,6 +337,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_inbox_query_hides_read_and_sent_mail_and_old_mail_is_pruned() {
+        let (_d, pool) = pool().await;
+        upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
+        let mut read = mail("read", "t1", 200);
+        read.unread = false;
+        read.body_text = Some("the text".into());
+        let mut sent = mail("sent", "t1", 300);
+        (sent.in_inbox, sent.sent) = (false, true);
+        sent.to_addrs = "ada@x.example".into();
+        replace_all(
+            &pool,
+            "a1",
+            &[mail("new", "t1", 100), read.clone(), sent],
+            Some("1"),
+            "n",
+        )
+        .await
+        .unwrap();
+
+        let ids = |mails: Vec<AccountMail>| {
+            mails
+                .into_iter()
+                .map(|m| (m.mail.id, m.mail.body_text))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(list_mails(&pool).await.unwrap()),
+            [("new".into(), None)]
+        );
+        assert_eq!(list_cached(&pool).await.unwrap().len(), 3);
+        let thread = load_thread(&pool, "a1", "t1").await.unwrap();
+        assert_eq!(
+            thread.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["new", "read", "sent"]
+        );
+        assert_eq!(thread[1], read);
+        assert!(load_thread(&pool, "a2", "t1").await.unwrap().is_empty());
+
+        apply_changes(&pool, "a1", &[], &[], 200, "2", "n")
+            .await
+            .unwrap();
+        assert_eq!(list_cached(&pool).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
     async fn migration_replace_apply_and_wipe_on_a_temp_db() {
         let (_d, pool) = pool().await;
         upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
@@ -291,7 +415,7 @@ mod tests {
 
         let mut renamed = mail("a", "t1", 5);
         renamed.subject = "New".into();
-        apply_changes(&pool, "a1", &[renamed], &["b".to_string()], "120", "n2")
+        apply_changes(&pool, "a1", &[renamed], &["b".to_string()], 0, "120", "n2")
             .await
             .unwrap();
         let rows = list_mails(&pool).await.unwrap();
