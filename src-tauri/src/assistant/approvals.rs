@@ -5,8 +5,9 @@
 
 use std::fmt::Write;
 use std::future::Future;
+use std::sync::atomic::AtomicU64;
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter, Manager};
@@ -16,8 +17,9 @@ use time::{Date, Duration, OffsetDateTime, UtcOffset};
 use super::store::{self, ApprovalRow};
 use super::{engine, tools};
 use crate::commands::AppState;
-use crate::db::google as google_db;
+use crate::db::{google as google_db, jira as jdb};
 use crate::google::{calendar, scopes, GoogleError};
+use crate::jira::{self, adf, JiraError, JiraRequest};
 use crate::mcp;
 use crate::mcp::tools::Gate;
 use crate::modules::ModuleId;
@@ -41,6 +43,15 @@ pub(crate) const CALENDAR_UNSELECTED_MSG: &str = "That calendar is not selected 
 pub(crate) const CALENDAR_READONLY_MSG: &str = "That calendar is read-only.";
 pub(crate) const MAY_HAVE_BEEN_CREATED_MSG: &str =
     "May have been created. Check your calendar before asking again.";
+pub(crate) const JIRA_BAD_REQUEST_MSG: &str =
+    "Jira rejected the request: required fields may be missing.";
+pub(crate) const JIRA_FORBIDDEN_MSG: &str = "You don't have permission for this in Jira.";
+pub(crate) const JIRA_NOT_FOUND_MSG: &str = "That Jira ticket was not found.";
+pub(crate) const JIRA_UNREACHABLE_MSG: &str = "Could not reach Jira.";
+pub(crate) const JIRA_MAY_HAVE_BEEN_SENT_MSG: &str = "May have been sent. Check the ticket.";
+pub(crate) const JIRA_TICKET_CHANGED_MSG: &str = "The ticket changed. Ask again.";
+pub(crate) const JIRA_UNKNOWN_KEY_MSG: &str = "No synced Jira ticket has that key.";
+pub(crate) const JIRA_NOT_CONNECTED_MSG: &str = "Jira is not connected.";
 const MEMORY_FULL_MSG: &str = "Memory is full (50 items). Remove one in Settings first.";
 
 /// Hex SHA-256 of `kind`, `"\n"`, and `payload`.
@@ -347,6 +358,16 @@ pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
         )),
         "propose_memory" => Ok(format!("Remember: \"{}\"", req_str(obj, "text")?)),
         "create_calendar_event" => summarize_create_calendar_event(obj),
+        "add_jira_comment" => Ok(format!(
+            "Comment on Jira {}: \"{}\"",
+            req_str(obj, "key")?.to_ascii_uppercase(),
+            req_str(obj, "text")?
+        )),
+        "move_jira_issue" => Ok(format!(
+            "Move Jira {} to \"{}\"",
+            req_str(obj, "key")?.to_ascii_uppercase(),
+            req_str(obj, "toStatus")?
+        )),
         _ => Err(format!("Cannot summarize action \"{kind}\".")),
     }
 }
@@ -521,6 +542,14 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
         tools::validate_create_calendar_event(args, now)?;
         return Ok(());
     }
+    if kind == "add_jira_comment" {
+        tools::validate_jira_comment(args)?;
+        return Ok(());
+    }
+    if kind == "move_jira_issue" {
+        tools::validate_move_jira_issue(args)?;
+        return Ok(());
+    }
     let tool = mcp::tools::TOOLS
         .iter()
         .find(|t| t.name == kind)
@@ -572,6 +601,19 @@ async fn target_name(
         .fetch_optional(pool)
         .await;
     }
+    if matches!(kind, "add_jira_comment" | "move_jira_issue") {
+        let Some(key) = args.get("key").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let Some(ticket) = jdb::cached_ticket_for_key(pool, key.trim()).await? else {
+            return Ok(None);
+        };
+        return Ok(Some(match (kind, ticket.state_name.as_deref()) {
+            ("move_jira_issue", Some(status)) => format!("{}, currently {status}", ticket.title),
+            (_, Some(status)) => format!("{}, status {status}", ticket.title),
+            (_, None) => ticket.title,
+        }));
+    }
     let (field, sql) = match kind {
         "create_local_task" => (
             "listId",
@@ -615,6 +657,23 @@ pub async fn propose(
     } else {
         None
     };
+    match kind {
+        "add_jira_comment" => {
+            let (key, _) = tools::validate_jira_comment(args)?;
+            jdb::cached_ticket_for_key(pool, &key)
+                .await
+                .map_err(|_| "Internal error.".to_string())?
+                .ok_or_else(|| JIRA_UNKNOWN_KEY_MSG.to_string())?;
+        }
+        "move_jira_issue" => {
+            let mv = tools::validate_move_jira_issue(args)?;
+            jdb::cached_ticket_for_key(pool, &mv.key)
+                .await
+                .map_err(|_| "Internal error.".to_string())?
+                .ok_or_else(|| JIRA_UNKNOWN_KEY_MSG.to_string())?;
+        }
+        _ => {}
+    }
     let mut summary = summarize(kind, args)?;
     if let Some(name) = target_name(pool, kind, args)
         .await
@@ -774,6 +833,120 @@ where
     }
 }
 
+pub(crate) fn map_jira_get_err(e: JiraError) -> String {
+    match e {
+        JiraError::BadRequest => JIRA_BAD_REQUEST_MSG.to_string(),
+        JiraError::Forbidden => JIRA_FORBIDDEN_MSG.to_string(),
+        JiraError::NotFound => JIRA_NOT_FOUND_MSG.to_string(),
+        JiraError::Auth => crate::commands::CmdError::JiraAuth.to_string(),
+        JiraError::RateLimited(_) => crate::commands::CmdError::RateLimited.to_string(),
+        JiraError::Network | JiraError::Server => JIRA_UNREACHABLE_MSG.to_string(),
+        JiraError::Api | JiraError::Malformed => crate::commands::CmdError::JiraApi.to_string(),
+    }
+}
+
+pub(crate) fn map_jira_post_err(e: JiraError) -> String {
+    match e {
+        JiraError::BadRequest => JIRA_BAD_REQUEST_MSG.to_string(),
+        JiraError::Forbidden => JIRA_FORBIDDEN_MSG.to_string(),
+        JiraError::NotFound => JIRA_NOT_FOUND_MSG.to_string(),
+        JiraError::Auth => crate::commands::CmdError::JiraAuth.to_string(),
+        JiraError::RateLimited(_) => crate::commands::CmdError::RateLimited.to_string(),
+        JiraError::Network | JiraError::Server | JiraError::Malformed => {
+            JIRA_MAY_HAVE_BEEN_SENT_MSG.to_string()
+        }
+        JiraError::Api => crate::commands::CmdError::JiraApi.to_string(),
+    }
+}
+
+pub(crate) async fn run_add_jira_comment<F, Fut>(
+    pool: &SqlitePool,
+    args: &Value,
+    jira_enabled: bool,
+    send: F,
+) -> Result<String, String>
+where
+    F: FnOnce(JiraRequest) -> Fut,
+    Fut: Future<Output = Result<Value, JiraError>>,
+{
+    if !jira_enabled {
+        return Err(MODULE_OFF_MSG.to_string());
+    }
+    let (key, text) = tools::validate_jira_comment(args)?;
+    jdb::cached_ticket_for_key(pool, &key)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .ok_or_else(|| JIRA_UNKNOWN_KEY_MSG.to_string())?;
+    let body = json!({ "body": adf::plain_text_to_adf(&text) });
+    send(JiraRequest::post(
+        format!("/rest/api/3/issue/{key}/comment"),
+        body,
+    ))
+    .await
+    .map_err(map_jira_post_err)?;
+    Ok(format!("Commented on Jira {key}."))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_move_jira_issue<F, Fut>(
+    pool: &SqlitePool,
+    site: &str,
+    generation: &AtomicU64,
+    rate_limited_until: &AtomicU64,
+    args: &Value,
+    jira_enabled: bool,
+    send: F,
+) -> Result<String, String>
+where
+    F: Fn(JiraRequest) -> Fut,
+    Fut: Future<Output = Result<Value, JiraError>>,
+{
+    if !jira_enabled {
+        return Err(MODULE_OFF_MSG.to_string());
+    }
+    let mv = tools::validate_move_jira_issue(args)?;
+    let ticket = jdb::cached_ticket_for_key(pool, &mv.key)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .ok_or_else(|| JIRA_UNKNOWN_KEY_MSG.to_string())?;
+    let raw_transitions = send(JiraRequest::get(format!(
+        "/rest/api/3/issue/{}/transitions",
+        mv.key
+    )))
+    .await
+    .map_err(map_jira_get_err)?;
+    let transitions =
+        jira::issues::parse_transitions(&raw_transitions).map_err(map_jira_get_err)?;
+    let still_valid = transitions
+        .iter()
+        .any(|t| t.id == mv.transition_id && t.to_status == mv.to_status);
+    if !still_valid {
+        return Err(JIRA_TICKET_CHANGED_MSG.to_string());
+    }
+    let body = json!({ "transition": { "id": mv.transition_id } });
+    send(JiraRequest::post(
+        format!("/rest/api/3/issue/{}/transitions", mv.key),
+        body,
+    ))
+    .await
+    .map_err(map_jira_post_err)?;
+    // The move already succeeded in Jira; a failed cache refresh must not report failure.
+    let _ = crate::commands::jira::get_jira_issue_detail_logic(
+        pool,
+        site,
+        generation,
+        rate_limited_until,
+        &ticket.id,
+        &send,
+    )
+    .await;
+    Ok(format!(
+        "Moved Jira {} to \"{}\".",
+        mv.key,
+        clean_text(&mv.to_status)
+    ))
+}
+
 pub async fn approve(
     app: &AppHandle,
     id: i64,
@@ -785,11 +958,13 @@ pub async fn approve(
     let app_for_sync = app.clone();
     let pool_for_mem = state.pool.clone();
     let pool_for_cal = state.pool.clone();
+    let pool_for_jira = state.pool.clone();
     let now_for_mem = calendar::format_instant(now);
     let calendar_write_on = engine::load_settings(&state.pool)
         .await
         .is_ok_and(|s| s.calendar_write);
     let cal_enabled = state.module_active(ModuleId::GoogleCalendar) && calendar_write_on;
+    let jira_ready = crate::commands::jira::jira_connected(&state).await;
     let digest_for_run = expected_digest.to_string();
     let res = approve_inner(
         &state.pool,
@@ -799,6 +974,7 @@ pub async fn approve(
         |kind| match kind {
             "propose_memory" => true,
             "create_calendar_event" => cal_enabled,
+            "add_jira_comment" | "move_jira_issue" => jira_ready,
             _ => mcp::tools::find(&state, kind).is_some(),
         },
         |kind, value| async move {
@@ -838,6 +1014,58 @@ pub async fn approve(
                     let _ = crate::commands::google::sync_google_calendar_live(&st).await;
                 });
                 Ok(msg)
+            } else if kind == "add_jira_comment" {
+                let st = app_for_run.state::<AppState>();
+                let conn =
+                    crate::commands::jira::load_conn(st.jira.credentials.clone(), &pool_for_jira)
+                        .await
+                        .map_err(|_| JIRA_NOT_CONNECTED_MSG.to_string())?;
+                let client = st.jira.client.clone();
+                let app_call = app_for_run.clone();
+                run_add_jira_comment(&pool_for_jira, &value, jira_ready, |req| async move {
+                    let res = client.call(&conn, req).await;
+                    if let Err(JiraError::RateLimited(secs)) = &res {
+                        crate::commands::jira::arm_rate_limit(
+                            *secs,
+                            &app_call.state::<AppState>().jira.rate_limited_until,
+                        );
+                    }
+                    res
+                })
+                .await
+            } else if kind == "move_jira_issue" {
+                let st = app_for_run.state::<AppState>();
+                let conn =
+                    crate::commands::jira::load_conn(st.jira.credentials.clone(), &pool_for_jira)
+                        .await
+                        .map_err(|_| JIRA_NOT_CONNECTED_MSG.to_string())?;
+                let site = conn.site.clone();
+                let client = st.jira.client.clone();
+                let app_call = app_for_run.clone();
+                run_move_jira_issue(
+                    &pool_for_jira,
+                    &site,
+                    &st.jira.generation,
+                    &st.jira.rate_limited_until,
+                    &value,
+                    jira_ready,
+                    move |req| {
+                        let client = client.clone();
+                        let conn = conn.clone();
+                        let app_call = app_call.clone();
+                        async move {
+                            let res = client.call(&conn, req).await;
+                            if let Err(JiraError::RateLimited(secs)) = &res {
+                                crate::commands::jira::arm_rate_limit(
+                                    *secs,
+                                    &app_call.state::<AppState>().jira.rate_limited_until,
+                                );
+                            }
+                            res
+                        }
+                    },
+                )
+                .await
             } else {
                 mcp::tools::execute(&app_for_run, &kind, value).await
             }
@@ -886,7 +1114,6 @@ pub async fn reject(app: &AppHandle, id: i64) -> Result<ApprovalRow, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
@@ -1978,5 +2205,536 @@ mod tests {
             .unwrap_err();
             assert_eq!(err, MAY_HAVE_BEEN_CREATED_MSG, "{err_kind:?}");
         }
+    }
+
+    struct FakeJiraResp {
+        status: &'static str,
+        body: String,
+        delay: std::time::Duration,
+    }
+
+    impl FakeJiraResp {
+        fn json(status: &'static str, value: Value) -> Self {
+            Self {
+                status,
+                body: value.to_string(),
+                delay: std::time::Duration::ZERO,
+            }
+        }
+
+        fn empty(status: &'static str) -> Self {
+            Self {
+                status,
+                body: String::new(),
+                delay: std::time::Duration::ZERO,
+            }
+        }
+
+        fn raw(status: &'static str, body: impl Into<String>) -> Self {
+            Self {
+                status,
+                body: body.into(),
+                delay: std::time::Duration::ZERO,
+            }
+        }
+
+        fn slow(status: &'static str, value: Value, delay: std::time::Duration) -> Self {
+            Self {
+                status,
+                body: value.to_string(),
+                delay,
+            }
+        }
+    }
+
+    async fn serve_jira_fake(
+        responses: Vec<FakeJiraResp>,
+    ) -> (String, Arc<std::sync::Mutex<Vec<(String, String)>>>) {
+        use std::collections::VecDeque;
+        use std::sync::Mutex;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let rec = recorded.clone();
+        let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let Some(header_end) = (loop {
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break Some(pos + 4);
+                    }
+                    let Ok(n) = sock.read(&mut tmp).await else {
+                        break None;
+                    };
+                    if n == 0 {
+                        break None;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                }) else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+                let Some(line) = head
+                    .lines()
+                    .next()
+                    .map(|l| l.trim_end_matches('\r').to_string())
+                else {
+                    continue;
+                };
+                let content_len = head
+                    .lines()
+                    .skip(1)
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            v.trim().parse::<usize>().ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(0);
+                while buf.len() < header_end + content_len {
+                    let Ok(n) = sock.read(&mut tmp).await else {
+                        break;
+                    };
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                }
+                let end = (header_end + content_len).min(buf.len());
+                let body = String::from_utf8_lossy(&buf[header_end..end]).into_owned();
+                rec.lock().unwrap().push((line, body));
+                let item =
+                    queue.lock().unwrap().pop_front().unwrap_or_else(|| {
+                        FakeJiraResp::json("500 Internal Server Error", json!({}))
+                    });
+                if !item.delay.is_zero() {
+                    tokio::time::sleep(item.delay).await;
+                }
+                let resp = format!(
+                    "HTTP/1.1 {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    item.status,
+                    item.body.len(),
+                    item.body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.flush().await;
+            }
+        });
+        (format!("http://{addr}"), recorded)
+    }
+
+    async fn seed_jira_ticket(pool: &SqlitePool) {
+        sqlx::query(
+            "INSERT INTO jira_issues
+               (id, identifier, title, state_id, state_name, state_type, state_color, url, created_at, updated_at)
+             VALUES
+               ('jr_1', 'PROJ-1', 'Fix login', 'jr_3', 'In Progress', 'started', '#f2c94c',
+                'https://acme.atlassian.net/browse/PROJ-1', '2026-11-01T09:00:00.000Z', '2026-12-01T10:00:00.000Z')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    fn jira_conn(site: &str) -> jira::JiraConn {
+        jira::JiraConn {
+            site: site.to_string(),
+            authorization: "Basic dGVzdDp0b2s=".to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn jira_comment_fake_server_sends_exact_plain_adf_nothing_before_approval_and_full_payload(
+    ) {
+        let (_d, pool) = temp_pool().await;
+        seed_jira_ticket(&pool).await;
+        let now_str = "2026-12-30T10:00:00Z";
+        let now = calendar::parse_instant(now_str).unwrap();
+        let (site, recorded) = serve_jira_fake(vec![FakeJiraResp::json(
+            "201 Created",
+            json!({ "id": "100" }),
+        )])
+        .await;
+
+        let tail = "x".repeat(250);
+        let text = format!(
+            "Hi @alice\nCheck [docs](https://example.com) and https://x.test **bold**\r\n\r\n{tail}"
+        );
+        let args = json!({ "key": "proj-1", "text": text });
+        let (id, summary) = propose(&pool, "add_jira_comment", &args, now_str)
+            .await
+            .unwrap();
+        // Nothing sent before approval.
+        assert!(recorded.lock().unwrap().is_empty());
+        assert!(summary.contains("PROJ-1"), "{summary}");
+        assert!(summary.contains("Fix login"), "{summary}");
+        assert!(summary.contains("In Progress"), "{summary}");
+        assert!(summary.contains("Hi @alice"), "{summary}");
+
+        // Full comment text stays visible in the stored payload.
+        let row = store::get_approval(&pool, id).await.unwrap().unwrap();
+        let stored: Value = serde_json::from_str(&row.payload).unwrap();
+        assert_eq!(stored["text"].as_str(), Some(text.as_str()));
+
+        let d = digest(&row.kind, &row.payload);
+        let client = jira::JiraClient::new().unwrap();
+        let conn = jira_conn(&site);
+        let p = pool.clone();
+        let done =
+            approve_inner(
+                &pool,
+                id,
+                &d,
+                now,
+                |_| true,
+                |_, v| async move {
+                    run_add_jira_comment(&p, &v, true, |req| async move {
+                        client.call(&conn, req).await
+                    })
+                    .await
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(done.status, "done");
+
+        let log = recorded.lock().unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].0, "POST /rest/api/3/issue/PROJ-1/comment HTTP/1.1");
+        assert_eq!(
+            serde_json::from_str::<Value>(&log[0].1).unwrap(),
+            json!({
+                "body": {
+                    "type": "doc",
+                    "version": 1,
+                    "content": [
+                        {
+                            "type": "paragraph",
+                            "content": [
+                                { "type": "text", "text": "Hi @alice" },
+                                { "type": "hardBreak" },
+                                { "type": "text", "text": "Check [docs](https://example.com) and https://x.test **bold**" }
+                            ]
+                        },
+                        {
+                            "type": "paragraph",
+                            "content": [
+                                { "type": "text", "text": tail }
+                            ]
+                        }
+                    ]
+                }
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn jira_comment_timeout_is_not_repeated_and_reports_may_have_been_sent() {
+        let (_d, pool) = temp_pool().await;
+        seed_jira_ticket(&pool).await;
+        let now_str = "2026-12-30T10:00:00Z";
+        let now = calendar::parse_instant(now_str).unwrap();
+        let (site, recorded) = serve_jira_fake(vec![FakeJiraResp::slow(
+            "201 Created",
+            json!({ "id": "101" }),
+            std::time::Duration::from_millis(1_500),
+        )])
+        .await;
+
+        let args = json!({ "key": "PROJ-1", "text": "Checking timeout" });
+        let (id, _) = propose(&pool, "add_jira_comment", &args, now_str)
+            .await
+            .unwrap();
+        let row = store::get_approval(&pool, id).await.unwrap().unwrap();
+        let d = digest(&row.kind, &row.payload);
+        let client = jira::JiraClient::with_timeout(std::time::Duration::from_millis(120)).unwrap();
+        let conn = jira_conn(&site);
+        let p = pool.clone();
+
+        let failed =
+            approve_inner(
+                &pool,
+                id,
+                &d,
+                now,
+                |_| true,
+                |_, v| async move {
+                    run_add_jira_comment(&p, &v, true, |req| async move {
+                        client.call(&conn, req).await
+                    })
+                    .await
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(failed.status, "failed");
+        assert_eq!(failed.result.as_deref(), Some(JIRA_MAY_HAVE_BEEN_SENT_MSG));
+        assert_eq!(recorded.lock().unwrap().len(), 1);
+
+        // Re-approving never sends the comment again.
+        let again = approve_inner(
+            &pool,
+            id,
+            &d,
+            now,
+            |_| true,
+            |_, _| async move { panic!("timed-out comment must not retry") },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(again, ALREADY_HANDLED_MSG);
+        assert_eq!(recorded.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn jira_move_fake_server_rechecks_transition_posts_once_and_refreshes_ticket() {
+        let (_d, pool) = temp_pool().await;
+        seed_jira_ticket(&pool).await;
+        let now_str = "2026-12-30T10:00:00Z";
+        let now = calendar::parse_instant(now_str).unwrap();
+        let (site, recorded) = serve_jira_fake(vec![
+            FakeJiraResp::json(
+                "200 OK",
+                json!({
+                    "transitions": [
+                        { "id": "31", "name": "Finish", "to": { "name": "Done" } }
+                    ]
+                }),
+            ),
+            FakeJiraResp::empty("204 No Content"),
+            FakeJiraResp::json(
+                "200 OK",
+                json!({
+                    "id": "1",
+                    "key": "PROJ-1",
+                    "fields": {
+                        "summary": "Fix login",
+                        "status": {
+                            "id": "5",
+                            "name": "Done",
+                            "statusCategory": { "key": "done" }
+                        },
+                        "created": "2026-11-01T09:00:00.000+0000",
+                        "updated": "2026-12-30T10:05:00.000+0000",
+                        "project": { "id": "10", "key": "PROJ", "name": "Project" }
+                    }
+                }),
+            ),
+            FakeJiraResp::json("200 OK", json!({ "comments": [] })),
+        ])
+        .await;
+
+        let args = json!({
+            "key": "PROJ-1",
+            "transitionId": "31",
+            "toStatus": "Done",
+        });
+        let (id, summary) = propose(&pool, "move_jira_issue", &args, now_str)
+            .await
+            .unwrap();
+        assert!(recorded.lock().unwrap().is_empty());
+        assert!(summary.contains("PROJ-1"), "{summary}");
+        assert!(summary.contains("Fix login"), "{summary}");
+        assert!(summary.contains("In Progress"), "{summary}");
+        assert!(summary.contains("Done"), "{summary}");
+
+        let row = store::get_approval(&pool, id).await.unwrap().unwrap();
+        let d = digest(&row.kind, &row.payload);
+        let client = jira::JiraClient::new().unwrap();
+        let conn = jira_conn(&site);
+        let p = pool.clone();
+        let s = site.clone();
+        let gen = AtomicU64::new(0);
+        let limit = AtomicU64::new(0);
+        let done = approve_inner(
+            &pool,
+            id,
+            &d,
+            now,
+            |_| true,
+            |_, v| async move {
+                run_move_jira_issue(&p, &s, &gen, &limit, &v, true, move |req| {
+                    let client = client.clone();
+                    let conn = conn.clone();
+                    async move { client.call(&conn, req).await }
+                })
+                .await
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(done.status, "done");
+
+        let log = recorded.lock().unwrap();
+        assert_eq!(log.len(), 4);
+        assert_eq!(
+            log[0].0,
+            "GET /rest/api/3/issue/PROJ-1/transitions HTTP/1.1"
+        );
+        assert_eq!(
+            log[1].0,
+            "POST /rest/api/3/issue/PROJ-1/transitions HTTP/1.1"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&log[1].1).unwrap(),
+            json!({ "transition": { "id": "31" } })
+        );
+        assert!(
+            log[2].0.starts_with("GET /rest/api/3/issue/1?fields="),
+            "{}",
+            log[2].0
+        );
+        assert!(
+            log[3].0.starts_with("GET /rest/api/3/issue/1/comment?"),
+            "{}",
+            log[3].0
+        );
+        drop(log);
+
+        let refreshed = jdb::cached_ticket_for_key(&pool, "PROJ-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(refreshed.state_name.as_deref(), Some("Done"));
+    }
+
+    #[tokio::test]
+    async fn jira_move_refuses_changed_transition_without_posting() {
+        let (_d, pool) = temp_pool().await;
+        seed_jira_ticket(&pool).await;
+        let (site, recorded) = serve_jira_fake(vec![
+            // Same id now targets a different status.
+            FakeJiraResp::json(
+                "200 OK",
+                json!({
+                    "transitions": [
+                        { "id": "31", "name": "Block", "to": { "name": "Blocked" } }
+                    ]
+                }),
+            ),
+            // Transition id disappeared.
+            FakeJiraResp::json("200 OK", json!({ "transitions": [] })),
+        ])
+        .await;
+        let args = json!({
+            "key": "PROJ-1",
+            "transitionId": "31",
+            "toStatus": "Done",
+        });
+        let client = jira::JiraClient::new().unwrap();
+        let conn = jira_conn(&site);
+        let gen = AtomicU64::new(0);
+        let limit = AtomicU64::new(0);
+
+        for _ in 0..2 {
+            let c = client.clone();
+            let cn = conn.clone();
+            let err = run_move_jira_issue(&pool, &site, &gen, &limit, &args, true, move |req| {
+                let c = c.clone();
+                let cn = cn.clone();
+                async move { c.call(&cn, req).await }
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(err, JIRA_TICKET_CHANGED_MSG);
+        }
+
+        let log = recorded.lock().unwrap();
+        assert_eq!(log.len(), 2);
+        assert!(log.iter().all(|(line, _)| line.starts_with("GET ")));
+    }
+
+    #[tokio::test]
+    async fn jira_actions_map_400_403_404_without_raw_text_and_refuse_module_off_and_unknown_key() {
+        let (_d, pool) = temp_pool().await;
+        seed_jira_ticket(&pool).await;
+        let now_str = "2026-12-30T10:00:00Z";
+        let now = calendar::parse_instant(now_str).unwrap();
+        let raw_secret = "SECRET_RAW_JIRA_ERROR_BODY";
+        let (site, recorded) = serve_jira_fake(vec![
+            FakeJiraResp::raw("400 Bad Request", raw_secret),
+            FakeJiraResp::raw("403 Forbidden", raw_secret),
+            FakeJiraResp::raw("404 Not Found", raw_secret),
+        ])
+        .await;
+
+        // Unknown key and invalid key pattern refused at propose time.
+        assert_eq!(
+            propose(
+                &pool,
+                "add_jira_comment",
+                &json!({ "key": "PROJ-999", "text": "hi" }),
+                now_str
+            )
+            .await
+            .unwrap_err(),
+            JIRA_UNKNOWN_KEY_MSG
+        );
+        assert!(propose(
+            &pool,
+            "move_jira_issue",
+            &json!({ "key": "PROJ-1/../x", "transitionId": "31", "toStatus": "Done" }),
+            now_str
+        )
+        .await
+        .is_err());
+
+        // Module off refused without sending; approval remains pending.
+        let args = json!({ "key": "PROJ-1", "text": "hi" });
+        let (id, _) = propose(&pool, "add_jira_comment", &args, now_str)
+            .await
+            .unwrap();
+        let row = store::get_approval(&pool, id).await.unwrap().unwrap();
+        let d = digest(&row.kind, &row.payload);
+        let err = approve_inner(
+            &pool,
+            id,
+            &d,
+            now,
+            |_| false,
+            |_, _| async move { panic!("must not send when module is off") },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, MODULE_OFF_MSG);
+        assert_eq!(
+            store::get_approval(&pool, id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            "pending"
+        );
+        assert!(recorded.lock().unwrap().is_empty());
+
+        // 400, 403, 404 return short fixed messages and never leak Jira's raw body.
+        let client = jira::JiraClient::new().unwrap();
+        let conn = jira_conn(&site);
+        for expected in [JIRA_BAD_REQUEST_MSG, JIRA_FORBIDDEN_MSG, JIRA_NOT_FOUND_MSG] {
+            let c = client.clone();
+            let cn = conn.clone();
+            let err =
+                run_add_jira_comment(
+                    &pool,
+                    &args,
+                    true,
+                    |req| async move { c.call(&cn, req).await },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(err, expected);
+            assert!(!err.contains(raw_secret));
+        }
+        assert_eq!(recorded.lock().unwrap().len(), 3);
     }
 }

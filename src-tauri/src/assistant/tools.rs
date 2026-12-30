@@ -2,6 +2,8 @@
 //! Read, Chat, Mail, and reminder tools run at once; Write tools and
 //! `propose_memory` create pending approvals and never execute here.
 
+use std::future::Future;
+
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter, Manager};
@@ -10,8 +12,9 @@ use time::{Date, Duration, OffsetDateTime};
 
 use super::{approvals, engine, store, triage};
 use crate::commands::AppState;
-use crate::db::google as google_db;
+use crate::db::{google as google_db, jira as jdb};
 use crate::google::{self, calendar};
+use crate::jira::{self, JiraError, JiraRequest};
 use crate::mcp;
 use crate::mcp::tools::Gate;
 use crate::modules::ModuleId;
@@ -27,8 +30,17 @@ pub(crate) const MAX_EVENT_DESC_CHARS: usize = 5_000;
 pub(crate) const MAX_EVENT_DAYS: i64 = 14;
 pub(crate) const MAX_EVENT_ATTENDEES: usize = 20;
 pub(crate) const MAX_EVENT_AHEAD_DAYS: i64 = 365 * 2;
+pub(crate) const MAX_JIRA_COMMENT_CHARS: usize = 5_000;
+const MAX_JIRA_STATUS_CHARS: usize = 200;
 const INVALID_ARGS: &str = "Invalid arguments.";
 const UNKNOWN_TOOL: &str = "Unknown tool, or it is not available right now.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ValidatedJiraMove {
+    pub key: String,
+    pub transition_id: String,
+    pub to_status: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ValidatedCalendarEvent {
@@ -162,11 +174,59 @@ pub fn definitions_with(state: &AppState, calendar_write: bool) -> Vec<Value> {
     out
 }
 
+fn jira_tool_definitions() -> Vec<Value> {
+    vec![
+        function_def(
+            "list_jira_transitions",
+            "List available status transitions for a cached Jira ticket (id, name, toStatus).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "key": { "type": "string", "description": "Jira ticket key (e.g. PROJ-123)." }
+                },
+                "required": ["key"],
+                "additionalProperties": false
+            }),
+        ),
+        function_def(
+            "add_jira_comment",
+            "Propose adding a plain-text comment (1 to 5,000 characters) to a cached Jira ticket. Requires the owner's approval before anything is sent.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "key": { "type": "string", "description": "Jira ticket key (e.g. PROJ-123)." },
+                    "text": { "type": "string", "minLength": 1, "maxLength": MAX_JIRA_COMMENT_CHARS }
+                },
+                "required": ["key", "text"],
+                "additionalProperties": false
+            }),
+        ),
+        function_def(
+            "move_jira_issue",
+            "Propose moving a cached Jira ticket to a new status using a transition from list_jira_transitions. Requires the owner's approval before anything is sent.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "key": { "type": "string", "description": "Jira ticket key (e.g. PROJ-123)." },
+                    "transitionId": { "type": "string" },
+                    "toStatus": { "type": "string" }
+                },
+                "required": ["key", "transitionId", "toStatus"],
+                "additionalProperties": false
+            }),
+        ),
+    ]
+}
+
 pub async fn definitions(state: &AppState) -> Vec<Value> {
     let calendar_write = engine::load_settings(&state.pool)
         .await
         .is_ok_and(|s| s.calendar_write);
-    definitions_with(state, calendar_write)
+    let mut out = definitions_with(state, calendar_write);
+    if crate::commands::jira::jira_connected(state).await {
+        out.extend(jira_tool_definitions());
+    }
+    out
 }
 
 fn parse_arguments(raw: &str) -> Result<Value, String> {
@@ -448,6 +508,107 @@ pub(crate) fn validate_create_calendar_event(
     })
 }
 
+pub(crate) fn validate_jira_key(args: &Value) -> Result<String, String> {
+    let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
+    for key in obj.keys() {
+        if key != "key" {
+            return Err(format!("Unknown field \"{key}\" in arguments."));
+        }
+    }
+    parse_jira_key(obj)
+}
+
+fn parse_jira_key(obj: &serde_json::Map<String, Value>) -> Result<String, String> {
+    let key = obj
+        .get("key")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_uppercase())
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    if !jira::issues::valid_issue_key(&key) {
+        return Err("Invalid Jira ticket key.".to_string());
+    }
+    Ok(key)
+}
+
+pub(crate) fn validate_jira_comment(args: &Value) -> Result<(String, String), String> {
+    let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
+    for key in obj.keys() {
+        if !matches!(key.as_str(), "key" | "text") {
+            return Err(format!("Unknown field \"{key}\" in arguments."));
+        }
+    }
+    let key = parse_jira_key(obj)?;
+    let text = obj
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    let len = text.chars().count();
+    if len == 0 || len > MAX_JIRA_COMMENT_CHARS {
+        return Err("Comment text must be 1 to 5,000 characters.".to_string());
+    }
+    Ok((key, text.to_string()))
+}
+
+pub(crate) fn validate_move_jira_issue(args: &Value) -> Result<ValidatedJiraMove, String> {
+    let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
+    for key in obj.keys() {
+        if !matches!(key.as_str(), "key" | "transitionId" | "toStatus") {
+            return Err(format!("Unknown field \"{key}\" in arguments."));
+        }
+    }
+    let key = parse_jira_key(obj)?;
+    let transition_id = obj
+        .get("transitionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    if !jira::issues::valid_transition_id(transition_id) {
+        return Err("Invalid transitionId.".to_string());
+    }
+    let to_status = obj
+        .get("toStatus")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    let status_len = to_status.chars().count();
+    if status_len == 0 || status_len > MAX_JIRA_STATUS_CHARS {
+        return Err("toStatus is required.".to_string());
+    }
+    Ok(ValidatedJiraMove {
+        key,
+        transition_id: transition_id.to_string(),
+        to_status: to_status.to_string(),
+    })
+}
+
+pub(crate) async fn list_jira_transitions_inner<F, Fut>(
+    pool: &SqlitePool,
+    args: &Value,
+    jira_enabled: bool,
+    fetch: F,
+) -> Result<String, String>
+where
+    F: FnOnce(JiraRequest) -> Fut,
+    Fut: Future<Output = Result<Value, JiraError>>,
+{
+    if !jira_enabled {
+        return Err(UNKNOWN_TOOL.to_string());
+    }
+    let key = validate_jira_key(args)?;
+    jdb::cached_ticket_for_key(pool, &key)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .ok_or_else(|| approvals::JIRA_UNKNOWN_KEY_MSG.to_string())?;
+    let raw = fetch(JiraRequest::get(format!(
+        "/rest/api/3/issue/{key}/transitions"
+    )))
+    .await
+    .map_err(approvals::map_jira_get_err)?;
+    let transitions = jira::issues::parse_transitions(&raw).map_err(approvals::map_jira_get_err)?;
+    serde_json::to_string(&transitions).map_err(|_| "Internal error.".to_string())
+}
+
 pub(crate) async fn list_writable_calendars(pool: &SqlitePool) -> Result<String, String> {
     let rows = google_db::list_calendars(pool)
         .await
@@ -557,6 +718,38 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
             Ok(Outcome::Waiting { summary })
         }
+        "list_jira_transitions" => {
+            if !crate::commands::jira::jira_connected(&state).await {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let conn =
+                crate::commands::jira::load_conn(state.jira.credentials.clone(), &state.pool)
+                    .await
+                    .map_err(|_| UNKNOWN_TOOL.to_string())?;
+            let client = state.jira.client.clone();
+            let app_call = app.clone();
+            let json = list_jira_transitions_inner(&state.pool, &args, true, |req| async move {
+                let res = client.call(&conn, req).await;
+                if let Err(JiraError::RateLimited(secs)) = &res {
+                    crate::commands::jira::arm_rate_limit(
+                        *secs,
+                        &app_call.state::<AppState>().jira.rate_limited_until,
+                    );
+                }
+                res
+            })
+            .await?;
+            Ok(Outcome::Result(cut_result(json)))
+        }
+        "add_jira_comment" | "move_jira_issue" => {
+            if !crate::commands::jira::jira_connected(&state).await {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let (_approval_id, summary) =
+                approvals::propose(&state.pool, name, &args, &now_str).await?;
+            let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
+            Ok(Outcome::Waiting { summary })
+        }
         "generate_report" => Err(UNKNOWN_TOOL.to_string()),
         _ => {
             let tool = mcp::tools::find(&state, name).ok_or_else(|| UNKNOWN_TOOL.to_string())?;
@@ -581,6 +774,7 @@ mod tests {
     use super::*;
     use crate::commands::test_state;
     use crate::modules::ModuleId;
+    use crate::secrets::SecretStore;
 
     #[test]
     fn parse_arguments_requires_object_within_64kb() {
@@ -1010,6 +1204,202 @@ mod tests {
                     "calendarId": "writer-cal",
                     "name": "Team"
                 }
+            ])
+        );
+    }
+
+    async fn connect_jira(state: &AppState) {
+        state
+            .secret_store
+            .set(crate::commands::jira::JIRA_TOKEN_ACCOUNT, "tok")
+            .unwrap();
+        crate::db::save_setting(&state.pool, jdb::SITE_KEY, "https://acme.atlassian.net")
+            .await
+            .unwrap();
+        crate::db::save_setting(&state.pool, jdb::EMAIL_KEY, "ada@corp.example")
+            .await
+            .unwrap();
+        crate::db::save_setting(&state.pool, jdb::ACCOUNT_NAME_KEY, "Ada")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn definitions_offer_jira_tools_only_when_module_on_and_connected() {
+        let tool_names = |defs: Vec<Value>| -> Vec<String> {
+            defs.into_iter()
+                .map(|d| d["function"]["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        // Module off, credentials connected.
+        let (_d1, s_off) = test_state(&[ModuleId::Llm]).await;
+        connect_jira(&s_off).await;
+        let names = tool_names(definitions(&s_off).await);
+        assert!(!names.contains(&"list_jira_transitions".to_string()));
+        assert!(!names.contains(&"add_jira_comment".to_string()));
+        assert!(!names.contains(&"move_jira_issue".to_string()));
+
+        // Module on, not configured.
+        let (_d2, s_jira) = test_state(&[ModuleId::Llm, ModuleId::Jira]).await;
+        let names = tool_names(definitions(&s_jira).await);
+        assert!(!names.contains(&"list_jira_transitions".to_string()));
+        assert!(!names.contains(&"add_jira_comment".to_string()));
+        assert!(!names.contains(&"move_jira_issue".to_string()));
+
+        // Module on, configured but unverified.
+        s_jira
+            .secret_store
+            .set(crate::commands::jira::JIRA_TOKEN_ACCOUNT, "tok")
+            .unwrap();
+        crate::db::save_setting(&s_jira.pool, jdb::SITE_KEY, "https://acme.atlassian.net")
+            .await
+            .unwrap();
+        crate::db::save_setting(&s_jira.pool, jdb::EMAIL_KEY, "ada@corp.example")
+            .await
+            .unwrap();
+        let names = tool_names(definitions(&s_jira).await);
+        assert!(!names.contains(&"list_jira_transitions".to_string()));
+        assert!(!names.contains(&"add_jira_comment".to_string()));
+        assert!(!names.contains(&"move_jira_issue".to_string()));
+
+        // Module on and connected.
+        crate::db::save_setting(&s_jira.pool, jdb::ACCOUNT_NAME_KEY, "Ada")
+            .await
+            .unwrap();
+        let names = tool_names(definitions(&s_jira).await);
+        assert!(names.contains(&"list_jira_transitions".to_string()));
+        assert!(names.contains(&"add_jira_comment".to_string()));
+        assert!(names.contains(&"move_jira_issue".to_string()));
+
+        // MCP server never gets any of these tools.
+        assert!(mcp::tools::TOOLS.iter().all(|t| !matches!(
+            t.name,
+            "list_jira_transitions" | "add_jira_comment" | "move_jira_issue"
+        )));
+    }
+
+    #[test]
+    fn jira_tool_validation_enforces_strict_keys_comment_bounds_and_transition_fields() {
+        assert_eq!(
+            validate_jira_key(&json!({ "key": " proj-42 " })).unwrap(),
+            "PROJ-42"
+        );
+        assert!(validate_jira_key(&json!({ "key": "PROJ-1/../x" })).is_err());
+        assert!(validate_jira_key(&json!({ "key": "PROJ-1", "extra": 1 })).is_err());
+
+        let (key, text) =
+            validate_jira_comment(&json!({ "key": "proj-1", "text": "  Hello @bob  " })).unwrap();
+        assert_eq!(key, "PROJ-1");
+        assert_eq!(text, "Hello @bob");
+        assert!(validate_jira_comment(&json!({ "key": "PROJ-1", "text": "" })).is_err());
+        assert!(validate_jira_comment(&json!({ "key": "PROJ-1", "text": "   " })).is_err());
+        assert!(
+            validate_jira_comment(&json!({ "key": "PROJ-1", "text": "a".repeat(5_000) })).is_ok()
+        );
+        assert!(
+            validate_jira_comment(&json!({ "key": "PROJ-1", "text": "a".repeat(5_001) })).is_err()
+        );
+        assert!(
+            validate_jira_comment(&json!({ "key": "PROJ-1", "text": "hi", "extra": 1 })).is_err()
+        );
+
+        let mv = validate_move_jira_issue(&json!({
+            "key": "proj-7",
+            "transitionId": "21",
+            "toStatus": "In Progress"
+        }))
+        .unwrap();
+        assert_eq!(
+            mv,
+            ValidatedJiraMove {
+                key: "PROJ-7".into(),
+                transition_id: "21".into(),
+                to_status: "In Progress".into(),
+            }
+        );
+        assert!(validate_move_jira_issue(&json!({
+            "key": "PROJ-7",
+            "transitionId": "21/bad",
+            "toStatus": "Done"
+        }))
+        .is_err());
+        assert!(validate_move_jira_issue(&json!({
+            "key": "PROJ-7",
+            "transitionId": "21",
+            "toStatus": "  "
+        }))
+        .is_err());
+        assert!(validate_move_jira_issue(&json!({
+            "key": "PROJ-7",
+            "transitionId": "21",
+            "toStatus": "Done",
+            "extra": true
+        }))
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn list_jira_transitions_uses_get_only_refuses_module_off_and_unknown_key() {
+        let (_d, state) = test_state(&[ModuleId::Llm, ModuleId::Jira]).await;
+        sqlx::query(
+            "INSERT INTO jira_issues (id, identifier, title, state_name, url, created_at, updated_at)
+             VALUES ('jr_1', 'PROJ-1', 'Fix login', 'To Do', 'https://acme.atlassian.net/browse/PROJ-1', 't', 't')",
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+        // Module off refused without calling fetch.
+        assert_eq!(
+            list_jira_transitions_inner(
+                &state.pool,
+                &json!({ "key": "PROJ-1" }),
+                false,
+                |_| async { panic!("must not call Jira when disabled") }
+            )
+            .await
+            .unwrap_err(),
+            UNKNOWN_TOOL
+        );
+
+        // Unknown key refused without calling fetch.
+        assert_eq!(
+            list_jira_transitions_inner(
+                &state.pool,
+                &json!({ "key": "PROJ-999" }),
+                true,
+                |_| async { panic!("must not call Jira for uncached key") }
+            )
+            .await
+            .unwrap_err(),
+            approvals::JIRA_UNKNOWN_KEY_MSG
+        );
+
+        // Sends GET to transitions path and returns id, name, toStatus.
+        let got = list_jira_transitions_inner(
+            &state.pool,
+            &json!({ "key": "proj-1" }),
+            true,
+            |req| async move {
+                assert_eq!(req.method, jira::Method::Get);
+                assert_eq!(req.path, "/rest/api/3/issue/PROJ-1/transitions");
+                assert!(req.body.is_none());
+                Ok(json!({
+                    "transitions": [
+                        { "id": "21", "name": "Start", "to": { "name": "In Progress" } },
+                        { "id": "31", "name": "Resolve", "to": { "name": "Done" } }
+                    ]
+                }))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&got).unwrap(),
+            json!([
+                { "id": "21", "name": "Start", "toStatus": "In Progress" },
+                { "id": "31", "name": "Resolve", "toStatus": "Done" }
             ])
         );
     }

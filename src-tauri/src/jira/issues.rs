@@ -581,6 +581,55 @@ pub fn valid_project_key(key: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// A Jira issue key (`PROJ-123`); anything else must never reach a URL path.
+pub fn valid_issue_key(key: &str) -> bool {
+    let Some((project, num)) = key.split_once('-') else {
+        return false;
+    };
+    let mut chars = project.bytes();
+    matches!(chars.next(), Some(b) if b.is_ascii_uppercase())
+        && project.len() <= 10
+        && chars.all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
+        && !num.is_empty()
+        && num.len() <= 10
+        && num.bytes().all(|b| b.is_ascii_digit())
+        && !num.starts_with('0')
+}
+
+/// A Jira transition id: short ASCII token with no path or control characters.
+pub fn valid_transition_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JiraTransition {
+    pub id: String,
+    pub name: String,
+    pub to_status: String,
+}
+
+/// Parse `/rest/api/3/issue/{key}/transitions`.
+pub fn parse_transitions(v: &Value) -> Result<Vec<JiraTransition>, JiraError> {
+    v.get("transitions")
+        .and_then(Value::as_array)
+        .ok_or(JiraError::Malformed)?
+        .iter()
+        .map(|t| {
+            Some(JiraTransition {
+                id: s(t, "id")?,
+                name: s(t, "name")?,
+                to_status: s(t.get("to")?, "name")?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or(JiraError::Malformed)
+}
+
 /// `project in ("A","B") [AND updated >= "…"] ORDER BY updated ASC`. Oldest
 /// first, so a run cut short by the page cap can resume from the newest row it saw.
 pub fn build_jql(project_keys: &[String], since: Option<&str>) -> String {
@@ -861,5 +910,60 @@ mod tests {
         let c = parse_comments(&page).unwrap();
         assert_eq!(c[0].body, "Looks good");
         assert_eq!(c[0].author.as_deref(), Some("Ada"));
+    }
+
+    #[test]
+    fn validates_issue_keys_transition_ids_and_parses_transitions() {
+        assert!(valid_issue_key("PROJ-1"));
+        assert!(valid_issue_key("MY_P2-12345"));
+        for bad in [
+            "",
+            "proj-1",
+            "PROJ",
+            "PROJ-",
+            "PROJ-0",
+            "PROJ-01",
+            "1PROJ-1",
+            "PROJ-1-2",
+            "PROJ-1/../x",
+            "PROJ-1?a=b",
+            "ABCDEFGHIJK-1",
+            "PROJ-12345678901",
+        ] {
+            assert!(!valid_issue_key(bad), "expected invalid key: {bad:?}");
+        }
+
+        assert!(valid_transition_id("21"));
+        assert!(valid_transition_id("to_done-2"));
+        assert!(!valid_transition_id(""));
+        assert!(!valid_transition_id("21/extra"));
+        assert!(!valid_transition_id("21 22"));
+
+        let parsed = parse_transitions(&json!({
+            "transitions": [
+                { "id": "21", "name": "Start work", "to": { "name": "In Progress" } },
+                { "id": "31", "name": "Finish", "to": { "name": "Done" } }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            parsed,
+            vec![
+                JiraTransition {
+                    id: "21".into(),
+                    name: "Start work".into(),
+                    to_status: "In Progress".into(),
+                },
+                JiraTransition {
+                    id: "31".into(),
+                    name: "Finish".into(),
+                    to_status: "Done".into(),
+                },
+            ]
+        );
+        assert_eq!(
+            parse_transitions(&json!({ "transitions": [{ "id": "1", "name": "X" }] })),
+            Err(JiraError::Malformed)
+        );
     }
 }

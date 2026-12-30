@@ -31,6 +31,10 @@ pub enum JiraError {
     Auth,
     #[error("forbidden")]
     Forbidden,
+    #[error("bad request")]
+    BadRequest,
+    #[error("not found")]
+    NotFound,
     /// Seconds from `Retry-After`, when the server sent it.
     #[error("rate limited")]
     RateLimited(Option<u64>),
@@ -46,8 +50,10 @@ pub enum JiraError {
 pub fn interpret_status(status: u16, retry_after: Option<u64>) -> Option<JiraError> {
     match status {
         200..=299 => None,
+        400 => Some(JiraError::BadRequest),
         401 => Some(JiraError::Auth),
         403 => Some(JiraError::Forbidden),
+        404 => Some(JiraError::NotFound),
         429 => Some(JiraError::RateLimited(retry_after)),
         500..=599 => Some(JiraError::Server),
         _ => Some(JiraError::Api),
@@ -160,17 +166,27 @@ impl JiraRequest {
 #[derive(Clone)]
 pub struct JiraClient {
     http: reqwest::Client,
+    timeout: Duration,
 }
 
 impl JiraClient {
     pub fn new() -> Result<Self, JiraError> {
+        Self::build(REQUEST_TIMEOUT)
+    }
+
+    #[cfg(test)]
+    pub fn with_timeout(timeout: Duration) -> Result<Self, JiraError> {
+        Self::build(timeout)
+    }
+
+    fn build(timeout: Duration) -> Result<Self, JiraError> {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             // Never follow a redirect: the credential must not leave the site.
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| JiraError::Network)?;
-        Ok(Self { http })
+        Ok(Self { http, timeout })
     }
 
     pub async fn call(&self, conn: &JiraConn, req: JiraRequest) -> Result<Value, JiraError> {
@@ -185,7 +201,7 @@ impl JiraClient {
             Method::Post => self.http.post(url),
         };
         let builder = builder
-            .timeout(REQUEST_TIMEOUT)
+            .timeout(self.timeout)
             .header("Authorization", &conn.authorization)
             .header("Accept", "application/json");
         let builder = match req.body {
@@ -202,6 +218,9 @@ impl JiraClient {
             return Err(err);
         }
         let text = resp.text().await.map_err(|_| JiraError::Network)?;
+        if text.trim().is_empty() {
+            return Ok(Value::Null);
+        }
         serde_json::from_str(&text).map_err(|_| JiraError::Malformed)
     }
 }
@@ -272,6 +291,7 @@ mod tests {
     #[test]
     fn statuses_map_to_the_sanitized_taxonomy() {
         assert_eq!(interpret_status(200, None), None);
+        assert_eq!(interpret_status(400, None), Some(JiraError::BadRequest));
         assert_eq!(interpret_status(401, None), Some(JiraError::Auth));
         assert_eq!(interpret_status(403, None), Some(JiraError::Forbidden));
         assert_eq!(
@@ -279,7 +299,8 @@ mod tests {
             Some(JiraError::RateLimited(Some(30)))
         );
         assert_eq!(interpret_status(503, None), Some(JiraError::Server));
-        assert_eq!(interpret_status(404, None), Some(JiraError::Api));
+        assert_eq!(interpret_status(404, None), Some(JiraError::NotFound));
+        assert_eq!(interpret_status(418, None), Some(JiraError::Api));
     }
 
     #[test]

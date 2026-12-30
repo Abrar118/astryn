@@ -1,7 +1,45 @@
 //! Atlassian Document Format (the JSON Jira uses for descriptions and
 //! comments) to Markdown. Unknown nodes degrade to their text, never fail.
 
-use serde_json::Value;
+use serde_json::{json, Value};
+
+/// Convert plain text into an Atlassian Document Format document of plain-text
+/// paragraphs. Blank lines start a new paragraph; single line breaks become
+/// `hardBreak` nodes. No mentions, links, or marks are created.
+pub fn plain_text_to_adf(text: &str) -> Value {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut paragraphs: Vec<Value> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+
+    let flush = |lines: &mut Vec<&str>, out: &mut Vec<Value>| {
+        if lines.is_empty() {
+            return;
+        }
+        let mut content: Vec<Value> = Vec::with_capacity(lines.len() * 2 - 1);
+        for (i, line) in lines.drain(..).enumerate() {
+            if i > 0 {
+                content.push(json!({ "type": "hardBreak" }));
+            }
+            content.push(json!({ "type": "text", "text": line }));
+        }
+        out.push(json!({ "type": "paragraph", "content": content }));
+    };
+
+    for line in normalized.lines() {
+        if line.trim().is_empty() {
+            flush(&mut current, &mut paragraphs);
+        } else {
+            current.push(line);
+        }
+    }
+    flush(&mut current, &mut paragraphs);
+
+    json!({
+        "type": "doc",
+        "version": 1,
+        "content": paragraphs,
+    })
+}
 
 /// Convert an ADF document (or a plain string) to Markdown.
 pub fn adf_to_markdown(doc: &Value) -> String {
@@ -251,7 +289,6 @@ fn marked(text: &str, marks: Option<&Vec<Value>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn text(t: &str) -> Value {
         json!({"type": "text", "text": t})
@@ -340,5 +377,58 @@ mod tests {
         assert_eq!(adf_to_markdown(&doc), "hidden detail\n\nkeptDONE");
         assert_eq!(adf_to_markdown(&json!("plain")), "plain");
         assert_eq!(adf_to_markdown(&json!(null)), "");
+    }
+
+    #[test]
+    fn plain_text_to_adf_builds_paragraphs_and_hard_breaks() {
+        assert_eq!(
+            plain_text_to_adf("Line one\nLine two\r\n\r\nSecond para\n   \n\nThird"),
+            json!({
+                "type": "doc",
+                "version": 1,
+                "content": [
+                    {
+                        "type": "paragraph",
+                        "content": [
+                            { "type": "text", "text": "Line one" },
+                            { "type": "hardBreak" },
+                            { "type": "text", "text": "Line two" }
+                        ]
+                    },
+                    {
+                        "type": "paragraph",
+                        "content": [
+                            { "type": "text", "text": "Second para" }
+                        ]
+                    },
+                    {
+                        "type": "paragraph",
+                        "content": [
+                            { "type": "text", "text": "Third" }
+                        ]
+                    }
+                ]
+            })
+        );
+    }
+
+    #[test]
+    fn plain_text_to_adf_keeps_mentions_and_markup_plain() {
+        let input = "Hi @alice, see [docs](https://example.com) and https://x.test **bold**";
+        assert_eq!(
+            plain_text_to_adf(input),
+            json!({
+                "type": "doc",
+                "version": 1,
+                "content": [
+                    {
+                        "type": "paragraph",
+                        "content": [
+                            { "type": "text", "text": input }
+                        ]
+                    }
+                ]
+            })
+        );
     }
 }
