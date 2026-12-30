@@ -379,6 +379,9 @@ pub async fn set_enabled_modules(
         state.google.gmail_generation.fetch_add(1, Ordering::SeqCst);
     }
     bump_clickup_generation(&disabled, &state.clickup_generation);
+    if disabled.contains(&ModuleId::Llm) {
+        crate::assistant::engine::shut_down(&state).await;
+    }
     if disabled.contains(&ModuleId::Whatsapp) {
         crate::whatsapp::close_all(&app);
     } else if state.module_active(ModuleId::Whatsapp) {
@@ -423,6 +426,9 @@ pub async fn remove_module_data(
     if id == ModuleId::LocalTasks && disabled {
         let dir = super::local_tasks::backups_dir(&app)?;
         crate::local_tasks::backup::write_safety(&state.pool, &dir, "before-removal").await?;
+    }
+    if id == ModuleId::Llm && disabled {
+        crate::assistant::engine::shut_down(&state).await;
     }
     remove_module_data_locked(&state.pool, state.secret_store.clone(), &state.modules, id).await?;
     if id == ModuleId::Whatsapp {

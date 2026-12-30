@@ -2,8 +2,6 @@
 //! Summaries are built in Rust from the stored arguments, never from model
 //! prose, and `approve` runs the stored payload at most once after checking
 //! digest, age, and module availability.
-// Used by the assistant commands added in the next steps.
-#![allow(dead_code)]
 
 use std::fmt::Write;
 use std::future::Future;

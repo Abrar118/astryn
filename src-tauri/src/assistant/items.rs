@@ -1,6 +1,4 @@
 //! Collects local-cache items across enabled modules for assistant triage.
-// Used by the assistant commands added in the next steps.
-#![allow(dead_code)]
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};

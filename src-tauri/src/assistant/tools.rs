@@ -1,15 +1,13 @@
 //! Tools exposed to the local assistant in OpenAI function-calling format.
 //! Read, Chat, Mail, and reminder tools run at once; Write tools and
 //! `propose_memory` create pending approvals and never execute here.
-// Used by the assistant commands added in the next steps.
-#![allow(dead_code)]
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 
-use super::{approvals, store};
+use super::{approvals, store, triage};
 use crate::commands::AppState;
 use crate::google::calendar;
 use crate::mcp;
@@ -17,13 +15,14 @@ use crate::mcp::tools::Gate;
 
 const MAX_ARGS_BYTES: usize = 64 * 1024;
 const MAX_RESULT_CHARS: usize = 24_000;
+const MAX_ATTENTION_ITEMS: usize = 50;
 const MAX_REMINDER_CHARS: usize = 300;
 const MAX_REMINDER_DAYS: i64 = 365 * 2;
 const INVALID_ARGS: &str = "Invalid arguments.";
 
 pub enum Outcome {
     Result(String),
-    Waiting { approval_id: i64, summary: String },
+    Waiting { summary: String },
 }
 
 fn function_def(name: &str, description: &str, parameters: Value) -> Value {
@@ -46,6 +45,16 @@ pub fn definitions(state: &AppState) -> Vec<Value> {
         .map(|t| function_def(t.name, t.description, (t.schema)()))
         .collect();
 
+    out.push(function_def(
+        "list_attention",
+        "List the ranked items that need the owner's attention (at most 50).",
+        json!({
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+        }),
+    ));
     out.push(function_def(
         "list_reminders",
         "List pending (not yet completed) reminders, soonest first.",
@@ -107,26 +116,16 @@ fn cut_result(mut text: String) -> String {
     text
 }
 
-fn validate_reminder(args: &Value, now: OffsetDateTime) -> Result<(String, String), String> {
-    let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
-    for key in obj.keys() {
-        if !matches!(key.as_str(), "text" | "dueAt") {
-            return Err(format!("Unknown field \"{key}\" in arguments."));
-        }
-    }
-    let text = obj
-        .get("text")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .ok_or_else(|| INVALID_ARGS.to_string())?;
+pub fn check_reminder(
+    text: &str,
+    due_raw: &str,
+    now: OffsetDateTime,
+) -> Result<(String, String), String> {
+    let text = text.trim();
     let len = text.chars().count();
     if len == 0 || len > MAX_REMINDER_CHARS {
         return Err("Reminder text must be 1 to 300 characters.".to_string());
     }
-    let due_raw = obj
-        .get("dueAt")
-        .and_then(Value::as_str)
-        .ok_or_else(|| INVALID_ARGS.to_string())?;
     let due = OffsetDateTime::parse(due_raw, &Rfc3339)
         .map_err(|_| "dueAt must be an RFC 3339 timestamp with a timezone offset.".to_string())?;
     if due <= now {
@@ -138,6 +137,24 @@ fn validate_reminder(args: &Value, now: OffsetDateTime) -> Result<(String, Strin
     Ok((text.to_string(), calendar::format_instant(due)))
 }
 
+fn validate_reminder(args: &Value, now: OffsetDateTime) -> Result<(String, String), String> {
+    let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
+    for key in obj.keys() {
+        if !matches!(key.as_str(), "text" | "dueAt") {
+            return Err(format!("Unknown field \"{key}\" in arguments."));
+        }
+    }
+    let text = obj
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    let due_raw = obj
+        .get("dueAt")
+        .and_then(Value::as_str)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    check_reminder(text, due_raw, now)
+}
+
 pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcome, String> {
     let args = parse_arguments(arguments)?;
     let state = app.state::<AppState>();
@@ -145,6 +162,31 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
     let now_str = calendar::format_instant(now);
 
     match name {
+        "list_attention" => {
+            let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
+            if !obj.is_empty() {
+                return Err(INVALID_ARGS.to_string());
+            }
+            let ranked = triage::current_ranked(&state, now).await?;
+            let entries: Vec<Value> = ranked
+                .into_iter()
+                .take(MAX_ATTENTION_ITEMS)
+                .map(|r| {
+                    json!({
+                        "key": r.item.key,
+                        "source": r.item.source,
+                        "context": r.item.context,
+                        "title": r.item.title,
+                        "detail": r.item.detail,
+                        "priority": r.priority,
+                        "reason": r.reason,
+                    })
+                })
+                .collect();
+            let json =
+                serde_json::to_string(&entries).map_err(|_| "Internal error.".to_string())?;
+            Ok(Outcome::Result(cut_result(json)))
+        }
         "list_reminders" => {
             let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
             if !obj.is_empty() {
@@ -166,13 +208,10 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             )))
         }
         "propose_memory" => {
-            let (approval_id, summary) =
+            let (_approval_id, summary) =
                 approvals::propose(&state.pool, name, &args, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting {
-                approval_id,
-                summary,
-            })
+            Ok(Outcome::Waiting { summary })
         }
         "generate_report" => Err("Unknown tool, or it is not available right now.".to_string()),
         _ => {
@@ -184,13 +223,10 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
                     Ok(Outcome::Result(cut_result(text)))
                 }
                 Gate::Write => {
-                    let (approval_id, summary) =
+                    let (_approval_id, summary) =
                         approvals::propose(&state.pool, name, &args, &now_str).await?;
                     let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-                    Ok(Outcome::Waiting {
-                        approval_id,
-                        summary,
-                    })
+                    Ok(Outcome::Waiting { summary })
                 }
             }
         }
@@ -316,6 +352,7 @@ mod tests {
         assert!(names.contains(&"list_mail"));
         assert!(names.contains(&"get_report"));
         assert!(!names.contains(&"generate_report"));
+        assert!(names.contains(&"list_attention"));
         assert!(names.contains(&"list_reminders"));
         assert!(names.contains(&"set_reminder"));
         assert!(names.contains(&"propose_memory"));

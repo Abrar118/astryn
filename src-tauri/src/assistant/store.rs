@@ -1,6 +1,4 @@
 //! Storage for the local assistant.
-// Used by the assistant commands added in the next steps.
-#![allow(dead_code)]
 
 use std::collections::HashSet;
 

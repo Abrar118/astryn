@@ -1,6 +1,4 @@
 //! Batched local-model triage for collected assistant items.
-// Used by the assistant commands added in the next steps.
-#![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -9,10 +7,12 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
+use time::OffsetDateTime;
 
 use super::items::{self, Item};
 use super::router::{Router, RouterError};
 use super::store::{self, LabelRow, TriageRow};
+use crate::commands::AppState;
 
 pub const BATCH: usize = 8;
 const MAX_FIELD_CHARS: usize = 140;
@@ -314,6 +314,20 @@ pub fn ranked(items: Vec<Item>, triage: &[TriageRow], labels: &[LabelRow]) -> Ve
             .then_with(|| items::compare_items(&a.item, &b.item))
     });
     out
+}
+
+pub async fn current_ranked(
+    state: &AppState,
+    now: OffsetDateTime,
+) -> Result<Vec<RankedItem>, String> {
+    let items = items::collect(state, now).await?;
+    let done = store::load_triage(&state.pool)
+        .await
+        .map_err(|_| "Internal error.".to_string())?;
+    let labels = store::load_labels(&state.pool)
+        .await
+        .map_err(|_| "Internal error.".to_string())?;
+    Ok(ranked(items, &done, &labels))
 }
 
 #[cfg(test)]

@@ -1,7 +1,5 @@
 //! Local assistant chat loop with bounded history, wrapped tool results,
 //! and cancellation guards.
-// Used by the assistant commands added in the next steps.
-#![allow(dead_code)]
 
 use std::future::Future;
 use std::sync::atomic::Ordering;
@@ -270,6 +268,9 @@ pub async fn run_loop(
         }));
 
         for call in &reply.tool_calls {
+            if !keep_going() {
+                return stop_or_err(&visible);
+            }
             let outcome = if tool_chars < MAX_TOOL_CHARS {
                 tools.call(&call.name, &call.arguments).await
             } else {
@@ -304,7 +305,11 @@ pub(crate) async fn send_with_state(
 ) -> Result<MessageRow, String> {
     let text = validate_text(&text)?;
     let generation = state.assistant.generation.load(Ordering::SeqCst);
-    let keep_going = move || state.assistant.generation.load(Ordering::SeqCst) == generation;
+    let chat_generation = state.assistant.chat_generation.load(Ordering::SeqCst);
+    let keep_going = move || {
+        state.assistant.generation.load(Ordering::SeqCst) == generation
+            && state.assistant.chat_generation.load(Ordering::SeqCst) == chat_generation
+    };
     let keep_ref: &(dyn Fn() -> bool + Send + Sync) = &keep_going;
     let tool_defs = tools::definitions(state);
 
@@ -576,7 +581,6 @@ mod tests {
         let tools = FakeTools::new(|name, _| match name {
             "first" => Ok(Outcome::Result("one".to_string())),
             "second" => Ok(Outcome::Waiting {
-                approval_id: 7,
                 summary: "Delete local task t1".to_string(),
             }),
             _ => Err("bad".to_string()),

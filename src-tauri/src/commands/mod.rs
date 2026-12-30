@@ -21,6 +21,7 @@ use crate::secrets::SecretStore;
 
 const LINEAR_KEY_ACCOUNT: &str = "linear_api_key";
 
+pub mod assistant;
 pub mod bitbucket;
 pub mod clickup;
 pub mod doc_links;
@@ -228,6 +229,8 @@ pub enum CmdError {
     JiraForbidden,
     #[error("Jira rejected the request.")]
     JiraApi,
+    #[error("{0}")]
+    Assistant(String),
 }
 
 impl serde::Serialize for CmdError {

@@ -156,6 +156,11 @@ pub fn run() {
                 .expect("failed to initialize database (directory or migrations)");
             tauri::async_runtime::block_on(db::issues::recover_pending_deletes(&pool))
                 .expect("failed to recover pending issue deletions");
+            tauri::async_runtime::block_on(assistant::store::fail_running(
+                &pool,
+                "Astryn closed while this was running. Check whether it happened.",
+            ))
+            .expect("failed to recover running assistant actions");
             let module_state = tauri::async_runtime::block_on(modules::load_state(&pool))
                 .expect("failed to load module state");
             let disabled_screens =
@@ -271,6 +276,7 @@ pub fn run() {
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move { mcp::start_on_launch(&handle).await });
+            assistant::schedule::start(app.handle().clone());
 
             // macOS: replace the default app menu with one that OMITS "Close
             // Window" so its Cmd+W accelerator doesn't fire before the webview.
@@ -386,6 +392,28 @@ pub fn run() {
             commands::local_llm::download_local_model,
             commands::local_llm::cancel_local_model_download,
             commands::local_llm::remove_local_model,
+            commands::assistant::assistant_status,
+            commands::assistant::get_assistant_settings,
+            commands::assistant::set_assistant_settings,
+            commands::assistant::run_assistant_brief,
+            commands::assistant::get_assistant_brief,
+            commands::assistant::list_attention,
+            commands::assistant::triage_now,
+            commands::assistant::label_attention,
+            commands::assistant::get_label_stats,
+            commands::assistant::assistant_send,
+            commands::assistant::assistant_cancel,
+            commands::assistant::assistant_history,
+            commands::assistant::assistant_clear_history,
+            commands::assistant::list_assistant_memories,
+            commands::assistant::delete_assistant_memory,
+            commands::assistant::list_assistant_reminders,
+            commands::assistant::add_assistant_reminder,
+            commands::assistant::complete_assistant_reminder,
+            commands::assistant::delete_assistant_reminder,
+            commands::assistant::list_assistant_approvals,
+            commands::assistant::approve_assistant_action,
+            commands::assistant::reject_assistant_action,
             commands::local_tasks::list_local_tree,
             commands::local_tasks::create_local_space,
             commands::local_tasks::rename_local_space,
@@ -501,15 +529,24 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
-    app.run(|_app, _event| {
-        // macOS: clicking the Dock icon brings a hidden window back.
-        #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Reopen {
-            has_visible_windows: false,
-            ..
-        } = _event
-        {
-            tray::show_main(_app);
+    app.run(|app, event| {
+        match event {
+            // macOS: clicking the Dock icon brings a hidden window back.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => {
+                tray::show_main(app);
+            }
+            tauri::RunEvent::Exit => {
+                let state = app.state::<AppState>();
+                let _ = tauri::async_runtime::block_on(tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    assistant::engine::shut_down(&state),
+                ));
+            }
+            _ => {}
         }
     });
 }

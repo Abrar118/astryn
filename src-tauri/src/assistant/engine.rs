@@ -1,7 +1,5 @@
 //! Lifecycle, settings, and model ownership for the local assistant.
 //! Astryn only ever unloads a model that it loaded itself.
-// Used by the assistant commands added in the next steps.
-#![allow(dead_code)]
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,7 +27,10 @@ const OFF_MSG: &str = "The assistant is off.";
 pub struct AssistantState {
     busy: tokio::sync::Mutex<()>,
     loaded: std::sync::Mutex<Option<Loaded>>,
+    /// Bumped when the assistant is turned off: stops everything.
     pub generation: AtomicU64,
+    /// Bumped by the chat's Stop button: stops only the chat.
+    pub chat_generation: AtomicU64,
 }
 
 struct Loaded {
@@ -51,7 +52,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: false,
-            brief_times: vec!["09:00".to_string()],
+            brief_times: Vec::new(),
             idle_minutes: 5,
         }
     }

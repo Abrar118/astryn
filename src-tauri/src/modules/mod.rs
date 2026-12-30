@@ -465,7 +465,29 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "get_local_model_status"
         | "download_local_model"
         | "cancel_local_model_download"
-        | "remove_local_model" => Some(ModuleId::Llm),
+        | "remove_local_model"
+        | "assistant_status"
+        | "get_assistant_settings"
+        | "set_assistant_settings"
+        | "run_assistant_brief"
+        | "get_assistant_brief"
+        | "list_attention"
+        | "triage_now"
+        | "label_attention"
+        | "get_label_stats"
+        | "assistant_send"
+        | "assistant_cancel"
+        | "assistant_history"
+        | "assistant_clear_history"
+        | "list_assistant_memories"
+        | "delete_assistant_memory"
+        | "list_assistant_reminders"
+        | "add_assistant_reminder"
+        | "complete_assistant_reminder"
+        | "delete_assistant_reminder"
+        | "list_assistant_approvals"
+        | "approve_assistant_action"
+        | "reject_assistant_action" => Some(ModuleId::Llm),
         "generate_report" | "cancel_report" | "get_report_sections" | "set_report_sections" => {
             Some(ModuleId::Reports)
         }
@@ -615,6 +637,7 @@ mod tests {
             ("clickup.rs", include_str!("../commands/clickup.rs")),
             ("reports.rs", include_str!("../commands/reports.rs")),
             ("local_llm.rs", include_str!("../commands/local_llm.rs")),
+            ("assistant.rs", include_str!("../commands/assistant.rs")),
             ("local_tasks.rs", include_str!("../commands/local_tasks.rs")),
             ("bitbucket.rs", include_str!("../commands/bitbucket.rs")),
             ("gitlab.rs", include_str!("../commands/gitlab.rs")),

@@ -1,6 +1,4 @@
 //! Client for the local llama.cpp router server.
-// Used by the assistant commands added in the next step.
-#![allow(dead_code)]
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr};

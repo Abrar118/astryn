@@ -1,0 +1,648 @@
+//! Tauri commands for the local assistant: status, settings, brief, triage,
+//! attention labels, chat, memories, reminders, and approvals.
+
+use std::sync::atomic::Ordering;
+
+use serde::Serialize;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, State};
+use time::OffsetDateTime;
+
+use super::reports::get_llm_config_logic;
+use super::{AppState, CmdError};
+use crate::assistant::router::{ModelState, RouterError};
+use crate::assistant::triage::RankedItem;
+use crate::assistant::{approvals, chat, engine, items, schedule, store, tools, triage};
+use crate::generators::presets;
+use crate::google::calendar;
+
+const MAX_HISTORY_LIST: i64 = 100;
+const MAX_APPROVAL_LIST: i64 = 100;
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantStatus {
+    pub enabled: bool,
+    pub configured: bool,
+    pub router: &'static str,
+    pub our_model: Option<String>,
+    pub our_model_loaded: bool,
+    pub other_model: Option<String>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalView {
+    #[serde(flatten)]
+    pub row: store::ApprovalRow,
+    pub digest: String,
+}
+
+async fn set_assistant_settings_logic(
+    state: &AppState,
+    settings: engine::Settings,
+) -> Result<engine::Settings, CmdError> {
+    let before = engine::load_settings(&state.pool)
+        .await
+        .map_err(CmdError::Assistant)?;
+    // A time that already passed today must not load the model right away.
+    if settings.enabled && (!before.enabled || before.brief_times != settings.brief_times) {
+        schedule::skip_past_briefs(&state.pool, OffsetDateTime::now_utc())
+            .await
+            .map_err(|_| CmdError::Internal)?;
+    }
+    engine::save_settings(&state.pool, &settings)
+        .await
+        .map_err(CmdError::Assistant)?;
+    if before.enabled && !settings.enabled {
+        engine::shut_down(state).await;
+    }
+    engine::load_settings(&state.pool)
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+async fn label_attention_logic(
+    state: &AppState,
+    item_key: &str,
+    urgent: bool,
+    now: OffsetDateTime,
+) -> Result<(), CmdError> {
+    let current = items::collect(state, now)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    let item = current
+        .iter()
+        .find(|i| i.key == item_key)
+        .ok_or(CmdError::InvalidInput)?;
+    let now_str = calendar::format_instant(now);
+    store::save_label(&state.pool, &item.key, &item.version, urgent, &now_str)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn assistant_status(state: State<'_, AppState>) -> Result<AssistantStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    let settings = engine::load_settings(&state.pool)
+        .await
+        .map_err(CmdError::Assistant)?;
+    let cfg = get_llm_config_logic(state.secret_store.clone(), &state.pool).await?;
+    let is_llamacpp = cfg
+        .as_ref()
+        .is_some_and(|c| c.provider == presets::LLAMACPP && !c.model.trim().is_empty());
+    let our_model = if is_llamacpp {
+        cfg.as_ref().map(|c| c.model.clone())
+    } else {
+        None
+    };
+    if !settings.enabled || !is_llamacpp {
+        return Ok(AssistantStatus {
+            enabled: settings.enabled,
+            configured: is_llamacpp,
+            router: "off",
+            our_model,
+            our_model_loaded: false,
+            other_model: None,
+        });
+    }
+    let Ok((router, model)) = engine::connect(&state).await else {
+        return Ok(AssistantStatus {
+            enabled: true,
+            configured: true,
+            router: "error",
+            our_model,
+            our_model_loaded: false,
+            other_model: None,
+        });
+    };
+    match router.models().await {
+        Ok(list) => {
+            let our_model_loaded = list.iter().any(|m| {
+                m.id == model && matches!(m.state, ModelState::Loaded | ModelState::Sleeping)
+            });
+            let other_model = list
+                .iter()
+                .find(|m| {
+                    m.id != model
+                        && matches!(
+                            m.state,
+                            ModelState::Loading | ModelState::Loaded | ModelState::Sleeping
+                        )
+                })
+                .map(|m| m.id.clone());
+            Ok(AssistantStatus {
+                enabled: true,
+                configured: true,
+                router: "ready",
+                our_model: Some(model),
+                our_model_loaded,
+                other_model,
+            })
+        }
+        Err(RouterError::Down) => Ok(AssistantStatus {
+            enabled: true,
+            configured: true,
+            router: "down",
+            our_model: Some(model),
+            our_model_loaded: false,
+            other_model: None,
+        }),
+        Err(RouterError::Unauthorized) => Ok(AssistantStatus {
+            enabled: true,
+            configured: true,
+            router: "unauthorized",
+            our_model: Some(model),
+            our_model_loaded: false,
+            other_model: None,
+        }),
+        Err(_) => Ok(AssistantStatus {
+            enabled: true,
+            configured: true,
+            router: "error",
+            our_model: Some(model),
+            our_model_loaded: false,
+            other_model: None,
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn get_assistant_settings(
+    state: State<'_, AppState>,
+) -> Result<engine::Settings, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    engine::load_settings(&state.pool)
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn set_assistant_settings(
+    state: State<'_, AppState>,
+    settings: engine::Settings,
+) -> Result<engine::Settings, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    set_assistant_settings_logic(&state, settings).await
+}
+
+#[tauri::command]
+pub async fn run_assistant_brief(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    replace: bool,
+) -> Result<store::BriefRow, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    schedule::run_brief(&app, replace)
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn get_assistant_brief(
+    state: State<'_, AppState>,
+) -> Result<Option<store::BriefRow>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    store::latest_brief(&state.pool)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn list_attention(state: State<'_, AppState>) -> Result<Vec<RankedItem>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    triage::current_ranked(&state, OffsetDateTime::now_utc())
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn triage_now(state: State<'_, AppState>, replace: bool) -> Result<usize, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    let now = OffsetDateTime::now_utc();
+    let now_str = calendar::format_instant(now);
+    let state_ref: &AppState = &state;
+    let generation = state_ref.assistant.generation.load(Ordering::SeqCst);
+    let keep_going = || state_ref.assistant.generation.load(Ordering::SeqCst) == generation;
+    let current = items::collect(&state, now)
+        .await
+        .map_err(CmdError::Assistant)?;
+    let current_ref = &current;
+    let now_str_ref = &now_str;
+    let keep_ref: &(dyn Fn() -> bool + Send + Sync) = &keep_going;
+    engine::with_model(state_ref, replace, keep_ref, |router, model| async move {
+        triage::run(
+            &router,
+            &model,
+            &state_ref.pool,
+            current_ref,
+            now_str_ref,
+            keep_ref,
+        )
+        .await
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn label_attention(
+    state: State<'_, AppState>,
+    item_key: String,
+    urgent: bool,
+) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    label_attention_logic(&state, &item_key, urgent, OffsetDateTime::now_utc()).await
+}
+
+#[tauri::command]
+pub async fn get_label_stats(state: State<'_, AppState>) -> Result<store::LabelStats, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    store::label_stats(&state.pool)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn assistant_send(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+    replace: bool,
+    on_text: Channel<String>,
+) -> Result<store::MessageRow, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    chat::send(&app, text, replace, &mut |chunk| {
+        let _ = on_text.send(chunk.to_string());
+    })
+    .await
+    .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn assistant_cancel(state: State<'_, AppState>) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    state
+        .assistant
+        .chat_generation
+        .fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn assistant_history(
+    state: State<'_, AppState>,
+) -> Result<Vec<store::MessageRow>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    store::list_messages(&state.pool, MAX_HISTORY_LIST)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn assistant_clear_history(state: State<'_, AppState>) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    store::clear_messages(&state.pool)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn list_assistant_memories(
+    state: State<'_, AppState>,
+) -> Result<Vec<store::MemoryRow>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    store::list_memories(&state.pool)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn delete_assistant_memory(state: State<'_, AppState>, id: i64) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    store::delete_memory(&state.pool, id)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_assistant_reminders(
+    state: State<'_, AppState>,
+) -> Result<Vec<store::ReminderRow>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    store::list_reminders(&state.pool)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn add_assistant_reminder(
+    state: State<'_, AppState>,
+    text: String,
+    due_at: String,
+) -> Result<store::ReminderRow, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    let now = OffsetDateTime::now_utc();
+    let (clean_text, due_utc) =
+        tools::check_reminder(&text, &due_at, now).map_err(CmdError::Assistant)?;
+    let now_str = calendar::format_instant(now);
+    let id = store::add_reminder(&state.pool, &clean_text, &due_utc, &now_str)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(store::ReminderRow {
+        id,
+        text: clean_text,
+        due_at: due_utc,
+        notified_at: None,
+        done_at: None,
+        created_at: now_str,
+    })
+}
+
+#[tauri::command]
+pub async fn complete_assistant_reminder(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    let now_str = calendar::format_instant(OffsetDateTime::now_utc());
+    store::complete_reminder(&state.pool, id, &now_str)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_assistant_reminder(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    store::delete_reminder(&state.pool, id)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_assistant_approvals(
+    state: State<'_, AppState>,
+) -> Result<Vec<ApprovalView>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    let rows = store::list_approvals(&state.pool, MAX_APPROVAL_LIST)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let digest = approvals::digest(&row.kind, &row.payload);
+            ApprovalView { row, digest }
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn approve_assistant_action(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    digest: String,
+) -> Result<store::ApprovalRow, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    approvals::approve(&app, id, &digest)
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn reject_assistant_action(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<store::ApprovalRow, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    approvals::reject(&app, id)
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assistant::router::LoadTiming;
+    use crate::commands::reports::set_llm_config_logic;
+    use crate::commands::test_state;
+    use crate::modules::ModuleId;
+    use serde_json::{json, Value};
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    async fn read_request(sock: &mut TcpStream) -> Option<(String, String)> {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let header_end = loop {
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+            let n = sock.read(&mut tmp).await.ok()?;
+            if n == 0 {
+                return None;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        };
+        let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+        let line = head.lines().next()?.trim_end_matches('\r').to_string();
+        let content_len = head
+            .lines()
+            .skip(1)
+            .find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                if k.trim().eq_ignore_ascii_case("content-length") {
+                    v.trim().parse::<usize>().ok()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0);
+        while buf.len() < header_end + content_len {
+            let n = sock.read(&mut tmp).await.ok()?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        let body =
+            String::from_utf8_lossy(&buf[header_end..(header_end + content_len).min(buf.len())])
+                .into_owned();
+        Some((line, body))
+    }
+
+    async fn serve(
+        responses: Vec<(&'static str, Value)>,
+    ) -> (String, Arc<Mutex<Vec<(String, String)>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let rec = recorded.clone();
+        let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let Some((line, body)) = read_request(&mut sock).await else {
+                    continue;
+                };
+                rec.lock().unwrap().push((line, body));
+                let (status, payload) = queue
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or(("500 Internal Server Error", json!({})));
+                let bytes = payload.to_string();
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{bytes}",
+                    bytes.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.flush().await;
+            }
+        });
+        (format!("http://{addr}"), recorded)
+    }
+
+    fn fast_timing() -> LoadTiming {
+        LoadTiming {
+            poll: Duration::from_millis(5),
+            limit: Duration::from_millis(500),
+        }
+    }
+
+    fn always() -> bool {
+        true
+    }
+
+    #[tokio::test]
+    async fn label_attention_refuses_unknown_key() {
+        let (_d, state) = test_state(&[ModuleId::Llm]).await;
+        let now = calendar::parse_instant("2026-12-30T10:00:00Z").unwrap();
+        let err = label_attention_logic(&state, "ticket:linear:does-not-exist", true, now)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CmdError::InvalidInput));
+        assert!(store::load_labels(&state.pool).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn turning_off_assistant_unloads_only_our_model() {
+        // Case 1: Astryn loaded `ours` -> turning off unloads `ours`.
+        let (url, recorded) = serve(vec![
+            (
+                "200 OK",
+                json!({ "data": [{ "id": "ours", "status": { "value": "unloaded" } }] }),
+            ),
+            ("200 OK", json!({})),
+            (
+                "200 OK",
+                json!({ "data": [{ "id": "ours", "status": { "value": "loaded" } }] }),
+            ),
+            ("200 OK", json!({})),
+        ])
+        .await;
+        let (_d1, state) = test_state(&[ModuleId::Llm]).await;
+        set_llm_config_logic(
+            state.secret_store.clone(),
+            &state.pool,
+            "llamacpp".to_string(),
+            url,
+            "ours".to_string(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        engine::save_settings(
+            &state.pool,
+            &engine::Settings {
+                enabled: true,
+                ..engine::Settings::default()
+            },
+        )
+        .await
+        .unwrap();
+        engine::with_model_timed(&state, false, fast_timing(), &always, |_, _| async {
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        set_assistant_settings_logic(
+            &state,
+            engine::Settings {
+                enabled: false,
+                ..engine::Settings::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let log = recorded.lock().unwrap();
+        assert_eq!(log.last().unwrap().0, "POST /models/unload HTTP/1.1");
+        assert_eq!(
+            serde_json::from_str::<Value>(&log.last().unwrap().1).unwrap(),
+            json!({ "model": "ours" })
+        );
+        drop(log);
+
+        // Case 2: `ours` was already loaded by the owner -> turning off sends no unload.
+        let (url2, recorded2) = serve(vec![(
+            "200 OK",
+            json!({ "data": [{ "id": "ours", "status": { "value": "loaded" } }] }),
+        )])
+        .await;
+        let (_d2, state2) = test_state(&[ModuleId::Llm]).await;
+        set_llm_config_logic(
+            state2.secret_store.clone(),
+            &state2.pool,
+            "llamacpp".to_string(),
+            url2,
+            "ours".to_string(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        engine::save_settings(
+            &state2.pool,
+            &engine::Settings {
+                enabled: true,
+                ..engine::Settings::default()
+            },
+        )
+        .await
+        .unwrap();
+        engine::with_model_timed(&state2, false, fast_timing(), &always, |_, _| async {
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        set_assistant_settings_logic(
+            &state2,
+            engine::Settings {
+                enabled: false,
+                ..engine::Settings::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let log2 = recorded2.lock().unwrap();
+        assert!(log2.iter().all(|(line, _)| !line.starts_with("POST ")));
+    }
+}
