@@ -179,6 +179,7 @@ pub async fn remove_module_data_logic(
                 .execute(pool)
                 .await
                 .map_err(db_err)?;
+            crate::assistant::store::wipe(pool).await.map_err(db_err)?;
             keychain(&store, |s| s.delete(LLM_API_KEY_ACCOUNT)).await?;
         }
         ModuleId::Teams => {
@@ -846,12 +847,60 @@ mod tests {
         store.set("llm_api_key", "x").unwrap();
         db::save_setting(&pool, "llm_base_url", "u").await.unwrap();
         db::save_setting(&pool, "llm_model", "m").await.unwrap();
+        let now = "2026-12-30T09:00:00Z";
+        crate::assistant::store::save_triage(
+            &pool,
+            &[crate::assistant::store::TriageRow {
+                item_key: "k1".into(),
+                version: "v1".into(),
+                priority: "today".into(),
+                reason: "r".into(),
+                suggested_action: "a".into(),
+                model: "m".into(),
+                created_at: now.into(),
+            }],
+        )
+        .await
+        .unwrap();
+        crate::assistant::store::save_label(&pool, "k1", "v1", true, now)
+            .await
+            .unwrap();
+        crate::assistant::store::add_reminder(&pool, "rem", now, now)
+            .await
+            .unwrap();
+        crate::assistant::store::add_memory(&pool, "mem", now)
+            .await
+            .unwrap();
+        crate::assistant::store::add_message(&pool, "user", "hi", now)
+            .await
+            .unwrap();
+        crate::assistant::store::add_approval(&pool, "kind", "{}", "sum", now)
+            .await
+            .unwrap();
+        crate::assistant::store::save_brief(&pool, "2026-12-30", "brief", true, now)
+            .await
+            .unwrap();
         remove_module_data_logic(&pool, store.clone(), &state(&[]), ModuleId::Llm)
             .await
             .unwrap();
         assert_eq!(store.get("llm_api_key").unwrap(), None);
         assert_eq!(db::load_setting(&pool, "llm_base_url").await.unwrap(), None);
         assert_eq!(db::load_setting(&pool, "llm_model").await.unwrap(), None);
+        for table in [
+            "assistant_triage",
+            "assistant_labels",
+            "assistant_reminders",
+            "assistant_memories",
+            "assistant_messages",
+            "assistant_approvals",
+            "assistant_briefs",
+        ] {
+            let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(n, 0, "{table} not emptied");
+        }
     }
 
     #[tokio::test]
