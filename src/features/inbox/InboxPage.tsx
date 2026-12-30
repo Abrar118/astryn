@@ -2,7 +2,7 @@ import { lazy, Suspense, useRef, useState, type ComponentType, type KeyboardEven
 import { cn } from "@/lib/utils";
 import { MODULES, useModules } from "@/lib/modules";
 import type { ModuleId } from "@/lib/commands";
-import { storedInboxSource } from "./inboxSource";
+import { setInboxSource, storedInboxSource } from "./inboxSource";
 
 const InboxView = lazy(() =>
   import("./InboxView").then((m) => ({ default: m.InboxView })),
