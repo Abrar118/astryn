@@ -180,6 +180,7 @@ pub async fn remove_module_data_logic(
                 .await
                 .map_err(db_err)?;
             crate::assistant::store::wipe(pool).await.map_err(db_err)?;
+            crate::phone::store::wipe(pool).await.map_err(db_err)?;
             keychain(&store, |s| s.delete(LLM_API_KEY_ACCOUNT)).await?;
         }
         ModuleId::Teams => {
@@ -886,6 +887,13 @@ mod tests {
         crate::assistant::store::save_brief(&pool, "2026-12-30", "brief", true, now)
             .await
             .unwrap();
+        let phone_id =
+            crate::phone::store::create(&pool, &crate::phone::store::hash("tok"), "Phone", now)
+                .await
+                .unwrap();
+        crate::phone::store::set_push(&pool, phone_id, "https://push.example/1")
+            .await
+            .unwrap();
         remove_module_data_logic(&pool, store.clone(), &state(&[]), ModuleId::Llm)
             .await
             .unwrap();
@@ -900,6 +908,8 @@ mod tests {
             "assistant_messages",
             "assistant_approvals",
             "assistant_briefs",
+            "phone_sessions",
+            "phone_push",
         ] {
             let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
                 .fetch_one(&pool)

@@ -18,6 +18,7 @@ mod local_llm;
 mod local_tasks;
 mod mcp;
 mod modules;
+mod phone;
 mod secrets;
 mod slack;
 mod teams;
