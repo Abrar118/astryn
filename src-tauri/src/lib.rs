@@ -1,3 +1,4 @@
+mod assistant;
 mod bitbucket;
 mod clickup;
 mod code_host;
