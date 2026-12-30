@@ -27,8 +27,10 @@ pub struct DocsStatus {
     pub token_present: bool,
     /// Whether a ClickUp token is stored (ClickUp Doc sources need it to sync).
     pub clickup_token_present: bool,
-    /// Whether a Google account is signed in (Google Drive sources need it to sync).
+    /// Whether at least one Google account assigned to Drive is signed in.
     pub google_signed_in: bool,
+    /// Number of Google accounts assigned to Drive (UI shows account emails when > 1).
+    pub google_drive_account_count: i64,
     pub source_count: i64,
 }
 
@@ -141,7 +143,31 @@ pub async fn get_docs_status_logic(
     };
     let token_present = has(GITHUB_TOKEN_ACCOUNT).await?;
     let clickup_token_present = has(CLICKUP_TOKEN_ACCOUNT).await?;
-    let google_signed_in = has(crate::google::REFRESH_TOKEN_ACCOUNT).await?;
+    let drive_accounts =
+        crate::db::google::accounts_for_service(pool, crate::modules::ModuleId::GoogleDrive)
+            .await
+            .map_err(|_| CmdError::Internal)?;
+    let google_drive_account_count = drive_accounts.len() as i64;
+    let google_signed_in = if drive_accounts.is_empty() {
+        false
+    } else {
+        let s = store.clone();
+        let keys: Vec<String> = drive_accounts
+            .iter()
+            .map(|a| crate::google::refresh_token_account(&a.id))
+            .collect();
+        tokio::task::spawn_blocking(move || {
+            for k in keys {
+                if s.get(&k)?.is_some() {
+                    return Ok(true);
+                }
+            }
+            Ok::<bool, crate::secrets::SecretError>(false)
+        })
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .map_err(|_| CmdError::SecretStore)?
+    };
     let source_count = ddb::list_docs_sources(pool)
         .await
         .map_err(|_| CmdError::Internal)?
@@ -150,6 +176,7 @@ pub async fn get_docs_status_logic(
         token_present,
         clickup_token_present,
         google_signed_in,
+        google_drive_account_count,
         source_count,
     })
 }
@@ -1451,6 +1478,33 @@ mod tests {
         .await
         .unwrap();
         assert!(!off[0].available);
+    }
+
+    #[tokio::test]
+    async fn status_reports_google_signed_in_for_any_drive_assigned_account() {
+        let (_d, pool) = pool().await;
+        let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
+        crate::db::google::upsert_account(&pool, "acct2", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
+        // Not assigned to Drive yet -> false even with a token.
+        store.set("google_refresh_token.acct2", "rt").unwrap();
+        assert!(
+            !get_docs_status_logic(store.clone(), &pool)
+                .await
+                .unwrap()
+                .google_signed_in
+        );
+        // Assigned to Drive -> true for non-default account id.
+        crate::db::google::assign_service(&pool, "acct2", crate::modules::ModuleId::GoogleDrive)
+            .await
+            .unwrap();
+        assert!(
+            get_docs_status_logic(store, &pool)
+                .await
+                .unwrap()
+                .google_signed_in
+        );
     }
 
     #[tokio::test]

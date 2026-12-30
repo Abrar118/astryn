@@ -16,7 +16,7 @@ import { mountIssueMentionHoverCard } from "@/features/drawer/comments/IssueMent
 import type { MentionTarget } from "@/features/drawer/markdownComponents";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { useGoogleCalendarSync, useGoogleEvents } from "@/lib/googleQueries";
+import { useGoogleCalendarSync, useGoogleEvents, useGoogleReady } from "@/lib/googleQueries";
 import type { GoogleEvent } from "@/lib/commands";
 import { eventAccent, useReadableOn } from "./eventStyle";
 import { GoogleEventDetail, type EventAnchor } from "./GoogleEventDetail";
@@ -164,6 +164,7 @@ export function CalendarPage() {
   const { data: unscheduled } = useUnscheduledTasks(filters);
   const { data: allIssues } = useTasks({});
   useGoogleCalendarSync();
+  const { accounts: calendarAccounts } = useGoogleReady("google-calendar");
   const { data: googleEvents } = useGoogleEvents(range);
   const [detail, setDetail] = useState<EventAnchor | null>(null);
   const closeDetail = useCallback(() => setDetail(null), []);
@@ -328,7 +329,7 @@ export function CalendarPage() {
           onCollapseChange={handleRailLayout}
         />
       </div>
-      {detail && <GoogleEventDetail anchor={detail} onClose={closeDetail} />}
+      {detail && <GoogleEventDetail anchor={detail} showAccount={calendarAccounts.length > 1} onClose={closeDetail} />}
     </div>
   );
 }

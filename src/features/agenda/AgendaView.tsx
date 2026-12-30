@@ -11,7 +11,7 @@ import { buildHeatmap, agendaCounts, type AgendaCounts, type HeatWeek } from "./
 import { HeatMap } from "./HeatMap";
 import { LampMessage } from "./LampMessage";
 import { WeekBoard } from "./WeekBoard";
-import { useGoogleCalendarSync, useGoogleEvents } from "@/lib/googleQueries";
+import { useGoogleCalendarSync, useGoogleEvents, useGoogleReady } from "@/lib/googleQueries";
 import { GoogleEventDetail, type EventAnchor } from "@/features/calendar/GoogleEventDetail";
 import { boardColumns } from "./weekColumns";
 import { Button } from "@/components/ui/button";
@@ -125,6 +125,7 @@ export function AgendaView() {
   const { openMenu } = useIssueMenu();
   const [, setParams] = useSearchParams();
   useGoogleCalendarSync();
+  const { accounts: calendarAccounts } = useGoogleReady("google-calendar");
   const { data: googleEvents } = useGoogleEvents({ start: win.weekStart, end: win.weekEnd });
   const [eventDetail, setEventDetail] = useState<EventAnchor | null>(null);
 
@@ -243,7 +244,13 @@ export function AgendaView() {
           </>
         )}
       </main>
-      {eventDetail && <GoogleEventDetail anchor={eventDetail} onClose={() => setEventDetail(null)} />}
+      {eventDetail && (
+        <GoogleEventDetail
+          anchor={eventDetail}
+          showAccount={calendarAccounts.length > 1}
+          onClose={() => setEventDetail(null)}
+        />
+      )}
     </div>
   );
 }

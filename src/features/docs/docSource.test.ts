@@ -47,4 +47,20 @@ describe("sourceDetail", () => {
       sourceDetail({ ...base, kind: "local", owner: null, repo: null, branch: null, location: "/home/me/notes" }),
     ).toBe("/home/me/notes");
   });
+
+  it("shows a Drive source's account email only when multiple accounts serve Drive", () => {
+    const drive: DocsSource = {
+      ...base,
+      id: "gdrive:folder/F1",
+      kind: "gdrive",
+      owner: null,
+      repo: null,
+      branch: null,
+      location: "folder/F1",
+      accountId: "a1",
+      accountEmail: "work@corp.example",
+    };
+    expect(sourceDetail(drive, false)).toBe("Google Drive folder");
+    expect(sourceDetail(drive, true)).toBe("Google Drive · work@corp.example");
+  });
 });

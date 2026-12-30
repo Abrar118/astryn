@@ -748,7 +748,10 @@ mod tests {
         let (_d, pool) = pool().await;
         let store = std::sync::Arc::new(FakeSecretStore::default());
         store.set("google_refresh_token", "rt").unwrap();
-        db::docs::insert_gdrive_docs_source(&pool, "Handbook", "folder/abc", "now")
+        db::google::upsert_account(&pool, "default", None, &[], "now")
+            .await
+            .unwrap();
+        db::docs::insert_gdrive_docs_source(&pool, "Handbook", "folder/abc", "default", "now")
             .await
             .unwrap();
         let id = db::docs::gdrive_source_id("folder/abc");

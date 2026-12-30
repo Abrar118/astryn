@@ -53,8 +53,11 @@ pub struct AuthParams<'a> {
     pub state: &'a str,
     pub scopes: &'a [String],
     /// `Some("consent")` forces the consent screen (needed for a refresh token
-    /// and whenever scopes were added).
+    /// and whenever scopes were added); `Some("select_account consent")` also
+    /// opens the account picker when adding another account.
     pub prompt: Option<&'a str>,
+    /// Pre-select an account when reconnecting it.
+    pub login_hint: Option<&'a str>,
 }
 
 pub fn auth_url(p: &AuthParams) -> String {
@@ -72,6 +75,9 @@ pub fn auth_url(p: &AuthParams) -> String {
     ];
     if let Some(prompt) = p.prompt {
         params.push(("prompt", prompt));
+    }
+    if let Some(hint) = p.login_hint.filter(|h| !h.is_empty()) {
+        params.push(("login_hint", hint));
     }
     reqwest::Url::parse_with_params(AUTH_URL, params)
         .expect("valid auth url")
@@ -292,6 +298,7 @@ mod tests {
             state: "st",
             scopes: &scopes,
             prompt: Some("consent"),
+            login_hint: Some("me@corp.example"),
         }))
         .unwrap();
         assert_eq!(url.host_str(), Some("accounts.google.com"));
@@ -300,6 +307,7 @@ mod tests {
         assert_eq!(q["access_type"], "offline");
         assert_eq!(q["include_granted_scopes"], "true");
         assert_eq!(q["prompt"], "consent");
+        assert_eq!(q["login_hint"], "me@corp.example");
         assert_eq!(q["scope"], "openid email");
         assert_eq!(q["redirect_uri"], "http://127.0.0.1:5555/callback");
         assert_eq!(q["state"], "st");

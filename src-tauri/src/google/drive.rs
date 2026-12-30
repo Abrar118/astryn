@@ -73,9 +73,12 @@ impl Root {
         }
     }
 
-    /// The folder in Drive's web app.
-    pub fn web_url(&self) -> String {
-        format!("https://drive.google.com/drive/folders/{}", self.id())
+    /// The folder in Drive's web app, with `authuser` when the account email is known.
+    pub fn web_url(&self, email: Option<&str>) -> String {
+        super::with_authuser(
+            &format!("https://drive.google.com/drive/folders/{}", self.id()),
+            email,
+        )
     }
 }
 
@@ -439,8 +442,12 @@ mod tests {
             assert_eq!(Root::parse(bad), None, "{bad}");
         }
         assert_eq!(
-            f.web_url(),
+            f.web_url(None),
             "https://drive.google.com/drive/folders/1AbC_d-e"
+        );
+        assert_eq!(
+            f.web_url(Some("me@corp.example")),
+            "https://drive.google.com/drive/folders/1AbC_d-e?authuser=me%40corp.example"
         );
     }
 

@@ -362,6 +362,7 @@ pub const CORE_COMMANDS: &[&str] = &[
     "google_sign_in",
     "cancel_google_sign_in",
     "google_sign_out",
+    "set_google_account_service",
     "get_jira_status",
     "get_keep_running",
     "set_keep_running",

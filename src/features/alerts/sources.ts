@@ -68,7 +68,7 @@ export function upcomingMeetings(events: GoogleEvent[], now: Date): GoogleEvent[
 
 export function meetingAlerts(events: GoogleEvent[], now: Date): Alert[] {
   return upcomingMeetings(events, now).map((e) => ({
-    key: `meeting:${e.id}:${e.startAt}`,
+    key: `meeting:${e.accountId}:${e.calendarId}:${e.id}:${e.startAt}`,
     title: "Meeting soon",
     body: e.title,
   }));

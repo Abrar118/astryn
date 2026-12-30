@@ -88,11 +88,13 @@ function ReaderMessage({ tone, text }: { tone: Lamp; text: string }) {
 function SourcePicker({
   sources,
   active,
+  showDriveAccount,
   onSelect,
   onManage,
 }: {
   sources: DocsSource[];
   active: DocsSource;
+  showDriveAccount: boolean;
   onSelect: (id: string) => void;
   onManage: () => void;
 }) {
@@ -130,8 +132,8 @@ function SourcePicker({
                   <SourceKindIcon kind={s.kind} className="size-3 shrink-0 text-muted-foreground" />
                   <span className="truncate">{s.name}</span>
                 </span>
-                <span className="truncate text-[12px] text-muted-foreground" title={sourceDetail(s)}>
-                  {s.available ? sourceDetail(s) : unavailableReason(s.kind)}
+                <span className="truncate text-[12px] text-muted-foreground" title={sourceDetail(s, showDriveAccount)}>
+                  {s.available ? sourceDetail(s, showDriveAccount) : unavailableReason(s.kind)}
                 </span>
               </span>
             </button>
@@ -164,6 +166,9 @@ export function DocsPage({
   const { data: status } = useDocsStatus();
   const tokenPresent = status?.tokenPresent ?? false;
   const { data: sources } = useDocsSources();
+  const showDriveAccount =
+    (status?.googleDriveAccountCount ?? 0) > 1
+    || new Set((sources ?? []).filter((s) => s.kind === "gdrive" && s.accountId).map((s) => s.accountId)).size > 1;
 
   const openSettingsAt = (section: SettingsSection) => {
     requestSettingsSection(section);
@@ -381,6 +386,7 @@ export function DocsPage({
             <SourcePicker
               sources={sources}
               active={active}
+              showDriveAccount={showDriveAccount}
               onSelect={selectSource}
               onManage={openSourceSettings}
             />

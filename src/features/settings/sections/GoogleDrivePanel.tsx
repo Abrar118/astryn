@@ -1,39 +1,72 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { gooeyToast } from "goey-toast";
 import { ChevronRight, FolderClosed, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { addGdriveDocsSource, errorText, listGoogleDriveFolders, type GoogleDriveFolder } from "@/lib/commands";
+import { Label } from "@/components/ui/label";
+import {
+  addGdriveDocsSource,
+  errorText,
+  listGoogleDriveFolders,
+  type GoogleAccountStatus,
+  type GoogleDriveFolder,
+} from "@/lib/commands";
 import { useDocsSources } from "@/lib/queries";
 import { SettingsZone } from "../SettingsPanel";
 
 const isDrive = (f: GoogleDriveFolder) => f.location.startsWith("drive/");
 
 /**
- * Pick Drive folders (or whole shared drives) as documentation sources. Browses from
- * the top level, drills into folders, or searches by name; each Add makes one Docs source.
+ * Pick Drive folders (or whole shared drives) as documentation sources. When
+ * more than one Google account serves Drive, asks which account to browse.
  */
-export function GoogleDrivePanel() {
+export function GoogleDrivePanel({ accounts }: { accounts: GoogleAccountStatus[] }) {
   const qc = useQueryClient();
   const { data: sources } = useDocsSources();
+  const [selectedAccountId, setSelectedAccountId] = useState<string>(() => accounts[0]?.id ?? "");
   const [trail, setTrail] = useState<GoogleDriveFolder[]>([]);
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [adding, setAdding] = useState<string | null>(null);
+
+  // Keep selectedAccountId valid if an account is removed or added.
+  const activeAccount = accounts.find((a) => a.id === selectedAccountId) ?? accounts[0];
+  const accountId = activeAccount?.id ?? null;
+
+  useEffect(() => {
+    if (accountId && accountId !== selectedAccountId) {
+      setSelectedAccountId(accountId);
+      setTrail([]);
+      setDraft("");
+      setSearch("");
+    }
+  }, [accountId, selectedAccountId]);
+
   const parent = trail.length > 0 ? trail[trail.length - 1].location : null;
 
   const folders = useQuery({
-    queryKey: ["google-drive-folders", parent, search],
-    queryFn: () => listGoogleDriveFolders(parent, search || null),
+    queryKey: ["google-drive-folders", accountId, parent, search],
+    queryFn: () => listGoogleDriveFolders(accountId, parent, search || null),
+    enabled: !!accountId,
     retry: false,
   });
-  const picked = new Set((sources ?? []).filter((s) => s.kind === "gdrive").map((s) => s.location));
+  const picked = new Set(
+    (sources ?? []).filter((s) => s.kind === "gdrive" && s.accountId).map((s) => s.location),
+  );
+
+  const switchAccount = (nextId: string) => {
+    setSelectedAccountId(nextId);
+    setTrail([]);
+    setDraft("");
+    setSearch("");
+  };
 
   const add = async (f: GoogleDriveFolder) => {
+    if (!accountId) return;
     setAdding(f.location);
     try {
-      const saved = await addGdriveDocsSource(f.location);
+      const saved = await addGdriveDocsSource(accountId, f.location);
       gooeyToast.success(`Added ${saved.name}`);
       for (const key of ["docs-sources", "docs-status", "docs-index-status"]) void qc.invalidateQueries({ queryKey: [key] });
     } catch (err) {
@@ -60,6 +93,27 @@ export function GoogleDrivePanel() {
       title="Drive folders"
       hint="Each folder or shared drive you add becomes a documentation source: its Google Docs (and Markdown or text files) are exported and cached for the Docs page."
     >
+      {accounts.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Label htmlFor="google-drive-account" className="text-[12px] text-muted-foreground">
+            Account
+          </Label>
+          <select
+            id="google-drive-account"
+            aria-label="Google Drive account"
+            value={accountId ?? ""}
+            onChange={(e) => switchAccount(e.currentTarget.value)}
+            className="dash-control h-8 rounded-md border border-input bg-background px-2.5 text-[13px] text-foreground dark:bg-input/30"
+          >
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.email ?? a.id}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       <form className="flex gap-2" onSubmit={submitSearch} role="search">
         <Input
           aria-label="Search Drive folders"

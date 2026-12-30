@@ -5,7 +5,12 @@ import { gmailOpenLink, type GmailCategory, type GmailThread } from "@/lib/comma
 import { useWorkspace } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
-import { useGmailInbox, useGmailSync, useGoogleReady, useGoogleStatus } from "@/lib/googleQueries";
+import {
+  formatAccountFailures,
+  useGmailInbox,
+  useGmailSync,
+  useGoogleReady,
+} from "@/lib/googleQueries";
 import { IndicatorLamp } from "@/components/IndicatorLamp";
 import { SetupState } from "@/components/SetupState";
 import { SyncHeader, syncLamp } from "@/components/SyncHeader";
@@ -27,9 +32,9 @@ export function mailTime(dateMs: number, nowMs: number = Date.now()): string {
   return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "Asia/Dhaka" }).format(dateMs);
 }
 
-async function openThread(threadId: string) {
+async function openThread(accountId: string, threadId: string) {
   try {
-    await openUrl(await gmailOpenLink(threadId));
+    await openUrl(await gmailOpenLink(accountId, threadId));
   } catch {
     /* sanitized: nothing to open just no-ops */
   }
@@ -39,13 +44,13 @@ function sender(t: GmailThread): string {
   return t.fromName ?? t.fromAddr ?? "Unknown sender";
 }
 
-function MailRow({ thread }: { thread: GmailThread }) {
+function MailRow({ thread, showAccount }: { thread: GmailThread; showAccount: boolean }) {
   const who = sender(thread);
   return (
     <li>
       <button
         type="button"
-        onClick={() => void openThread(thread.threadId)}
+        onClick={() => void openThread(thread.accountId, thread.threadId)}
         aria-label={`Open in Gmail: ${thread.subject}, from ${who}`}
         className="dash-control grid w-full grid-cols-[8px_minmax(0,1fr)_auto] items-start gap-x-3 py-3 pr-3 pl-4 text-left transition-colors hover:bg-accent"
       >
@@ -55,6 +60,9 @@ function MailRow({ thread }: { thread: GmailThread }) {
             <span className="truncate font-medium text-foreground">{who}</span>
             {thread.messageCount > 1 && <span className="shrink-0 tabular-nums">{thread.messageCount} messages</span>}
             {thread.important && <span className="shrink-0 text-foreground">important</span>}
+            {showAccount && thread.accountEmail && (
+              <span className="truncate text-muted-foreground">{thread.accountEmail}</span>
+            )}
           </span>
           <span className="mt-0.5 block truncate text-[14px] text-foreground">{thread.subject}</span>
           {thread.snippet && <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">{thread.snippet}</span>}
@@ -70,14 +78,13 @@ function MailRow({ thread }: { thread: GmailThread }) {
 }
 
 /**
- * Gmail: the unread inbox, newest first, filtered by Gmail's tabs (Primary,
- * Updates, Promotions, Social, Forums). Read-only; replying and archiving
- * happen in Gmail.
+ * Gmail: the unread inbox across all Gmail-assigned accounts, newest first,
+ * filtered by Gmail's tabs (Primary, Updates, Promotions, Social, Forums).
+ * Read-only; replying and archiving happen in Gmail.
  */
 export function GmailPage() {
   const { setActiveView } = useWorkspace();
-  const { data: status } = useGoogleStatus();
-  const { ready, needsReconnect, loaded } = useGoogleReady("gmail");
+  const { ready, needsReconnect, loaded, accounts } = useGoogleReady("gmail");
   const { data: inbox } = useGmailInbox();
   const sync = useGmailSync(ready);
   const [filter, setFilter] = useState<Filter>("all");
@@ -97,6 +104,21 @@ export function GmailPage() {
   }
 
   const threads = inbox?.threads ?? [];
+  const showAccount = accounts.length > 1;
+  const failedAccounts = sync.data?.accounts.filter((a) => !a.ok) ?? [];
+  const connectedState =
+    accounts.some((a) => a.state === "connected")
+      ? "connected"
+      : accounts.some((a) => a.state === "unverified")
+        ? "unverified"
+        : "not_configured";
+  const connectedDetail =
+    accounts.length > 1
+      ? `gmail · ${accounts.length} accounts`
+      : accounts[0]?.email
+        ? `gmail · ${accounts[0].email}`
+        : "gmail";
+
   const counts = (id: Filter) => (id === "all" ? threads.length : threads.filter((t) => t.category === id).length);
   const shown = filter === "all" ? threads : threads.filter((t) => t.category === filter);
   const filters: { id: Filter; label: string }[] = [
@@ -109,9 +131,9 @@ export function GmailPage() {
       <SyncHeader
         title="Gmail"
         status={syncLamp({
-          state: status?.state,
-          syncFailed: sync.isError,
-          connectedDetail: status?.email ? `gmail · ${status.email}` : "gmail",
+          state: connectedState,
+          syncFailed: sync.isError || failedAccounts.length > 0,
+          connectedDetail,
         })}
         refreshing={sync.isFetching}
         onRefresh={() => void sync.refetch()}
@@ -119,6 +141,12 @@ export function GmailPage() {
       <div className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[920px] px-6 pt-5 pb-8">
           <section aria-label="Unread mail" className="dash-panel dash-face">
+            {failedAccounts.length > 0 && (
+              <div role="alert" className="dash-zone flex items-center gap-2.5 px-4 py-2.5 text-[12px] text-foreground">
+                <IndicatorLamp tone="warning" />
+                <span className="min-w-0 truncate">Sync failed: {formatAccountFailures(failedAccounts)}</span>
+              </div>
+            )}
             <div role="group" aria-label="Category" className="dash-zone flex flex-wrap gap-1 px-4 py-3">
               {filters.map((f) => {
                 const on = f.id === filter;
@@ -150,7 +178,7 @@ export function GmailPage() {
               ) : (
                 <ul aria-label="Unread threads" className="divide-y divide-border/70">
                   {shown.map((t) => (
-                    <MailRow key={t.threadId} thread={t} />
+                    <MailRow key={`${t.accountId}:${t.threadId}`} thread={t} showAccount={showAccount} />
                   ))}
                 </ul>
               )}

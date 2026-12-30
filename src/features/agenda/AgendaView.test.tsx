@@ -36,6 +36,7 @@ vi.mock("@/lib/taskQueries", () => ({
 vi.mock("@/lib/googleQueries", () => ({
   useGoogleCalendarSync: () => ({}),
   useGoogleEvents: () => ({ data: h.events }),
+  useGoogleReady: () => ({ ready: false, needsReconnect: false, loaded: true, accounts: [] }),
 }));
 vi.mock("@/features/issues/IssueContextMenu", () => ({ useIssueMenu: () => ({ openMenu: h.openMenu }) }));
 // Keep the real DndContext, but hold on to its props so a test can end a drag.
@@ -119,6 +120,7 @@ describe("AgendaView Google Calendar events", () => {
   it("shows an event on its Dhaka day, read-only, and opens its detail", () => {
     h.events = [
       {
+        accountId: "a1", accountEmail: "me@corp.example",
         id: "e1", calendarId: "me", calendarName: "Work", calendarColor: "#336699", title: "Standup",
         description: null, location: "Room 4", htmlLink: "https://www.google.com/calendar/event?eid=x",
         meetLink: null, allDay: false, startAt: "2026-10-29T04:00:00Z", endAt: "2026-10-29T04:30:00Z",
@@ -139,6 +141,7 @@ describe("AgendaView Google Calendar events", () => {
     h.issues = [];
     h.events = [
       {
+        accountId: "a1", accountEmail: "me@corp.example",
         id: "e2", calendarId: "me", calendarName: "Work", calendarColor: null, title: "Offsite",
         description: null, location: null, htmlLink: null, meetLink: null, allDay: true,
         startAt: "2026-10-27", endAt: "2026-10-28", startDay: "2026-10-27", endDay: "2026-10-27", attendeeCount: 0,

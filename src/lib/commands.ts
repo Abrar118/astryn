@@ -664,8 +664,10 @@ export type DocsStatus = {
   tokenPresent: boolean;
   /** Whether a ClickUp token is stored (ClickUp Doc sources need it to sync). */
   clickupTokenPresent: boolean;
-  /** Whether a Google account is signed in (Google Drive sources need it to sync). */
+  /** Whether at least one Drive-assigned Google account is signed in. */
   googleSignedIn: boolean;
+  /** Number of Google accounts assigned to Drive. */
+  googleDriveAccountCount?: number;
   sourceCount: number;
 };
 
@@ -691,6 +693,9 @@ export type DocsSource = {
   truncated: boolean;
   /** False while the source's provider module is off (e.g. GitHub disabled). */
   available: boolean;
+  /** Google Drive only: the Google account that owns this folder. */
+  accountId?: string | null;
+  accountEmail?: string | null;
 };
 
 export type DocsSyncResult = { fileCount: number; truncated: boolean };
@@ -1042,20 +1047,49 @@ export const testLlmConnection = (): Promise<string[]> => invoke("test_llm_conne
 export const generateReport = (args: ReportWindowArgs, genId: number): Promise<ReportResult> =>
   invoke("generate_report", { args, genId });
 
-// ── Google (shared account + Calendar; read-only) ────────────────────────────
+// ── Google (multi-account + Calendar; read-only) ─────────────────────────────
 
-/** Connection state plus what Settings shows. Secrets never cross IPC. */
-export type GoogleStatus = {
-  state: "connected" | "unverified" | "not_configured";
-  clientId: string | null;
-  hasClientSecret: boolean;
+export type GoogleConnection = "connected" | "unverified" | "not_configured";
+
+export type GoogleAccountStatus = {
+  id: string;
+  state: GoogleConnection;
   email: string | null;
   scopes: string[];
-  /** Enabled Google modules whose scopes the stored grant lacks. */
+  /** Google modules currently assigned to this account. */
+  services: ModuleId[];
+  /** Assigned and enabled Google modules whose scopes this account's grant lacks. */
   reconnect: ModuleId[];
 };
 
+/** Connection state plus what Settings shows. Secrets never cross IPC. */
+export type GoogleStatus = {
+  clientId: string | null;
+  hasClientSecret: boolean;
+  accounts: GoogleAccountStatus[];
+};
+
+export type SyncErrorKind =
+  | "auth"
+  | "forbidden"
+  | "network"
+  | "rate_limited"
+  | "not_configured"
+  | "api"
+  | "workspace_changed"
+  | "internal";
+
+export type AccountSyncResult = {
+  accountId: string;
+  email: string | null;
+  ok: boolean;
+  error: SyncErrorKind | null;
+  message: string | null;
+};
+
 export type GoogleCalendarInfo = {
+  accountId: string;
+  accountEmail: string | null;
   id: string;
   name: string;
   color: string | null;
@@ -1066,9 +1100,17 @@ export type GoogleCalendarInfo = {
 
 export type GoogleCalendarList = { calendars: GoogleCalendarInfo[]; lastSyncedAt: string | null };
 
+export type CalendarSyncSummary = {
+  calendars: number;
+  events: number;
+  accounts: AccountSyncResult[];
+};
+
 /** A cached, read-only Google Calendar event. Days are Asia/Dhaka (YYYY-MM-DD, last day inclusive);
  *  startAt/endAt are UTC RFC 3339 for timed events and dates (end exclusive) for all-day ones. */
 export type GoogleEvent = {
+  accountId: string;
+  accountEmail: string | null;
   id: string;
   calendarId: string;
   calendarName: string;
@@ -1091,13 +1133,16 @@ export const getGoogleStatus = (): Promise<GoogleStatus> => invoke("get_google_s
 export const setGoogleClient = (clientId: string, clientSecret?: string | null): Promise<void> =>
   invoke("set_google_client", { clientId, clientSecret: clientSecret || null });
 /** Opens the system browser and resolves once consent finishes (up to 5 minutes). */
-export const googleSignIn = (): Promise<void> => invoke("google_sign_in");
+export const googleSignIn = (services: ModuleId[], reconnectAccountId?: string | null): Promise<void> =>
+  invoke("google_sign_in", { services, reconnectAccountId: reconnectAccountId ?? null });
 export const cancelGoogleSignIn = (): Promise<void> => invoke("cancel_google_sign_in");
-export const googleSignOut = (): Promise<void> => invoke("google_sign_out");
+export const googleSignOut = (accountId: string): Promise<void> => invoke("google_sign_out", { accountId });
+export const setGoogleAccountService = (accountId: string, module: ModuleId, enabled: boolean): Promise<void> =>
+  invoke("set_google_account_service", { accountId, module, enabled });
 export const listGoogleCalendars = (): Promise<GoogleCalendarList> => invoke("list_google_calendars");
-export const setGoogleCalendars = (ids: string[]): Promise<void> => invoke("set_google_calendars", { ids });
-export const syncGoogleCalendar = (): Promise<{ calendars: number; events: number }> =>
-  invoke("sync_google_calendar");
+export const setGoogleCalendars = (accountId: string, ids: string[]): Promise<void> =>
+  invoke("set_google_calendars", { accountId, ids });
+export const syncGoogleCalendar = (): Promise<CalendarSyncSummary> => invoke("sync_google_calendar");
 /** Events touching [start, end) (Dhaka days). */
 export const listGoogleEvents = (start: string, end: string): Promise<GoogleEvent[]> =>
   invoke("list_google_events", { start, end });
@@ -1140,15 +1185,27 @@ export const deleteGoogleTask = (id: string): Promise<void> => invoke("delete_go
 export type GoogleDriveFolder = { location: string; name: string };
 
 /**
- * Folders to pick from: no arguments lists shared drives and top-level folders; `parent` (a `location`)
- * lists its sub-folders; `search` finds folders by name. Bounded in Rust.
+ * Folders to pick from for `accountId`: no parent/search lists shared drives and top-level folders;
+ * `parent` (a `location`) lists its sub-folders; `search` finds folders by name. Bounded in Rust.
  */
-export const listGoogleDriveFolders = (parent?: string | null, search?: string | null): Promise<GoogleDriveFolder[]> =>
-  invoke("list_google_drive_folders", { parent: parent ?? null, search: search ?? null });
+export const listGoogleDriveFolders = (
+  accountId?: string | null,
+  parent?: string | null,
+  search?: string | null,
+): Promise<GoogleDriveFolder[]> =>
+  invoke("list_google_drive_folders", {
+    accountId: accountId ?? null,
+    parent: parent ?? null,
+    search: search ?? null,
+  });
 
-/** Add a picked Drive folder as a docs source; Rust checks it with the signed-in account. */
-export const addGdriveDocsSource = (location: string, name?: string): Promise<DocsSource> =>
-  invoke("add_gdrive_docs_source", { location, name: name ?? null });
+/** Add a picked Drive folder as a docs source; Rust checks it with `accountId`. */
+export const addGdriveDocsSource = (
+  accountId: string | null,
+  location: string,
+  name?: string,
+): Promise<DocsSource> =>
+  invoke("add_gdrive_docs_source", { accountId, location, name: name ?? null });
 
 /** Where a cached Drive document opens in Google (`null` for a folder). */
 export const getGdriveDocLink = (sourceId: string, path: string): Promise<string | null> =>
@@ -1168,6 +1225,8 @@ export type GmailCategory = "primary" | "updates" | "promotions" | "social" | "f
 
 /** One unread inbox thread, shown by its newest message. */
 export type GmailThread = {
+  accountId: string;
+  accountEmail: string | null;
   threadId: string;
   fromName: string | null;
   fromAddr: string | null;
@@ -1183,10 +1242,17 @@ export type GmailThread = {
 
 export type GmailInbox = { threads: GmailThread[]; lastSyncedAt: string | null };
 
-export const syncGmail = (): Promise<{ unreadThreads: number; incremental: boolean }> => invoke("sync_gmail");
+export type GmailSyncSummary = {
+  unreadThreads: number;
+  incremental: boolean;
+  accounts: AccountSyncResult[];
+};
+
+export const syncGmail = (): Promise<GmailSyncSummary> => invoke("sync_gmail");
 export const listGmailInbox = (): Promise<GmailInbox> => invoke("list_gmail_inbox");
-/** An https://mail.google.com/ link to a thread. */
-export const gmailOpenLink = (threadId: string): Promise<string> => invoke("gmail_open_link", { threadId });
+/** An https://mail.google.com/ link to a thread for `accountId` (using `authuser=<email>`). */
+export const gmailOpenLink = (accountId: string, threadId: string): Promise<string> =>
+  invoke("gmail_open_link", { accountId, threadId });
 
 export type ModuleId =
   | "linear"

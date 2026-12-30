@@ -14,7 +14,15 @@ const WIDTH = 320;
  * A small read-only detail panel for a Google Calendar event, anchored to the
  * chip that opened it. Closes on Escape or an outside click.
  */
-export function GoogleEventDetail({ anchor, onClose }: { anchor: EventAnchor; onClose: () => void }) {
+export function GoogleEventDetail({
+  anchor,
+  showAccount = false,
+  onClose,
+}: {
+  anchor: EventAnchor;
+  showAccount?: boolean;
+  onClose: () => void;
+}) {
   const { event: e, rect } = anchor;
   const ref = useRef<HTMLDivElement>(null);
 
@@ -68,7 +76,10 @@ export function GoogleEventDetail({ anchor, onClose }: { anchor: EventAnchor; on
             {eventTimeLabel(e)}
             {!e.allDay && " · Dhaka time"}
           </p>
-          <p className="truncate text-[12px] text-muted-foreground">{e.calendarName}</p>
+          <p className="truncate text-[12px] text-muted-foreground">
+            {e.calendarName}
+            {showAccount && e.accountEmail && e.accountEmail !== e.calendarName ? ` · ${e.accountEmail}` : ""}
+          </p>
         </div>
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
           <X />

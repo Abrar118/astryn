@@ -43,7 +43,7 @@ export function eventStartLabel(e: GoogleEvent): string {
 /** FullCalendar input for an event: read-only, tagged so the page can tell it from a task. */
 export function toCalendarEvent(e: GoogleEvent): EventInput {
   return {
-    id: `google:${e.calendarId}:${e.id}`,
+    id: `google:${e.accountId}:${e.calendarId}:${e.id}`,
     title: e.title,
     allDay: e.allDay,
     start: e.allDay ? e.startAt : dhakaWallClock(e.startAt),

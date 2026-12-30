@@ -570,32 +570,72 @@ async fn calendar(app: &AppHandle, state: &AppState, args: Value) -> R {
     Ok(Value::Object(out_map))
 }
 
-async fn sync_one(app: &AppHandle, source: &str) -> Result<(), commands::CmdError> {
+/// Turn per-account calendar sync results into the text reported for
+/// `googleCalendar`, identifying failures only by account id (never email).
+fn calendar_sync_outcome(
+    accounts: &[commands::google::AccountSyncResult],
+) -> Result<String, String> {
+    let failed: Vec<&commands::google::AccountSyncResult> =
+        accounts.iter().filter(|a| !a.ok).collect();
+    if failed.is_empty() {
+        return Ok("ok".to_string());
+    }
+    let detail = failed
+        .iter()
+        .map(|a| {
+            let reason = a.message.as_deref().unwrap_or("sync failed");
+            format!("{}: {reason}", a.account_id)
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    if failed.len() == accounts.len() {
+        Err(detail)
+    } else {
+        Ok(format!("partial: failed for {detail}"))
+    }
+}
+
+async fn sync_one(app: &AppHandle, source: &str) -> Result<String, String> {
+    fn ok<T>(_: T) -> String {
+        "ok".to_string()
+    }
+    let err = |e: commands::CmdError| e.to_string();
     match source {
         "linear" => commands::sync_issues(app.state(), Some(false))
             .await
-            .map(drop),
+            .map(ok)
+            .map_err(err),
         "jira" => commands::jira::sync_jira(app.state(), false)
             .await
-            .map(drop),
+            .map(ok)
+            .map_err(err),
         "github" => {
-            commands::github::sync_github_prs(app.state()).await?;
+            commands::github::sync_github_prs(app.state())
+                .await
+                .map_err(err)?;
             commands::github::sync_github_contributions(app.state())
                 .await
-                .map(drop)
+                .map(ok)
+                .map_err(err)
         }
         "gitlab" => commands::gitlab::sync_gitlab_mrs(app.state())
             .await
-            .map(drop),
+            .map(ok)
+            .map_err(err),
         "bitbucket" => commands::bitbucket::sync_bitbucket_prs(app.state())
             .await
-            .map(drop),
-        "googleCalendar" => commands::google::sync_google_calendar(app.state())
-            .await
-            .map(drop),
+            .map(ok)
+            .map_err(err),
+        "googleCalendar" => {
+            let summary = commands::google::sync_google_calendar(app.state())
+                .await
+                .map_err(err)?;
+            calendar_sync_outcome(&summary.accounts)
+        }
         _ => commands::google_tasks::sync_google_tasks(app.state())
             .await
-            .map(drop),
+            .map(ok)
+            .map_err(err),
     }
 }
 
@@ -618,8 +658,7 @@ async fn sync(app: &AppHandle, state: &AppState, sources: Option<Vec<String>>) -
     let mut results = Map::new();
     for (source, _) in wanted {
         let line = match sync_one(app, source).await {
-            Ok(()) => "ok".to_string(),
-            Err(e) => e.to_string(),
+            Ok(s) | Err(s) => s,
         };
         results.insert((*source).into(), Value::String(line));
     }
@@ -707,5 +746,37 @@ mod tests {
         for t in TOOLS {
             assert_eq!((t.schema)()["type"], "object", "{}", t.name);
         }
+    }
+
+    #[test]
+    fn calendar_sync_outcome_reports_all_ok_partial_and_all_failed_by_account_id() {
+        use commands::google::AccountSyncResult;
+
+        let ok = AccountSyncResult::ok("a1".into(), Some("one@corp.example".into()));
+        let fail1 = AccountSyncResult::err(
+            "a2".into(),
+            Some("two@corp.example".into()),
+            &commands::CmdError::GoogleAuth,
+        );
+        let fail2 = AccountSyncResult::err(
+            "a3".into(),
+            Some("three@corp.example".into()),
+            &commands::CmdError::GoogleUnreachable,
+        );
+
+        assert_eq!(calendar_sync_outcome(&[]), Ok("ok".to_string()));
+        assert_eq!(calendar_sync_outcome(&[ok.clone()]), Ok("ok".to_string()));
+
+        let partial = calendar_sync_outcome(&[ok, fail1.clone()]).unwrap();
+        assert!(partial.contains("a2"), "{partial}");
+        assert!(!partial.contains("two@corp.example"), "{partial}");
+
+        let all_failed = calendar_sync_outcome(&[fail1, fail2]).unwrap_err();
+        assert!(
+            all_failed.contains("a2") && all_failed.contains("a3"),
+            "{all_failed}"
+        );
+        assert!(!all_failed.contains("two@corp.example"), "{all_failed}");
+        assert!(!all_failed.contains("three@corp.example"), "{all_failed}");
     }
 }

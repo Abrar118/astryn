@@ -327,13 +327,14 @@ pub fn my_user_id(v: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// "Open in Google Chat": a space is `room/<id>`, a DM `dm/<id>`.
-pub fn open_url(space_id: &str, kind: &str) -> Option<String> {
+/// "Open in Google Chat": a space is `room/<id>`, a DM `dm/<id>`, with `authuser`.
+pub fn open_url(space_id: &str, kind: &str, email: Option<&str>) -> Option<String> {
     if !valid_id(space_id) {
         return None;
     }
     let seg = if kind == "dm" { "dm" } else { "room" };
-    Some(format!("https://chat.google.com/{seg}/{space_id}"))
+    let base = format!("https://chat.google.com/{seg}/{space_id}");
+    Some(super::with_authuser(&base, email))
 }
 
 #[cfg(test)]
@@ -529,17 +530,17 @@ mod tests {
     #[test]
     fn open_links_stay_on_google_chat() {
         assert_eq!(
-            open_url("AAA", "channel").as_deref(),
+            open_url("AAA", "channel", Some("me@corp.example")).as_deref(),
+            Some("https://chat.google.com/room/AAA?authuser=me%40corp.example")
+        );
+        assert_eq!(
+            open_url("AAA", "group_dm", None).as_deref(),
             Some("https://chat.google.com/room/AAA")
         );
         assert_eq!(
-            open_url("AAA", "group_dm").as_deref(),
-            Some("https://chat.google.com/room/AAA")
+            open_url("AAA", "dm", Some("a@b.c")).as_deref(),
+            Some("https://chat.google.com/dm/AAA?authuser=a%40b.c")
         );
-        assert_eq!(
-            open_url("AAA", "dm").as_deref(),
-            Some("https://chat.google.com/dm/AAA")
-        );
-        assert_eq!(open_url("../x", "dm"), None);
+        assert_eq!(open_url("../x", "dm", None), None);
     }
 }
