@@ -645,93 +645,17 @@ pub async fn collect(state: &AppState, now: OffsetDateTime) -> Result<Vec<Item>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
-    use std::sync::atomic::AtomicU64;
-    use std::sync::{Arc, Mutex, RwLock};
+    use crate::commands::test_state;
 
-    use crate::bitbucket::{BitbucketClient, BitbucketState};
-    use crate::clickup::ClickUpClient;
     use crate::db::google::{replace_events, upsert_account, upsert_calendars};
     use crate::db::google_chat as gc;
     use crate::db::google_tasks as gt;
     use crate::db::issues::{upsert_issue, IssueRecord};
     use crate::db::jira as jr;
     use crate::db::slack as sl;
-    use crate::github::GitHubClient;
-    use crate::gitlab::{GitlabState, GlabCli};
     use crate::google::calendar::{ParsedCalendar, ParsedEvent};
-    use crate::google::client::GoogleApi;
     use crate::google::gmail::ParsedMail;
     use crate::google::tasks::{ParsedList, ParsedTask};
-    use crate::google::GoogleState;
-    use crate::jira::{JiraClient, JiraState, KeychainTokenProvider};
-    use crate::linear::{LinearClient, PersonalKeyProvider};
-    use crate::link_preview::cache::PreviewCache;
-    use crate::modules::ModuleState;
-    use crate::secrets::fake::FakeSecretStore;
-    use crate::secrets::SecretStore;
-    use crate::slack::SlackClient;
-    use crate::teams::GraphClient;
-
-    async fn test_state(enabled: &[ModuleId]) -> (tempfile::TempDir, AppState) {
-        let dir = tempfile::tempdir().unwrap();
-        let pool = db::init_pool(&dir.path().join("astryn/t.db"))
-            .await
-            .unwrap();
-        let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
-        let state = AppState {
-            pool: pool.clone(),
-            modules: RwLock::new(ModuleState {
-                enabled: enabled.iter().copied().collect(),
-                onboarded: true,
-            }),
-            screens: RwLock::new(BTreeSet::new()),
-            secret_store: store.clone(),
-            credentials: Arc::new(PersonalKeyProvider::new(store.clone(), "linear_api_key")),
-            linear: LinearClient::new().unwrap(),
-            workspace_lock: tokio::sync::Mutex::new(()),
-            workspace_generation: AtomicU64::new(0),
-            rate_limited_until: AtomicU64::new(0),
-            link_preview_cache: tokio::sync::Mutex::new(PreviewCache::new(
-                1,
-                std::time::Duration::from_secs(1),
-            )),
-            link_preview_inflight: Mutex::new(HashMap::new()),
-            github_credentials: Arc::new(crate::github::fake::FakeGitHubCreds(None)),
-            github: GitHubClient::new().unwrap(),
-            github_lock: tokio::sync::Mutex::new(()),
-            github_generation: AtomicU64::new(0),
-            slack_credentials: Arc::new(crate::slack::fake::FakeSlackCreds(None)),
-            slack: SlackClient::new().unwrap(),
-            slack_lock: tokio::sync::Mutex::new(()),
-            slack_generation: AtomicU64::new(0),
-            teams_credentials: Arc::new(crate::teams::fake::FakeTeamsCreds::default()),
-            teams: GraphClient::new().unwrap(),
-            teams_lock: tokio::sync::Mutex::new(()),
-            teams_generation: AtomicU64::new(0),
-            teams_pending: tokio::sync::Mutex::new(None),
-            clickup_credentials: Arc::new(crate::clickup::fake::FakeClickUpCreds(None)),
-            clickup: ClickUpClient::new().unwrap(),
-            clickup_lock: tokio::sync::Mutex::new(()),
-            clickup_generation: AtomicU64::new(0),
-            llm_generation: AtomicU64::new(0),
-            bitbucket: BitbucketState::new(
-                Arc::new(crate::bitbucket::fake::FakeBitbucketCreds(None)),
-                BitbucketClient::new().unwrap(),
-            ),
-            gitlab: GitlabState::new(GlabCli::system()),
-            google: GoogleState::new(
-                crate::google::fake::creds(),
-                GoogleApi::new().unwrap(),
-                pool,
-            ),
-            jira: JiraState::new(
-                Arc::new(KeychainTokenProvider::new(store, "jira_api_token")),
-                JiraClient::new().unwrap(),
-            ),
-        };
-        (dir, state)
-    }
 
     fn all_modules() -> &'static [ModuleId] {
         &[
