@@ -7,7 +7,17 @@ beforeAll(() => {
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
 });
 
-const ws = vi.hoisted(() => ({ openIssueInRightSplit: vi.fn(), setActiveView: vi.fn(), addTab: vi.fn(), closeTab: vi.fn(), openDocTab: vi.fn(), active: { id: "tab-1", view: "calendar" } }));
+const ws = vi.hoisted(() => ({
+  panes: [{ id: "pane-0", tabs: [{ id: "tab-1", view: "calendar" }], activeTabId: "tab-1" }],
+  openIssueInRightSplit: vi.fn(),
+  setActiveView: vi.fn(),
+  addTab: vi.fn(),
+  closeTab: vi.fn(),
+  openDocTab: vi.fn(),
+  splitTabRight: vi.fn(),
+  swapPanes: vi.fn(),
+  active: { id: "tab-1", view: "calendar" },
+}));
 const setParams = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/tabs", () => ({ useWorkspace: () => ws }));
 const docHits = vi.hoisted(() => ({ current: [] as unknown[] }));
@@ -47,6 +57,8 @@ afterEach(() => {
   ws.setActiveView.mockReset();
   ws.addTab.mockReset();
   ws.openDocTab.mockReset();
+  ws.splitTabRight.mockReset();
+  ws.swapPanes.mockReset();
   docHits.current = [];
   setParams.mockReset();
 });
@@ -95,10 +107,16 @@ describe("CommandPalette right-split sub-mode", () => {
 });
 
 describe("CommandPalette navigation + shortcuts", () => {
-  it("the Dashboard command switches to the dashboard view", async () => {
+  it("the Today command switches to the dashboard view", async () => {
     await openPalette();
-    fireEvent.click(screen.getByText("Go to Dashboard"));
+    fireEvent.click(screen.getByText("Go to Today"));
     expect(ws.setActiveView).toHaveBeenCalledWith("dashboard");
+  });
+
+  it("offers Split pane right when single-pane so splitting stays reachable with a hidden tab strip", async () => {
+    await openPalette();
+    fireEvent.click(screen.getByText("Split pane right"));
+    expect(ws.splitTabRight).toHaveBeenCalledWith("tab-1");
   });
 
   it("labels the existing agenda command as This Week", async () => {
@@ -139,7 +157,7 @@ describe("CommandPalette module gating", () => {
   it("lists only core and inbox entries when only slack is active", async () => {
     modulesActive.current = (id) => id === "slack";
     await openPalette();
-    expect(screen.getByText("Go to Dashboard")).toBeTruthy();
+    expect(screen.getByText("Go to Today")).toBeTruthy();
     expect(screen.getByText("Go to Inbox")).toBeTruthy();
     expect(screen.getByText("Go to Settings")).toBeTruthy();
     expect(screen.queryByText("Go to Calendar")).toBeNull();
@@ -169,7 +187,7 @@ describe("CommandPalette module gating", () => {
     await openPalette();
     expect(screen.queryByText("Go to Inbox")).toBeNull();
     expect(screen.queryByText("Go to Dependencies")).toBeNull();
-    expect(screen.getByText("Go to Issues")).toBeTruthy();
+    expect(screen.getByText("Go to Tickets")).toBeTruthy();
     expect(screen.getByText("Go to Calendar")).toBeTruthy();
   });
 

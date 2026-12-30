@@ -145,7 +145,7 @@ describe("PrDrawer", () => {
     expect(refetch).toHaveBeenCalled();
   });
 
-  it("uses Linear's compact header, pill tabs, and dock-safe scroll surface", () => {
+  it("uses Linear's compact header, pill tabs, and scroll surface", () => {
     detailHook.mockReturnValue({
       data: detail,
       isLoading: false,
@@ -166,7 +166,7 @@ describe("PrDrawer", () => {
     const panel = screen.getByTestId("pr-drawer-scroll");
     expect(panel).toHaveAttribute("aria-labelledby", "pr-drawer-overview-tab");
     expect(panel).toHaveAttribute("id", "pr-drawer-overview-panel");
-    expect(panel).toHaveClass("pb-24");
+    expect(panel).toHaveClass("pb-6");
   });
 
   it("requests patches only after switching to Diff", () => {

@@ -634,8 +634,8 @@ export function TaskDetailView({
       )}
 
       <div className="@container flex min-h-0 flex-1">
-        {/* Main column (pb clears the floating dock that overlaps the bottom) */}
-        <div className="drawer-scrollbar min-w-0 flex-1 overflow-y-auto pb-24">
+        {/* Main column */}
+        <div className="drawer-scrollbar min-w-0 flex-1 overflow-y-auto pb-8">
           {/* Page mode centers the reading column (Linear-style full-page);
               drawer mode keeps the original padded full-width layout. */}
           <div className={mode === "page" ? "mx-auto max-w-[760px] px-12 pt-8" : "px-7 pt-6"}>
@@ -869,7 +869,7 @@ export function TaskDetailView({
         {/* Properties rail — right-click anywhere here for the full issue menu */}
         <aside
           aria-label="Properties"
-          className="drawer-scrollbar flex w-[280px] shrink-0 flex-col overflow-y-auto pb-24 @max-[760px]:w-[232px]"
+          className="drawer-scrollbar flex w-[280px] shrink-0 flex-col overflow-y-auto pb-8 @max-[760px]:w-[232px]"
           onContextMenu={(e) => openMenu(e, m.id)}
         >
           <div className="flex items-center justify-end gap-0.5 px-3 pt-1">

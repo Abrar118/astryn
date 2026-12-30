@@ -49,8 +49,14 @@ function renderIt() {
   );
 }
 
-beforeEach(() => vi.clearAllMocks());
-afterEach(cleanup);
+beforeEach(() => {
+  localStorage.clear();
+  vi.clearAllMocks();
+});
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 describe("AppShell", () => {
   it("shows the picker instead of the workspace when not onboarded", async () => {
@@ -58,18 +64,18 @@ describe("AppShell", () => {
     renderIt();
     expect(await screen.findByRole("heading", { name: /choose your tools/i })).toBeTruthy();
     expect(screen.queryByTestId("split")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Dashboard" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Today" })).toBeNull();
     // Global shortcuts (palette, new tab, close tab, resync, create) are not registered behind the picker.
     expect(screen.queryByTestId("shortcuts")).toBeNull();
   });
 
-  it("with nothing enabled offers only Dashboard and Settings", async () => {
+  it("with nothing enabled offers only Today and Settings", async () => {
     view = mk(true);
     renderIt();
     expect(await screen.findByTestId("split")).toBeTruthy();
     expect(screen.getByTestId("shortcuts")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: /choose your tools/i })).toBeNull();
     const labels = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
-    expect(labels).toEqual(["Dashboard", "Settings", "Refresh", "Hide menu bar"]);
+    expect(labels).toEqual(["Collapse sidebar", "Today", "Refresh", "Settings"]);
   });
 });

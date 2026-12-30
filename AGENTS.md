@@ -32,9 +32,10 @@ backend.
      `MODULES` in `src/lib/modules.ts` (kind, capabilities, name, icon, copy,
      what removal deletes). Picker, Settings and "Needs …" hints derive from it.
   3. Screens: add a `VIEW_META` entry owned by the module, or by capabilities
-     (`{ anyOf: [...] }`) so every provider gets it (plus `ViewKind`/`VIEWS` in
-     `paneModel.ts` and a `PaneContent` case). A user-switchable screen also
-     goes in `ScreenId` (`modules/screens.rs`) and `SWITCHABLE_SCREENS`.
+     (`{ anyOf: [...] }`) so every provider gets it, place it in `NAV_PLACES`
+     in `src/lib/modules.ts` (plus `ViewKind`/`VIEWS` in `paneModel.ts` and a
+     `PaneContent` case). A user-switchable screen also goes in `ScreenId`
+     (`modules/screens.rs`) and `SWITCHABLE_SCREENS`.
   4. A new "needs my attention" source (chat, mail) is one row in `SOURCES` in
      `src/features/inbox/InboxPage.tsx`; a new capability is added to
      `Capability` in Rust and TS plus a noun in `CAPABILITY_NOUN`.

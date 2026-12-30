@@ -89,7 +89,7 @@ export function PrListPanel({
         {controls}
       </header>
 
-      <div className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto pb-24">
+      <div className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto pb-4">
         {prs.length === 0 ? (
           <div className="flex items-start gap-3 px-4 py-6">
             <IndicatorLamp tone="off" className="mt-1.5" />

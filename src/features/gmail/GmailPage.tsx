@@ -117,7 +117,7 @@ export function GmailPage() {
         onRefresh={() => void sync.refetch()}
       />
       <div className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[920px] px-6 pt-5 pb-28">
+        <div className="mx-auto w-full max-w-[920px] px-6 pt-5 pb-8">
           <section aria-label="Unread mail" className="dash-panel dash-face">
             <div role="group" aria-label="Category" className="dash-zone flex flex-wrap gap-1 px-4 py-3">
               {filters.map((f) => {

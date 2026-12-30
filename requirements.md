@@ -26,7 +26,7 @@
 - **Linear-style comments** — threads, reactions, `@`-mentions, and mention hover-cards (reused on calendar chips).
 - **Sub-issue parity** and a **label search/create** dropdown.
 - **Two-pane split view** — independent tab groups, resizable divider (pointer + keyboard), pane swap, drag-to-split, and `@dnd-kit` tab drag (reorder + cross-pane move); persisted layout with migration.
-- **Inbox** — Linear notifications in the dock with a master-detail layout.
+- **Inbox** — Linear notifications, chat, and mail in the sidebar under Inbox with a master-detail layout.
 - **Command palette & global shortcuts** — go-to navigation, create, resync/full-resync, open-in-right-split, with `⌘/Ctrl`+`K`/`T`/`[`/`R` bindings.
 - **Slack catch-up board** (Phase 2 iteration 1) — see §4 Slack and §11.
 - **Dashboard** — the default destination: an action-first command center (ranked attention queue plus compact workload charts) over cached Linear, GitHub, Slack, Inbox, and Docs data; it never starts provider syncs of its own. See `docs/superpowers/specs/2026-07-26-app-dashboard-design.md`.
@@ -151,7 +151,7 @@ Use the `impeccable` skill to execute this direction; this section is the *inten
 
 Requirements to design for (details undecided; brainstorm a spec in `docs/superpowers/specs/` before building):
 
-- A disabled module disappears from navigation, the dock, the command palette, the dashboard, and Settings sections, and stops all of its sync/polling; the rest of the app keeps working.
+- A disabled module disappears from navigation, the sidebar, the command palette, Today, and Settings sections, and stops all of its sync/polling; the rest of the app keeps working.
 - Cross-cutting surfaces (Dashboard, Calendar, This Week, dependency graph, Reports, Linear chips on PRs/messages) consume **capabilities** (tracker, code host, chat, docs source, LLM) rather than a hard-coded provider.
 - Each module owns its Rust client, credential provider, keychain accounts, migrations/tables, Tauri commands, and frontend feature folder. Defined behavior is needed for credentials and cached data when a module is disabled or removed.
 - The existing seams (`*CredentialProvider` traits, per-provider `commands/` and `db/` modules, `src/features/<feature>/`) are the starting point; the Rust-only network rule and keychain-only secrets still apply to every module.
@@ -204,7 +204,7 @@ If the user has an installable Slack app and an `xoxp-…` user token with the r
 
 - `SlackCredentialProvider` is the auth seam (mirrors `LinearCredentialProvider` / `GithubCredentialProvider`): it reads credentials from `SecretStore` and surfaces them to `SlackClient`. This is the OAuth-later seam — a future implementation can swap in without changing call sites. `[EXT]` Full Slack OAuth2 flow; multi-workspace support.
 - Credentials **never** reach the webview, are never persisted in SQLite or logs, and Settings clears inputs immediately after saving — the same rules as §4 Linear / GitHub.
-- The app degrades gracefully if no credentials are set (the Slack dock entry shows a "Connect Slack" prompt).
+- The app degrades gracefully if no credentials are set (the Slack inbox tab shows a "Connect Slack" prompt).
 
 `[EXT]` Windows/Linux auto-extraction (those platforms use a different key-derivation path); huddles (live socket). The manual `xoxp` fallback covers Windows/Linux users today.
 
@@ -528,7 +528,7 @@ Favorite names are stored as a JSON array in the existing SQLite `settings` tabl
 
 **List interaction.** Every scope uses the same dense PR rows and All / Conflicts / CI-failing filters, Recent / Oldest / Largest sorting, and repository grouping. Grouping defaults on and persists an explicit override in `localStorage["astryn:prs:group-by-repo:v1"]`. Right-click, the Context Menu key / Shift+F10, and the row ellipsis expose Copy link, Copy PR title, Open PR, and Favorite/Unfavorite repository. The whole row is a keyboard-focusable drawer target; its Linear issue chip remains an independent action.
 
-**Read-only detail drawer.** Clicking or pressing Enter on a row opens a resizable right drawer. Its width defaults to 70 vw, clamps to 680–1180 px and 96 vw, and persists in `localStorage["astryn:prs:drawer-width:v1"]`. The cached row renders immediately. Rust then fetches bounded live detail through `get_github_pr_detail`: summary and Markdown body, comments (100), reviews (100), recent commits (50), changed files (100), and checks (100), with explicit truncation flags. The Linear-style Overview uses a compact breadcrumb/action bar plus pill tabs, renders safe GitHub-flavored Markdown and chronological activity on a flat main surface, and places status, related issue, reviewers, checks, and changed-file metadata in a right rail. Drawer scrollers include dock-safe bottom space.
+**Read-only detail drawer.** Clicking or pressing Enter on a row opens a resizable right drawer. Its width defaults to 70 vw, clamps to 680–1180 px and 96 vw, and persists in `localStorage["astryn:prs:drawer-width:v1"]`. The cached row renders immediately. Rust then fetches bounded live detail through `get_github_pr_detail`: summary and Markdown body, comments (100), reviews (100), recent commits (50), changed files (100), and checks (100), with explicit truncation flags. The Linear-style Overview uses a compact breadcrumb/action bar plus pill tabs, renders safe GitHub-flavored Markdown and chronological activity on a flat main surface, and places status, related issue, reviewers, checks, and changed-file metadata in a right rail.
 
 The Diff tab has a separate lazy `get_github_pr_diff` command and TanStack Query cache so opening a PR never downloads patch data. Rust paginates GitHub's pull-request-files endpoint at 100 files per page, up to GitHub's 3,000-file ceiling, and preserves credential-generation guards across every page. The webview renders available unified patches as stacked file panels with semantic old/new line-number gutters, hunk, context, addition, deletion, and metadata rows. Files for which GitHub omits `patch` (including binary or oversized changes) retain their metadata and an external GitHub fallback. Diff patches are session-cached only and are never persisted to SQLite. The drawer remains read-only—reviewing, commenting, merging, marking files reviewed, and inline review threads remain on GitHub.
 
@@ -574,7 +574,7 @@ The original F5 (daily standup: Done / In-progress / Blocked buckets) and F6 (we
   3. **Weekend** — Friday/Saturday of this week. Shown only when non-empty.
   - Within a day group: sorted by priority (high→low), then identifier. Group headers are **sticky** while scrolling and show day name · date · muted count badge.
 - **Threaded content** under each top-level row: sub-issues (children via `parent_id`, rendered as compact `IssueRow`s, expanded by default) and related issues (from the `relations` cache: relation type · identifier · title · state chip). **Dedup rule:** if a sub-issue is itself one of *my* issues due this week, it appears only nested — not also as a standalone row.
-- **Navigation:** a new dock/sidebar **"This Week"** entry + a command-palette **"Go to This Week"** action. Clicking any issue (top-level or sub-issue) opens the existing **F2 drawer**.
+- **Navigation:** a **"This Week"** screen under the Calendar sidebar place + a command-palette **"Go to This Week"** action. Clicking any issue (top-level or sub-issue) opens the existing **F2 drawer**.
 - **Offline-first:** reads cache only — shows data without network; manual resync updates via existing sync path.
 - **States:** loading → skeleton rows; whole-week empty → calm centered empty state.
 - **Reuse:** top-level and sub-issue rows use the shared `IssueRow` component (compact variant for sub-issues).

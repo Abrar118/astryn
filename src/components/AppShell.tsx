@@ -7,7 +7,7 @@ import { useAlerts } from "@/features/alerts/useAlerts";
 import { WorkspaceProvider } from "@/lib/tabs";
 import { SplitLayout } from "@/components/SplitLayout";
 import { ModulePicker } from "@/features/onboarding/ModulePicker";
-import { Dock } from "@/components/Dock";
+import { Sidebar } from "@/components/Sidebar";
 import { TaskDrawer } from "@/features/drawer/TaskDrawer";
 import { IssueMenuProvider } from "@/features/issues/IssueContextMenu";
 import { CommandPaletteProvider } from "@/features/command/CommandPalette";
@@ -25,9 +25,9 @@ function Shell() {
   useLocalBackup({ notify: true });
 
   return (
-    <div className="relative flex h-screen flex-col bg-sidebar text-foreground">
+    <div className="relative flex h-screen bg-sidebar text-foreground">
+      <Sidebar isSyncing={isSyncing} refresh={refresh} />
       <SplitLayout />
-      <Dock isSyncing={isSyncing} refresh={refresh} />
       <TaskDrawer />
     </div>
   );

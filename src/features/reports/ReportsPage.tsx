@@ -86,8 +86,8 @@ export function ReportsPage() {
 
   return (
     <main className="drawer-scrollbar h-full overflow-y-auto">
-      {/* A reading column, centred like a document; pb-28 clears the floating dock. */}
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-5 px-6 pt-8 pb-28">
+      {/* A reading column, centred like a document. */}
+      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-5 px-6 pt-8 pb-8">
         <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
           <div className="min-w-0">
             <h1 className="text-[20px] font-semibold tracking-tight text-foreground">Reports</h1>

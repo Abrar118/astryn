@@ -110,7 +110,7 @@ export function UnscheduledRail({
           <p className="border-b border-border px-4 pb-2 text-[12px] text-muted-foreground">
             Drag a task onto a day to schedule it.
           </p>
-          <ul className="cal-rail-list drawer-scrollbar min-h-0 flex-1 overflow-y-auto pb-20">
+          <ul className="cal-rail-list drawer-scrollbar min-h-0 flex-1 overflow-y-auto pb-4">
             {issues.map((i) => (
               <li key={i.id}>
                 <div

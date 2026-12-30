@@ -20,7 +20,6 @@ import {
   BrainCircuit,
   Calendar,
   CalendarRange,
-  GitPullRequest,
   Inbox,
   LayoutDashboard,
   Link2,
@@ -36,7 +35,7 @@ import { listModules, type Capability, type ModuleId, type ModulesView, type Scr
 import type { Tab, ViewKind } from "@/lib/paneModel";
 import { trackerOf, type TrackerId } from "@/lib/tracker";
 
-type NavView = Exclude<ViewKind, "issue">;
+export type NavView = Exclude<ViewKind, "issue">;
 
 /** Any icon a view or module shows: a Lucide glyph or a brand mark. */
 export type IconComponent = ComponentType<{ className?: string }>;
@@ -55,9 +54,9 @@ const PLANNER: ViewOwner = { anyOf: ["tracker", "calendar"] };
 
 /** The one view registry: label, icon and owner for every navigable view. */
 export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; module: ViewOwner }> = {
-  dashboard: { label: "Dashboard", icon: LayoutDashboard, module: "core" },
+  dashboard: { label: "Today", icon: LayoutDashboard, module: "core" },
   calendar: { label: "Calendar", icon: Calendar, module: PLANNER },
-  list: { label: "Issues", icon: List, module: TRACKER },
+  list: { label: "Tickets", icon: List, module: TRACKER },
   "google-tasks": { label: "Google Tasks", icon: GoogleTasksIcon, module: "google-tasks" },
   "this-week": { label: "This Week", icon: CalendarRange, module: PLANNER },
   graph: { label: "Dependencies", icon: Network, module: TRACKER },
@@ -84,35 +83,44 @@ export function ownerActive(owner: ViewOwner, isActive: IsActive): boolean {
   return MODULE_IDS.some((id) => isActive(id) && MODULES[id].provides.some((c) => owner.anyOf.includes(c)));
 }
 
-/** Related screens share one dock button: its icon opens the first shown
- *  member (the group's default) and an up-chevron opens the rest. */
-export type DockGroup = { id: string; label: string; icon: IconComponent; views: NavView[] };
+export type NavPlaceId = "today" | "inbox" | "work" | "calendar" | "docs" | "settings";
 
-export const DOCK_GROUPS: DockGroup[] = [
-  { id: "issues", label: "Issues", icon: SquareCheck, views: ["list", "google-tasks"] },
-  { id: "planning", label: "Planning", icon: CalendarRange, views: ["this-week", "graph"] },
-  { id: "code", label: "Pull requests", icon: GitPullRequest, views: ["prs", "bitbucket-prs", "gitlab-mrs"] },
+/** One of the six sidebar places: a named group of navigable screens. */
+export type NavPlace = {
+  id: NavPlaceId;
+  label: string;
+  icon: IconComponent;
+  views: readonly NavView[];
+  /** Main sidebar list vs. the bottom utility footer. */
+  section: "main" | "footer";
+};
+
+/** The one navigation table: every navigable screen belongs to one sidebar place. */
+export const NAV_PLACES: readonly NavPlace[] = [
+  { id: "today", label: "Today", icon: LayoutDashboard, views: ["dashboard", "reports"], section: "main" },
+  { id: "inbox", label: "Inbox", icon: Inbox, views: ["inbox"], section: "main" },
+  { id: "work", label: "Work", icon: SquareCheck, views: ["list", "google-tasks", "graph", "prs", "gitlab-mrs", "bitbucket-prs"], section: "main" },
+  { id: "calendar", label: "Calendar", icon: Calendar, views: ["calendar", "this-week"], section: "main" },
+  { id: "docs", label: "Docs", icon: BookText, views: ["docs"], section: "main" },
+  { id: "settings", label: "Settings", icon: SettingsIcon, views: ["settings"], section: "footer" },
 ];
 
-/** Dock entries in nav order: a lone view, or a group with its shown members.
- *  A group with a single shown member collapses to that view's own button. */
-export type DockEntry = { kind: "view"; view: NavView } | { kind: "group"; group: DockGroup; views: NavView[] };
+export type SidebarEntry = { place: NavPlace; views: NavView[] };
 
-export function dockEntries(views: readonly NavView[]): DockEntry[] {
-  const entries: DockEntry[] = [];
-  const placed = new Set<string>();
-  for (const view of views) {
-    const group = DOCK_GROUPS.find((g) => g.views.includes(view));
-    if (!group) {
-      entries.push({ kind: "view", view });
-      continue;
-    }
-    if (placed.has(group.id)) continue;
-    placed.add(group.id);
-    const members = group.views.filter((v) => views.includes(v));
-    entries.push(members.length > 1 ? { kind: "group", group, views: members } : { kind: "view", view: members[0] });
+/** Active sidebar places in display order. A place is omitted when none of its screens is on. */
+export function sidebarEntries(views: readonly NavView[]): SidebarEntry[] {
+  const entries: SidebarEntry[] = [];
+  for (const place of NAV_PLACES) {
+    const members = place.views.filter((v) => views.includes(v));
+    if (members.length > 0) entries.push({ place, views: members });
   }
   return entries;
+}
+
+/** The sidebar place that owns `view`, or null for non-place views (an issue tab). */
+export function placeForView(view: ViewKind): NavPlace | null {
+  if (view === "issue") return null;
+  return NAV_PLACES.find((p) => p.views.includes(view)) ?? null;
 }
 
 export function visibleViews(isActive: IsActive, disabledScreens: readonly ScreenId[] = []): NavView[] {

@@ -65,7 +65,7 @@ export function CalendarView(props: ViewProps) {
   };
 
   return (
-    <div className="lt-calendar h-full p-4 pb-24">
+    <div className="lt-calendar h-full p-4">
       <FullCalendar
         plugins={[dayGridPlugin, interactionPlugin]}
         initialView="dayGridMonth"

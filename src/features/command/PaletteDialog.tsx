@@ -4,6 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { gooeyToast } from "goey-toast";
 import {
   ArrowLeft,
+  ArrowLeftRight,
   Copy,
   ExternalLink,
   FileText,
@@ -71,12 +72,13 @@ export function PaletteDialog({
   const { data: issues } = useTasks({});
   const navigate = useNavigate();
   const [, setParams] = useSearchParams();
-  const { openIssueInRightSplit, setActiveView, addTab, openDocTab } = useWorkspace();
+  const { panes, active, openIssueInRightSplit, setActiveView, addTab, openDocTab, splitTabRight, swapPanes } = useWorkspace();
+  const isSplit = (panes?.length ?? 1) === 2;
   const { isActive, hasCapability, disabledScreens } = useModules();
   const tracker = hasCapability("tracker");
   const linear = isActive("linear");
   const views = visibleViews(isActive, disabledScreens);
-  const modulesKey = `${views.join()}|${tracker}|${linear}`;
+  const modulesKey = `${views.join()}|${tracker}|${linear}|${isSplit}|${active?.id ?? ""}`;
   const [target, setTarget] = useState<"drawer" | "rightSplit">("drawer");
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -106,6 +108,12 @@ export function PaletteDialog({
       ...(linear ? [{ key: "create", section: "Create", icon: <Plus className="size-4" />, label: "Create new issue", hint: "C", onSelect: onCreate }] : []),
       ...goCommands,
       { key: "new-tab", section: "Navigation", icon: <Plus className="size-4" />, label: "Open new tab", hint: HINT.newTab, onSelect: () => { addTab(tracker ? "calendar" : "dashboard"); onClose(); } },
+      ...(!isSplit
+        ? [{ key: "split-pane-right", section: "Navigation", icon: <SquareSplitHorizontal className="size-4" />, label: "Split pane right", onSelect: () => { splitTabRight(active.id); onClose(); } }]
+        : []),
+      ...(isSplit
+        ? [{ key: "swap-panes", section: "Navigation", icon: <ArrowLeftRight className="size-4" />, label: "Swap panes", onSelect: () => { swapPanes(); onClose(); } }]
+        : []),
       { key: "back", section: "Navigation", icon: <ArrowLeft className="size-4" />, label: "Go back", hint: HINT.back, onSelect: () => { navigate(-1); onClose(); } },
       ...(tracker
         ? [{ key: "split-right", section: "Navigation", icon: <SquareSplitHorizontal className="size-4" />, label: "Open issue in right split", onSelect: () => { setTarget("rightSplit"); setQ(""); } }]

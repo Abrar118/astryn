@@ -392,7 +392,7 @@ function BoardColumn({ group, children }: { group: Group; children: ReactNode })
       <div className="flex items-center gap-2 px-3 py-3 text-[13px] font-semibold text-foreground">
         <GroupHeading group={group} />
       </div>
-      <div className="drawer-scrollbar flex flex-col gap-2 overflow-y-auto px-2.5 pb-28">{children}</div>
+      <div className="drawer-scrollbar flex flex-col gap-2 overflow-y-auto px-2.5 pb-4">{children}</div>
     </div>
   );
 }
@@ -454,7 +454,7 @@ function Popover({
 // ── View ─────────────────────────────────────────────────────────────────────
 
 /**
- * The Issues page. With `lockedSource` it shows only that tracker (the dock's
+ * The Tickets page. With `lockedSource` it shows only that tracker (the
  * "Google Tasks" view) and keeps its own saved display config, so it never
  * overwrites the main page's source.
  */
@@ -717,8 +717,8 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
   if (linearOnly && linearStatus.data?.state === "not_configured") {
     return (
       <SetupState
-        title="Issues"
-        message="Connect Linear to list your workspace's issues here."
+        title="Tickets"
+        message="Connect Linear to list your workspace's tickets here."
         action="Connect Linear"
         onAction={() => {
           requestSettingsSection("linear");
@@ -747,7 +747,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
         {/* Header: the page heading with its count as a reading, then the filters */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-border px-4 pt-4 pb-3">
           <h1 className="mr-3 flex items-baseline gap-2 text-[20px] font-semibold tracking-tight text-foreground">
-            {lockedSource ? MODULES[lockedSource].name : "Issues"}
+            {lockedSource ? MODULES[lockedSource].name : "Tickets"}
             <span className="dash-numeral text-[20px] text-muted-foreground" aria-label={`${visible.length} shown`}>
               {visible.length}
             </span>
@@ -918,7 +918,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
               {viewMode === "list" ? (
                 // Vertical scroll only; each IssueRow scrolls horizontally on its own
                 // (so a narrow split pane never shifts the whole list / clips the left).
-                <div className="drawer-scrollbar h-full overflow-y-auto pb-28">
+                <div className="drawer-scrollbar h-full overflow-y-auto pb-6">
                   {groups.map((g) => {
                     const { roots, kids } = nestTasks(g.issues, canNest);
                     const nests = g.issues.some(canNest);

@@ -13,6 +13,7 @@ vi.mock("./modules", async (orig) => ({
   }),
 }));
 
+import { resolvePlaceView } from "./placeMemory";
 import { WorkspaceProvider, useWorkspace } from "./tabs";
 import { requestSettingsSectionAcrossReload, takeRequestedSection } from "@/features/settings/settingsSection";
 
@@ -29,6 +30,15 @@ afterEach(() => {
 });
 
 describe("workspace openers", () => {
+  it("remembers the last screen of a sidebar place, also when picked in the other pane", () => {
+    const { result } = renderHook(() => useWorkspace(), { wrapper });
+    act(() => result.current.setActiveView("graph"));
+    expect(resolvePlaceView("work", ["list", "graph"])).toBe("graph");
+    act(() => result.current.openViewInRightSplit("dashboard"));
+    act(() => result.current.setPaneView(result.current.panes[0].id, "list"));
+    expect(resolvePlaceView("work", ["list", "graph"])).toBe("list");
+  });
+
   it("cannot open a switched-off screen", () => {
     mods.screensOff = ["inbox"];
     const { result } = renderHook(() => useWorkspace(), { wrapper });

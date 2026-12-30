@@ -92,7 +92,7 @@ describe("ModulesSection", () => {
     renderIt();
     const screens = await screen.findByRole("list", { name: /linear screens/i });
     const labels = within(screens).getAllByRole("switch").map((s) => s.getAttribute("aria-label"));
-    expect(labels).toEqual(["Issues", "This Week", "Dependencies", "Inbox"]);
+    expect(labels).toEqual(["Tickets", "This Week", "Dependencies", "Inbox"]);
     expect((within(screens).getByRole("switch", { name: "Dependencies" }) as HTMLInputElement).checked).toBe(false);
     expect(screen.queryByRole("switch", { name: "Calendar" })).toBeNull();
     fireEvent.click(within(screens).getByRole("switch", { name: "Inbox" }));

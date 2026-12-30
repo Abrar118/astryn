@@ -499,7 +499,7 @@ export function DocsPage({
                   <DocsProgressBar progress={indexing} />
                 </div>
               )}
-              <div className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto pb-28">
+              <div className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto pb-4">
                 {searching && activeId ? (
                   <DocSearchResults
                     hits={results.data}

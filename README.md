@@ -147,13 +147,13 @@ On first run, a picker lets you choose which modules and screens to turn on.
 
 ### Inbox
 
-- **Linear notifications** in the dock, in a master-detail layout that reuses the shared issue detail for inline viewing, with explicit error and "all caught up" states.
+- **Linear notifications, chat and mail** in the sidebar under Inbox, in a master-detail layout that reuses the shared issue detail for inline viewing, with explicit error and "all caught up" states.
 
 ### Workspace & navigation
 
-- **Browser-style tabs** across fourteen views — dashboard, calendar, issues, this week, dependencies, inbox, tasks, GitHub PRs, Bitbucket PRs, Slack, Teams, docs, reports, settings — plus pinned issue and document tabs; layout persists across reloads.
-- **Two-pane split view** — split the workspace into two independent tab groups with a resizable divider (pointer and keyboard), pane swapping, and drag-to-split.
-- **Three ways to fill the right pane**: drag a tab across, right-click a tab to split, or pick an issue from the issue context menu / command palette.
+- **Slim left sidebar** with six places — **Today** (Today + Reports), **Inbox**, **Work** (Tickets, Google Tasks, Dependencies, GitHub PRs, GitLab MRs, Bitbucket PRs), **Calendar** (Calendar + This Week), **Docs**, and **Settings** (beside Refresh in the footer). Places with no active screens are hidden; clicking a place reopens its last-used screen, and a compact tab row at the top of the pane switches between screens when a place has more than one active. The sidebar collapses to icons with tooltips (remembered) and auto-collapses in narrow windows.
+- **On-demand workspace tabs and two-pane split view** — the workspace tab strip stays hidden while there is one pane with one tab, and appears as soon as you open extra tabs (`⌘/Ctrl + T`, right-click "Open in new tab", command palette) or split into two independent panes with a resizable divider (pointer and keyboard), pane swapping, and drag-to-split.
+- **Ways to fill the right pane**: right-click a sidebar place, group tab, or workspace tab to open in right split, drag a tab across, or use the issue context menu / command palette ("Split pane right" or "Open issue in right split").
 - **Drag-and-drop on @dnd-kit** for both tabs (reorder, move across panes, drag-to-split) and board cards — pointer **and** keyboard accessible.
 - **Command palette** (`⌘/Ctrl + K`) for issue search, creation, go-to navigation across every view, resync actions, and opening a selected issue directly in the right split.
 - **Keyboard shortcuts**: `⌘/Ctrl + T` new tab, `⌘/Ctrl + W` close tab, `⌘/Ctrl + [` back, `⌘/Ctrl + R` resync, `⌘/Ctrl + Shift + R` full resync, and `C` to create an issue.

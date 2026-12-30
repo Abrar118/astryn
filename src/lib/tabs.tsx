@@ -1,11 +1,13 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { hasPendingSettingsReload } from "@/features/settings/settingsSection";
 import { tabActive, useModules, viewActive } from "./modules";
+import { rememberPlaceView } from "./placeMemory";
 import {
   parsePersisted, addTabIn as addTabInReducer, closeTabIn, selectTabIn,
   splitTabRight as splitTabRightReducer, moveTabToOtherPane as moveTabReducer, moveTab as moveTabAtReducer,
   swapPanes as swapPanesReducer, openIssueTabAcross, openIssueInRightSplit as openRightReducer,
-  openDocTabAcross, openDocInRightSplit as openDocRightReducer, closeTabsWhere,
+  openDocTabAcross, openDocInRightSplit as openDocRightReducer, openViewInRightSplit as openViewRightReducer,
+  closeTabsWhere,
   type WorkspaceState, type Pane, type Tab, type ViewKind,
 } from "./paneModel";
 
@@ -18,6 +20,7 @@ type Ctx = {
   tabs: Tab[];
   active: Tab;
   setActiveView: (view: ViewKind) => void;
+  setPaneView: (paneId: string, view: ViewKind) => void;
   addTab: (view?: ViewKind) => void;
   addTabIn: (paneId: string, view?: ViewKind) => void;
   closeTab: (id: string) => void;
@@ -26,6 +29,7 @@ type Ctx = {
   openIssueInRightSplit: (issueId: string) => void;
   openDocTab: (sourceId: string, docPath: string) => void;
   openDocToSide: (sourceId: string, docPath: string) => void;
+  openViewInRightSplit: (view: ViewKind) => void;
   splitTabRight: (tabId: string) => void;
   moveTabToOtherPane: (tabId: string) => void;
   moveTab: (tabId: string, targetPaneId: string, targetIndex: number) => void;
@@ -94,8 +98,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const focusedPane = state.panes.find((p) => p.id === state.focusedPaneId) ?? state.panes[0];
   const active = focusedPane.tabs.find((t) => t.id === focusedPane.activeTabId) ?? focusedPane.tabs[0];
 
+  useEffect(() => {
+    rememberPlaceView(active.view);
+  }, [active.view]);
+
   const setActiveView = (view: ViewKind) =>
-    ifShown(view, () =>
+    ifShown(view, () => {
       setState((s) => {
         const fp = s.panes.find((p) => p.id === s.focusedPaneId) ?? s.panes[0];
         const panes = s.panes.map((p) =>
@@ -104,8 +112,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             : p,
         );
         return { ...s, panes };
-      }),
-    );
+      });
+    });
+
+  const setPaneView = (paneId: string, view: ViewKind) =>
+    ifShown(view, () => {
+      setState((s) => {
+        const target = s.panes.find((p) => p.id === paneId);
+        if (!target) return s;
+        const panes = s.panes.map((p) =>
+          p.id === target.id
+            ? { ...p, tabs: p.tabs.map((t) => (t.id === target.activeTabId ? { id: t.id, view } : t)) }
+            : p,
+        );
+        return { ...s, panes, focusedPaneId: target.id };
+      });
+    });
 
   const value: Ctx = {
     panes: state.panes,
@@ -114,6 +136,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     tabs: focusedPane.tabs,
     active,
     setActiveView,
+    setPaneView,
     addTab: (view: ViewKind = "calendar") => setState((s) => addTabInReducer(s, s.focusedPaneId, newTabView(view))),
     addTabIn: (paneId, view = "calendar") => setState((s) => addTabInReducer(s, paneId, newTabView(view))),
     closeTab: (id) => setState((s) => closeTabIn(s, id)),
@@ -122,6 +145,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     openIssueInRightSplit: (issueId) => ifShown("issue", () => setState((s) => openRightReducer(s, issueId))),
     openDocTab: (sourceId, docPath) => ifShown("docs", () => setState((s) => openDocTabAcross(s, sourceId, docPath))),
     openDocToSide: (sourceId, docPath) => ifShown("docs", () => setState((s) => openDocRightReducer(s, sourceId, docPath))),
+    openViewInRightSplit: (view) => ifShown(view, () => {
+      setState((s) => openViewRightReducer(s, view));
+    }),
     splitTabRight: (tabId) => setState((s) => splitTabRightReducer(s, tabId)),
     moveTabToOtherPane: (tabId) => setState((s) => moveTabReducer(s, tabId)),
     moveTab: (tabId, targetPaneId, targetIndex) => setState((s) => moveTabAtReducer(s, tabId, targetPaneId, targetIndex)),

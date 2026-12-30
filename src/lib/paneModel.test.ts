@@ -3,7 +3,7 @@ import { parsePersisted, nextPaneId, clampRatio, FALLBACK, VIEWS } from "./paneM
 import {
   addTabIn, closeTabIn, splitTabRight, moveTabToOtherPane, moveTab, swapPanes,
   selectTabIn, openIssueTabAcross, openIssueInRightSplit, assertInvariants,
-  openDocTabAcross, openDocInRightSplit, closeTabsWhere,
+  openDocTabAcross, openDocInRightSplit, openViewInRightSplit, closeTabsWhere,
 } from "./paneModel";
 import type { Pane, WorkspaceState } from "./paneModel";
 
@@ -440,6 +440,24 @@ describe("openDocTabAcross / openDocInRightSplit", () => {
       docPath: "a.md",
       docSourceId: DESIGN,
     });
+  });
+});
+
+describe("openViewInRightSplit", () => {
+  it("opens a view in a new right pane when single-pane, leaving the left untouched", () => {
+    const s = openViewInRightSplit(single(), "docs");
+    expect(s.panes).toHaveLength(2);
+    expect(s.panes[0].tabs.map((t) => t.view)).toEqual(["calendar"]);
+    expect(s.panes[1].tabs.map((t) => t.view)).toEqual(["docs"]);
+    expect(s.focusedPaneId).toBe("pane-1");
+    assertInvariants(s);
+  });
+
+  it("adds the view to the existing right pane when already split", () => {
+    const s = openViewInRightSplit(split(), "docs");
+    expect(s.panes[1].tabs.map((t) => t.view)).toEqual(["list", "docs"]);
+    expect(s.focusedPaneId).toBe("pane-1");
+    assertInvariants(s);
   });
 });
 
