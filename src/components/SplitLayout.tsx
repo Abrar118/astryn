@@ -19,56 +19,11 @@ import { useWorkspace, type Tab } from "@/lib/tabs";
 import { useTasks } from "@/lib/taskQueries";
 import { clampRatio, MIN_PANE_PX } from "@/lib/paneModel";
 import { PaneTabStrip, tabIcon, tabLabel } from "./PaneTabStrip";
-import { CalendarPage } from "@/features/calendar/CalendarPage";
-import { IssuesView } from "@/features/issues/IssuesView";
-import { InboxPage } from "@/features/inbox/InboxPage";
-import { Settings } from "@/features/settings/Settings";
-import { IssuePage } from "@/features/drawer/IssuePage";
-import { AgendaView } from "@/features/agenda/AgendaView";
-import { DependencyGraphPage } from "@/features/agenda/DependencyGraphPage";
-import { PrsPage } from "@/features/prs/PrsPage";
-import { BITBUCKET_HOST } from "@/features/prs/bitbucketHost";
-import { GITLAB_HOST } from "@/features/prs/gitlabHost";
-import { DocsPage } from "@/features/docs/DocsPage";
-import { ReportsPage } from "@/features/reports/ReportsPage";
-import { DashboardPage } from "@/features/dashboard/DashboardPage";
+import { PaneContent } from "./PaneContent";
 
 const DIVIDER_PX = 6;
 const STEP = 0.02;
 const SPLIT_RIGHT_ID = "split-right";
-
-function PaneContent({ tab }: { tab: Tab }) {
-  switch (tab.view) {
-    case "dashboard":
-      return <DashboardPage />;
-    case "calendar":
-      return <CalendarPage />;
-    case "list":
-      return <IssuesView />;
-    case "google-tasks":
-      return <IssuesView lockedSource="google-tasks" />;
-    case "this-week":
-      return <AgendaView />;
-    case "graph":
-      return <DependencyGraphPage />;
-    case "inbox":
-      return <InboxPage />;
-    case "prs":
-      return <PrsPage />;
-    case "bitbucket-prs":
-      return <PrsPage host={BITBUCKET_HOST} />;
-    case "gitlab-mrs":
-      return <PrsPage host={GITLAB_HOST} />;
-    case "docs":
-      return <DocsPage docPath={tab.docPath} docSourceId={tab.docSourceId} />;
-    case "reports":
-      return <ReportsPage />;
-    case "settings":
-      return <Settings />;
-    case "issue":
-      return tab.issueId ? <IssuePage issueId={tab.issueId} tabId={tab.id} /> : null;
-  }
-}
 
 /** Right-half drop target shown (single pane only) while a tab is being dragged. */
 function SplitRightZone() {

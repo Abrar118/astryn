@@ -1,4 +1,4 @@
-// node measure.mjs <exe> <runs>: launch -> first content, memory and script size of the bench build.
+// node measure.mjs <exe> <runs>: launch -> first and main content, memory and script size of the bench build.
 // Kills only the process tree it started. Fails loudly if a run has no valid data.
 import { spawn, execFileSync } from "node:child_process";
 const [exe, runs = "5"] = process.argv.slice(2);
@@ -10,7 +10,7 @@ async function evaluate(wsUrl, expression) {
   const ws = new WebSocket(wsUrl);
   await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
   const reply = new Promise((ok) => { ws.onmessage = (m) => ok(JSON.parse(m.data)); });
-  ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
+  ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, returnByValue: true, awaitPromise: true } }));
   const r = await reply;
   ws.close();
   return r.result?.result?.value;
@@ -41,14 +41,18 @@ for (let i = 0; i <= Number(runs); i++) {
     if (!v?.fcp) throw new Error("no content within 15 s");
     await sleep(4000);
     if (exit !== null) throw new Error(`app exited while settling, code ${exit}`);
+    // Screens load after the shell, so read the main content's paint time and the total code once settled.
+    const page = (await fetch(`http://127.0.0.1:${PORT}/json`).then((r) => r.json())).find((p) => p.type === "page" && p.url.includes("tauri.localhost"));
+    const settled = await evaluate(page.webSocketDebuggerUrl, `new Promise((ok)=>{new PerformanceObserver((l)=>{const js=performance.getEntriesByType("resource").filter(r=>/\\.js$/.test(r.name));ok({lcp:l.getEntries().at(-1).startTime,kb:Math.round(js.reduce((s,r)=>s+(r.decodedBodySize||0),0)/1024),files:js.length,names:js.map(r=>r.name.split("/").pop())})}).observe({type:"largest-contentful-paint",buffered:true});setTimeout(()=>ok(null),2000)})`);
+    if (!settled) throw new Error("no main content recorded");
     const [processes, privateMB] = memory(child.pid);
     // Run 0 is a warm-up and is not counted.
-    if (i > 0) rows.push({ run: i, contentMs: Math.round(v.origin + v.fcp - started), privateMB, processes, jsKB: v.kb, jsFiles: v.files, heapMB: v.heap });
-    else console.log("screen shows:", JSON.stringify(v.text));
+    if (i > 0) rows.push({ run: i, firstMs: Math.round(v.origin + v.fcp - started), mainMs: Math.round(v.origin + settled.lcp - started), privateMB, processes, jsKB: settled.kb, jsFiles: settled.files, heapMB: v.heap });
+    else console.log("loaded:", settled.names.join(" "));
   } finally {
     if (exit === null) execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
     await sleep(700);
   }
 }
 console.table(rows);
-console.log("median", { contentMs: median(rows.map((r) => r.contentMs)), privateMB: median(rows.map((r) => r.privateMB)) });
+console.log("median", { firstMs: median(rows.map((r) => r.firstMs)), mainMs: median(rows.map((r) => r.mainMs)), privateMB: median(rows.map((r) => r.privateMB)) });

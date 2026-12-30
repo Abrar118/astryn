@@ -94,27 +94,27 @@ function renderAt(section: string) {
 afterEach(cleanup);
 
 describe("Settings navigation", () => {
-  it("opens on Modules and shows only that section", () => {
+  it("opens on Modules and shows only that section", async () => {
     render(<Settings />, { wrapper });
     expect(screen.getByRole("heading", { name: "Modules" })).toBeTruthy();
     expect(screen.queryByLabelText(/linear personal api key/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Linear" }));
-    expect(screen.getByLabelText(/linear personal api key/i)).toBeTruthy();
+    expect(await screen.findByLabelText(/linear personal api key/i)).toBeTruthy();
     // Another section's fields are not merely hidden — they aren't mounted.
     expect(screen.queryByLabelText(/github personal access token/i)).toBeNull();
   });
 
-  it("switches sections from the sidebar", () => {
+  it("switches sections from the sidebar", async () => {
     renderAt("GitHub");
-    expect(screen.getByLabelText(/github personal access token/i)).toBeTruthy();
+    expect(await screen.findByLabelText(/github personal access token/i)).toBeTruthy();
     expect(screen.queryByLabelText(/linear personal api key/i)).toBeNull();
   });
 
-  it("honours a deep-linked section and consumes it", () => {
+  it("honours a deep-linked section and consumes it", async () => {
     // Docs' "Add a repository" empty state sends the user straight here.
     requestSettingsSection("documentation");
     render(<Settings />, { wrapper });
-    expect(screen.getByLabelText(/add a repository/i)).toBeTruthy();
+    expect(await screen.findByLabelText(/add a repository/i)).toBeTruthy();
 
     // The request is one-shot: a later visit opens on the default section.
     cleanup();
@@ -126,7 +126,7 @@ describe("Settings navigation", () => {
 describe("Settings GitHub section", () => {
   it("saves the GitHub token and clears the input", async () => {
     renderAt("GitHub");
-    const input = screen.getByPlaceholderText(/ghp_/i) as HTMLInputElement;
+    const input = (await screen.findByPlaceholderText(/ghp_/i)) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "ghp_secret" } });
     fireEvent.click(screen.getByRole("button", { name: /save github token/i }));
     await waitFor(() => expect(cmd.setGithubToken).toHaveBeenCalledWith("ghp_secret"));
@@ -138,7 +138,7 @@ describe("Settings documentation section", () => {
   it("adds a source from a URL and clears both inputs", async () => {
     queries.docsSources = [];
     renderAt("Documentation");
-    fireEvent.change(screen.getByLabelText(/add a repository/i), {
+    fireEvent.change(await screen.findByLabelText(/add a repository/i), {
       target: { value: "https://github.com/acme/docs" },
     });
     fireEvent.click(screen.getByRole("button", { name: /add source/i }));
@@ -151,7 +151,7 @@ describe("Settings documentation section", () => {
   it("passes a display name through when one is given", async () => {
     queries.docsSources = [];
     renderAt("Documentation");
-    fireEvent.change(screen.getByLabelText(/add a repository/i), {
+    fireEvent.change(await screen.findByLabelText(/add a repository/i), {
       target: { value: "acme/docs" },
     });
     fireEvent.change(screen.getByLabelText(/display name/i), {
@@ -164,12 +164,12 @@ describe("Settings documentation section", () => {
   it("adds a local folder through the native picker", async () => {
     queries.docsSources = [];
     renderAt("Documentation");
-    fireEvent.click(screen.getByRole("button", { name: /choose folder/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /choose folder/i }));
     // No path is sent from the webview — Rust opens the picker itself.
     await waitFor(() => expect(cmd.addLocalDocsSource).toHaveBeenCalledWith());
   });
 
-  it("shows a local folder by its path", () => {
+  it("shows a local folder by its path", async () => {
     queries.docsSources = [
       {
         id: "local:/home/me/notes", kind: "local", name: "Notes", owner: null, repo: null, branch: null,
@@ -177,7 +177,7 @@ describe("Settings documentation section", () => {
       },
     ];
     renderAt("Documentation");
-    expect(screen.getByText(/\/home\/me\/notes/)).toBeTruthy();
+    expect(await screen.findByText(/\/home\/me\/notes/)).toBeTruthy();
     expect(screen.getByText(/not scanned yet/i)).toBeTruthy();
   });
 
@@ -190,7 +190,7 @@ describe("Settings documentation section", () => {
     ];
     renderAt("Documentation");
     // The first click only arms the confirm — removing a source drops its cache.
-    fireEvent.click(screen.getByRole("button", { name: /remove core docs/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /remove core docs/i }));
     expect(cmd.removeDocsSource).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /^remove$/i }));
     await waitFor(() => expect(cmd.removeDocsSource).toHaveBeenCalledWith("acme/docs@main"));
@@ -204,7 +204,7 @@ describe("Settings documentation section", () => {
       },
     ];
     renderAt("Documentation");
-    const input = screen.getByLabelText(/name for acme\/docs/i);
+    const input = await screen.findByLabelText(/name for acme\/docs/i);
     // Tabbing through the list untouched must not fire a write.
     fireEvent.blur(input);
     expect(cmd.renameDocsSource).not.toHaveBeenCalled();
@@ -220,7 +220,7 @@ describe("Settings documentation section", () => {
 describe("Settings ClickUp", () => {
   it("saves the ClickUp token and clears the input before the call resolves", async () => {
     renderAt("ClickUp");
-    const input = screen.getByLabelText(/clickup personal api token/i) as HTMLInputElement;
+    const input = (await screen.findByLabelText(/clickup personal api token/i)) as HTMLInputElement;
     expect(input.type).toBe("password");
     fireEvent.change(input, { target: { value: "pk_123_SECRET" } });
     fireEvent.click(screen.getByRole("button", { name: /save clickup token/i }));
@@ -231,7 +231,7 @@ describe("Settings ClickUp", () => {
   it("adds a ClickUp Doc from its link in the Documentation section", async () => {
     queries.docsSources = [];
     renderAt("Documentation");
-    fireEvent.change(screen.getByLabelText(/add a clickup doc/i), {
+    fireEvent.change(await screen.findByLabelText(/add a clickup doc/i), {
       target: { value: "https://app.clickup.com/901/v/dc/abc-1" },
     });
     fireEvent.click(screen.getByRole("button", { name: /add clickup doc/i }));
@@ -245,14 +245,14 @@ describe("Settings ClickUp", () => {
 describe("Settings Slack section", () => {
   it("calls detectSlackCredentials when the Detect button is clicked", async () => {
     renderAt("Slack");
-    fireEvent.click(screen.getByRole("button", { name: /detect from slack app/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /detect from slack app/i }));
     await waitFor(() => expect(cmd.detectSlackCredentials).toHaveBeenCalled());
   });
 
   it("manual fallback: calls setSlackCredentials with typed values and clears both inputs", async () => {
     renderAt("Slack");
     // Open the manual entry disclosure
-    fireEvent.click(screen.getByRole("button", { name: /enter manually/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /enter manually/i }));
     const tokenInput = screen.getByLabelText(/xoxc token/i) as HTMLInputElement;
     const cookieInput = screen.getByLabelText(/xoxd cookie/i) as HTMLInputElement;
     fireEvent.change(tokenInput, { target: { value: "xoxc-test-token" } });
@@ -270,7 +270,7 @@ describe("Settings Slack section", () => {
 describe("Settings AI section", () => {
   it("saves endpoint + model and clears the key input immediately", async () => {
     renderAt("AI");
-    fireEvent.change(screen.getByLabelText(/ai endpoint/i), {
+    fireEvent.change(await screen.findByLabelText(/ai endpoint/i), {
       target: { value: "http://localhost:11434" },
     });
     fireEvent.change(screen.getByLabelText(/^model$/i), {
@@ -293,7 +293,7 @@ describe("Settings AI section", () => {
 
   it("does not send a key when the key input is empty", async () => {
     renderAt("AI");
-    fireEvent.change(screen.getByLabelText(/ai endpoint/i), {
+    fireEvent.change(await screen.findByLabelText(/ai endpoint/i), {
       target: { value: "http://localhost:11434" },
     });
     fireEvent.change(screen.getByLabelText(/^model$/i), { target: { value: "phi4" } });

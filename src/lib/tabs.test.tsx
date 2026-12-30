@@ -14,12 +14,15 @@ vi.mock("./modules", async (orig) => ({
 }));
 
 import { WorkspaceProvider, useWorkspace } from "./tabs";
+import { requestSettingsSectionAcrossReload, takeRequestedSection } from "@/features/settings/settingsSection";
 
 const wrapper = ({ children }: { children: ReactNode }) => <WorkspaceProvider>{children}</WorkspaceProvider>;
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  sessionStorage.clear();
+  takeRequestedSection();
   mods.ids = new Set(["linear"]);
   mods.screensOff = [];
   mods.data = {};
@@ -53,5 +56,21 @@ describe("workspace openers", () => {
     mods.data = {};
     rerender();
     expect(result.current.tabs.some((t) => t.view === "inbox")).toBe(false);
+  });
+
+  it("opens Settings after a module-disable reload even if another tab was active", () => {
+    localStorage.setItem(
+      "astryn.workspace",
+      JSON.stringify({
+        panes: [{ id: "pane-0", tabs: [{ id: "tab-0", view: "dashboard" }], activeTabId: "tab-0" }],
+        focusedPaneId: "pane-0",
+        ratio: 0.5,
+        seq: 1,
+      }),
+    );
+    requestSettingsSectionAcrossReload("modules");
+    const { result } = renderHook(() => useWorkspace(), { wrapper });
+    expect(result.current.active.view).toBe("settings");
+    expect(takeRequestedSection()).toBe("modules");
   });
 });

@@ -1,12 +1,24 @@
-import { useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { MODULES, useModules } from "@/lib/modules";
 import type { ModuleId } from "@/lib/commands";
-import { SlackPage } from "@/features/slack/SlackPage";
-import { TeamsPage } from "@/features/teams/TeamsPage";
-import { GoogleChatPage } from "@/features/google-chat/GoogleChatPage";
-import { GmailPage } from "@/features/gmail/GmailPage";
-import { InboxView } from "./InboxView";
+import { storedInboxSource } from "./inboxSource";
+
+const InboxView = lazy(() =>
+  import("./InboxView").then((m) => ({ default: m.InboxView })),
+);
+const SlackPage = lazy(() =>
+  import("@/features/slack/SlackPage").then((m) => ({ default: m.SlackPage })),
+);
+const TeamsPage = lazy(() =>
+  import("@/features/teams/TeamsPage").then((m) => ({ default: m.TeamsPage })),
+);
+const GoogleChatPage = lazy(() =>
+  import("@/features/google-chat/GoogleChatPage").then((m) => ({ default: m.GoogleChatPage })),
+);
+const GmailPage = lazy(() =>
+  import("@/features/gmail/GmailPage").then((m) => ({ default: m.GmailPage })),
+);
 
 /** One entry per "needs my attention" source, in tab order. A new source is one more row. */
 const SOURCES: { module: ModuleId; label: string; Page: ComponentType }[] = [
@@ -17,30 +29,19 @@ const SOURCES: { module: ModuleId; label: string; Page: ComponentType }[] = [
   { module: "gmail", label: "Gmail", Page: GmailPage },
 ];
 
-const SOURCE_KEY = "astryn.inbox.source";
-
-/** Preselect `module`'s tab the next time the Inbox mounts (e.g. when a dashboard row opens it). */
-export function setInboxSource(module: ModuleId) {
-  try {
-    localStorage.setItem(SOURCE_KEY, module);
-  } catch {
-    // Storage unavailable: the Inbox falls back to its first source.
-  }
-}
-
-function storedSource(): string | null {
-  try {
-    return localStorage.getItem(SOURCE_KEY);
-  } catch {
-    return null;
-  }
+function InboxFallback() {
+  return (
+    <div role="status" aria-busy="true" className="h-full w-full bg-background">
+      <span className="sr-only">Loading…</span>
+    </div>
+  );
 }
 
 /** The single "needs my attention" page: read-only tabs over each active source. */
 export function InboxPage() {
   const { isActive } = useModules();
   const sources = SOURCES.filter((s) => isActive(s.module));
-  const [selected, setSelected] = useState(storedSource);
+  const [selected, setSelected] = useState(storedInboxSource);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const current = sources.find((s) => s.module === selected) ?? sources[0];
@@ -101,7 +102,13 @@ export function InboxPage() {
     ) : null;
 
   // Linear hosts the tabs in its own list column; the other sources are full-width pages under a slim bar.
-  if (current.module === "linear") return <InboxView sourceTabs={tabs} />;
+  if (current.module === "linear") {
+    return (
+      <Suspense fallback={<InboxFallback />}>
+        <InboxView sourceTabs={tabs} />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -112,7 +119,9 @@ export function InboxPage() {
         </div>
       )}
       <div role="tabpanel" id="inbox-panel" aria-labelledby={`inbox-tab-${current.module}`} className="min-h-0 flex-1">
-        <Page />
+        <Suspense fallback={<InboxFallback />}>
+          <Page />
+        </Suspense>
       </div>
     </div>
   );

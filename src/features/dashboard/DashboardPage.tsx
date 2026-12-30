@@ -28,7 +28,7 @@ import { useWorkspace, type ViewKind } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
 import { trackerModulesActive, viewActive, useModules } from "@/lib/modules";
 import { cn } from "@/lib/utils";
-import { setInboxSource } from "@/features/inbox/InboxPage";
+import { setInboxSource } from "@/features/inbox/inboxSource";
 import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
 import { addDays, dhakaToday } from "@/lib/dates";
 import {

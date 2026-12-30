@@ -7,6 +7,9 @@ import type { ModuleId, ModulesView } from "@/lib/commands";
 const IDS: ModuleId[] = ["linear", "github", "slack", "llm", "docs", "reports", "link-previews", "local-tasks"];
 let view: ModulesView;
 
+const reloadWebview = vi.hoisted(() => vi.fn());
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+
 vi.mock("@/lib/commands", async (orig) => ({
   ...(await orig<typeof import("@/lib/commands")>()),
   listModules: vi.fn(async () => view),
@@ -14,10 +17,12 @@ vi.mock("@/lib/commands", async (orig) => ({
   setDisabledScreens: vi.fn(async () => view),
   removeModuleData: vi.fn(async () => undefined),
 }));
-vi.mock("goey-toast", () => ({ gooeyToast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("@/lib/reload", () => ({ reloadWebview }));
+vi.mock("goey-toast", () => ({ gooeyToast: toast }));
 
 import * as commands from "@/lib/commands";
 import { CAPABILITY_PROVIDERS } from "@/lib/modules";
+import { hasPendingSettingsReload, takeRequestedSection } from "../settingsSection";
 import { ModulesSection } from "./ModulesSection";
 
 function mk(enabled: ModuleId[], missing: Partial<Record<ModuleId, ModulesView["modules"][0]["missing"]>> = {}): ModulesView {
@@ -43,8 +48,16 @@ function renderIt() {
   );
 }
 
-beforeEach(() => vi.clearAllMocks());
-afterEach(cleanup);
+beforeEach(() => {
+  vi.clearAllMocks();
+  sessionStorage.clear();
+  takeRequestedSection();
+});
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  takeRequestedSection();
+});
 
 describe("ModulesSection", () => {
   it("toggling Slack off sends every other enabled id", async () => {
@@ -137,5 +150,33 @@ describe("ModulesSection", () => {
     fireEvent.click(await screen.findByRole("button", { name: /remove local tasks data/i }));
     expect(screen.getByText(/exist only on this computer/i)).toBeTruthy();
     expect(screen.getByText(/final backup/i)).toBeTruthy();
+  });
+
+  it("reloads the webview and remembers Settings → Modules when turning a module off", async () => {
+    view = mk(["linear", "slack"]);
+    renderIt();
+    fireEvent.click(await screen.findByRole("switch", { name: /slack/i }));
+    await waitFor(() => expect(reloadWebview).toHaveBeenCalledTimes(1));
+    expect(hasPendingSettingsReload()).toBe(true);
+    expect(takeRequestedSection()).toBe("modules");
+  });
+
+  it("does not reload when turning a module on", async () => {
+    view = mk(["linear"]);
+    renderIt();
+    fireEvent.click(await screen.findByRole("switch", { name: /slack/i }));
+    await waitFor(() => expect(commands.setEnabledModules).toHaveBeenCalledWith(["linear", "slack"]));
+    expect(reloadWebview).not.toHaveBeenCalled();
+    expect(hasPendingSettingsReload()).toBe(false);
+  });
+
+  it("does not reload if saving module changes fails", async () => {
+    vi.mocked(commands.setEnabledModules).mockRejectedValueOnce("Disk full.");
+    view = mk(["linear", "slack"]);
+    renderIt();
+    fireEvent.click(await screen.findByRole("switch", { name: /slack/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't update modules"));
+    expect(reloadWebview).not.toHaveBeenCalled();
+    expect(hasPendingSettingsReload()).toBe(false);
   });
 });

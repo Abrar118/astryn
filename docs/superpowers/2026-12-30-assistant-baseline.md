@@ -12,6 +12,19 @@ One of the five runs with the owner's set used 385 MB with an extra process; the
 
 Turning modules off does not reduce the JavaScript loaded. Phase 1 should.
 
+## After Phase 1a (screens load only when needed)
+
+Same computer and method, nothing connected. Main content appeared together with the first content.
+
+| Modules on | Launch to main content | Private memory | JavaScript loaded at startup |
+| --- | --- | --- | --- |
+| Owner's set (13) | 361 ms | 231 MB | 762 KB in 8 files |
+| Google Tasks only | 358 ms | 216 MB | 762 KB in 8 files |
+
+The time difference is too small to call an improvement; the memory and code savings are clear.
+
+## Baseline checks
+
 Tests: 821 frontend and 770 Rust passed (3 Rust tests ignored).
 
 ## Repeat it

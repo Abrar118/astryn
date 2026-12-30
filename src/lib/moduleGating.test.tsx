@@ -6,6 +6,10 @@ import type { ReactNode } from "react";
 
 const active = vi.hoisted(() => ({ ids: new Set<string>(), screensOff: [] as string[] }));
 const cmd = vi.hoisted(() => ({
+  getConnectionStatus: vi.fn(),
+  getGithubStatus: vi.fn(),
+  getSlackStatus: vi.fn(),
+  getTeamsStatus: vi.fn(),
   getMe: vi.fn(),
   listNotifications: vi.fn(),
   listGithubPrs: vi.fn(),
@@ -37,15 +41,19 @@ vi.mock("goey-toast", () => ({ gooeyToast: { error: toastError, info: toastInfo,
 
 import {
   isModuleOff,
+  useConnectionStatus,
   useDocsSources,
   useDocsStatus,
   useGithubPrs,
+  useGithubStatus,
   useGithubSync,
   useMe,
   useNotifications,
   useSlackCatchup,
+  useSlackStatus,
   useSyncLoop,
   useTeamsCatchup,
+  useTeamsStatus,
   useTeamsSync,
 } from "./queries";
 
@@ -77,6 +85,13 @@ describe("screen gating", () => {
     cmd.listNotifications.mockResolvedValue({ notifications: [] });
     renderHook(() => useNotifications(), { wrapper });
     await waitFor(() => expect(cmd.listNotifications).toHaveBeenCalled());
+  });
+
+  it("does not fetch Linear notifications when only Slack keeps Inbox visible", async () => {
+    active.ids = new Set(["slack"]);
+    renderHook(() => useNotifications(), { wrapper });
+    await act(async () => {});
+    expect(cmd.listNotifications).not.toHaveBeenCalled();
   });
 });
 
@@ -112,8 +127,24 @@ describe("missing Linear key", () => {
 
 describe("owner gating", () => {
   it("never calls a guarded command while its module is off", async () => {
-    renderHook(() => { useMe(); useGithubPrs(); useSlackCatchup(); useGithubSync(true); }, { wrapper });
+    renderHook(
+      () => {
+        useConnectionStatus();
+        useGithubStatus();
+        useSlackStatus();
+        useTeamsStatus();
+        useMe();
+        useGithubPrs();
+        useSlackCatchup();
+        useGithubSync(true);
+      },
+      { wrapper },
+    );
     await act(async () => {});
+    expect(cmd.getConnectionStatus).not.toHaveBeenCalled();
+    expect(cmd.getGithubStatus).not.toHaveBeenCalled();
+    expect(cmd.getSlackStatus).not.toHaveBeenCalled();
+    expect(cmd.getTeamsStatus).not.toHaveBeenCalled();
     expect(cmd.getMe).not.toHaveBeenCalled();
     expect(cmd.listGithubPrs).not.toHaveBeenCalled();
     expect(cmd.getSlackCatchup).not.toHaveBeenCalled();

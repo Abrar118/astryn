@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { hasPendingSettingsReload } from "@/features/settings/settingsSection";
 import { tabActive, useModules, viewActive } from "./modules";
 import {
   parsePersisted, addTabIn as addTabInReducer, closeTabIn, selectTabIn,
@@ -36,12 +37,30 @@ type Ctx = {
 const WorkspaceCtx = createContext<Ctx | null>(null);
 const STORAGE_KEY = "astryn.workspace";
 
-function load(): WorkspaceState {
-  try {
-    return parsePersisted(localStorage.getItem(STORAGE_KEY));
-  } catch {
-    return parsePersisted(null);
+function ensureSettingsActive(state: WorkspaceState): WorkspaceState {
+  for (const p of state.panes) {
+    const existing = p.tabs.find((t) => t.view === "settings");
+    if (existing) {
+      return {
+        ...state,
+        panes: state.panes.map((pane) =>
+          pane.id === p.id ? { ...pane, activeTabId: existing.id } : pane,
+        ),
+        focusedPaneId: p.id,
+      };
+    }
   }
+  return addTabInReducer(state, state.focusedPaneId, "settings");
+}
+
+function load(): WorkspaceState {
+  let state: WorkspaceState;
+  try {
+    state = parsePersisted(localStorage.getItem(STORAGE_KEY));
+  } catch {
+    state = parsePersisted(null);
+  }
+  return hasPendingSettingsReload() ? ensureSettingsActive(state) : state;
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {

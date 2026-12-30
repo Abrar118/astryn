@@ -1,24 +1,65 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { ownerActive, useModules } from "@/lib/modules";
 import { SettingsNav } from "./SettingsNav";
 import { DEFAULT_SECTION, SETTINGS_GROUPS, takeRequestedSection, type SettingsSection } from "./settingsSection";
-import { AgentAccessSection } from "./sections/AgentAccessSection";
-import { AiSection } from "./sections/AiSection";
-import { AppearanceSection } from "./sections/AppearanceSection";
-import { JiraSection } from "./sections/JiraSection";
-import { BitbucketSection } from "./sections/BitbucketSection";
-import { CalendarSection } from "./sections/CalendarSection";
-import { ClickupSection } from "./sections/ClickupSection";
-import { DocsSection } from "./sections/DocsSection";
-import { GithubSection } from "./sections/GithubSection";
-import { GitlabSection } from "./sections/GitlabSection";
-import { GoogleSection } from "./sections/GoogleSection";
-import { LinearSection } from "./sections/LinearSection";
-import { LocalTasksSection } from "./sections/LocalTasksSection";
 import { ModulesSection } from "./sections/ModulesSection";
-import { SlackSection } from "./sections/SlackSection";
-import { TeamsSection } from "./sections/TeamsSection";
-import { WhatsappSection } from "./sections/WhatsappSection";
+
+const AgentAccessSection = lazy(() =>
+  import("./sections/AgentAccessSection").then((m) => ({ default: m.AgentAccessSection })),
+);
+const AiSection = lazy(() =>
+  import("./sections/AiSection").then((m) => ({ default: m.AiSection })),
+);
+const AppearanceSection = lazy(() =>
+  import("./sections/AppearanceSection").then((m) => ({ default: m.AppearanceSection })),
+);
+const BitbucketSection = lazy(() =>
+  import("./sections/BitbucketSection").then((m) => ({ default: m.BitbucketSection })),
+);
+const CalendarSection = lazy(() =>
+  import("./sections/CalendarSection").then((m) => ({ default: m.CalendarSection })),
+);
+const ClickupSection = lazy(() =>
+  import("./sections/ClickupSection").then((m) => ({ default: m.ClickupSection })),
+);
+const DocsSection = lazy(() =>
+  import("./sections/DocsSection").then((m) => ({ default: m.DocsSection })),
+);
+const GithubSection = lazy(() =>
+  import("./sections/GithubSection").then((m) => ({ default: m.GithubSection })),
+);
+const GitlabSection = lazy(() =>
+  import("./sections/GitlabSection").then((m) => ({ default: m.GitlabSection })),
+);
+const GoogleSection = lazy(() =>
+  import("./sections/GoogleSection").then((m) => ({ default: m.GoogleSection })),
+);
+const JiraSection = lazy(() =>
+  import("./sections/JiraSection").then((m) => ({ default: m.JiraSection })),
+);
+const LinearSection = lazy(() =>
+  import("./sections/LinearSection").then((m) => ({ default: m.LinearSection })),
+);
+const LocalTasksSection = lazy(() =>
+  import("./sections/LocalTasksSection").then((m) => ({ default: m.LocalTasksSection })),
+);
+const SlackSection = lazy(() =>
+  import("./sections/SlackSection").then((m) => ({ default: m.SlackSection })),
+);
+const TeamsSection = lazy(() =>
+  import("./sections/TeamsSection").then((m) => ({ default: m.TeamsSection })),
+);
+const WhatsappSection = lazy(() =>
+  import("./sections/WhatsappSection").then((m) => ({ default: m.WhatsappSection })),
+);
+
+function SectionFallback() {
+  return (
+    <div role="status" aria-busy="true" className="min-h-48">
+      <span className="sr-only">Loading section…</span>
+    </div>
+  );
+}
 
 function SectionBody({ section }: { section: SettingsSection }) {
   switch (section) {
@@ -77,7 +118,9 @@ export function Settings() {
       <div className="drawer-scrollbar min-w-0 flex-1 overflow-y-auto">
         {/* pb-28 keeps the last panel clear of the floating dock that overlaps the bottom */}
         <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-6 pt-8 pb-28">
-          <SectionBody section={section} />
+          <Suspense fallback={<SectionFallback />}>
+            <SectionBody section={section} />
+          </Suspense>
         </div>
       </div>
     </main>
