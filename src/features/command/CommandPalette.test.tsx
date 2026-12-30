@@ -35,6 +35,18 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 const modulesActive = vi.hoisted(() => ({ current: (_id: string): boolean => true }));
 const capsActive = vi.hoisted(() => ({ current: (_cap: string): boolean => true }));
 const screensOff = vi.hoisted(() => ({ current: [] as string[] }));
+const assistantEnabled = vi.hoisted(() => ({ current: false }));
+const assistantPanel = vi.hoisted(() => ({
+  open: false,
+  setOpen: vi.fn(),
+  toggle: vi.fn(),
+}));
+vi.mock("@/lib/assistantQueries", () => ({
+  useAssistantStatus: () => ({ data: { enabled: assistantEnabled.current } }),
+}));
+vi.mock("@/lib/assistantPanel", () => ({
+  useAssistantPanel: () => assistantPanel,
+}));
 vi.mock("@/lib/modules", async (orig) => ({
   ...(await orig<typeof import("@/lib/modules")>()),
   useModules: () => ({ isActive: (id: string) => modulesActive.current(id), hasCapability: (c: string) => capsActive.current(c), disabledScreens: screensOff.current, ready: true }),
@@ -53,6 +65,9 @@ afterEach(() => {
   modulesActive.current = () => true;
   capsActive.current = () => true;
   screensOff.current = [];
+  assistantEnabled.current = false;
+  assistantPanel.setOpen.mockReset();
+  assistantPanel.toggle.mockReset();
   ws.openIssueInRightSplit.mockReset();
   ws.setActiveView.mockReset();
   ws.addTab.mockReset();
@@ -194,6 +209,34 @@ describe("CommandPalette module gating", () => {
   it("offers Inbox, Docs and Reports when their modules are active", async () => {
     await openPalette();
     for (const l of ["Go to Inbox", "Go to Docs", "Go to Reports"]) expect(screen.getByText(l)).toBeTruthy();
+  });
+
+  it("hides Open assistant and ignores Ctrl/Cmd+J when the module or assistant is off", async () => {
+    // Module on, assistant off.
+    assistantEnabled.current = false;
+    await openPalette();
+    expect(screen.queryByText("Open assistant")).toBeNull();
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    expect(assistantPanel.toggle).not.toHaveBeenCalled();
+    cleanup();
+
+    // Module off, assistant enabled flag still true.
+    modulesActive.current = (id) => id !== "llm";
+    assistantEnabled.current = true;
+    await openPalette();
+    expect(screen.queryByText("Open assistant")).toBeNull();
+    fireEvent.keyDown(document, { key: "j", metaKey: true });
+    expect(assistantPanel.toggle).not.toHaveBeenCalled();
+  });
+
+  it("toggles the assistant with Ctrl/Cmd+J and exposes Open assistant when enabled", async () => {
+    assistantEnabled.current = true;
+    await openPalette();
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    expect(assistantPanel.toggle).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText("Open assistant"));
+    expect(assistantPanel.setOpen).toHaveBeenCalledWith(true);
   });
 });
 
