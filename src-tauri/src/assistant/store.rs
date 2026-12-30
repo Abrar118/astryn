@@ -33,6 +33,16 @@ pub struct TriageRow {
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct LabelRow {
+    pub item_key: String,
+    pub version: String,
+    pub urgent: bool,
+    pub model_priority: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct LabelStats {
     pub labelled: i64,
     pub missed_urgent: i64,
@@ -176,6 +186,16 @@ pub async fn save_label(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+pub async fn load_labels(pool: &SqlitePool) -> Result<Vec<LabelRow>, sqlx::Error> {
+    sqlx::query_as::<_, LabelRow>(
+        "SELECT item_key, version, urgent, model_priority, created_at
+         FROM assistant_labels
+         ORDER BY item_key ASC",
+    )
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn label_stats(pool: &SqlitePool) -> Result<LabelStats, sqlx::Error> {
@@ -601,6 +621,16 @@ mod tests {
             .await
             .unwrap();
 
+        assert_eq!(
+            load_labels(&pool).await.unwrap(),
+            vec![LabelRow {
+                item_key: "k1".into(),
+                version: "v2".into(),
+                urgent: false,
+                model_priority: None,
+                created_at: "2026-12-30T09:00:00Z".into(),
+            }]
+        );
         assert_eq!(
             label_stats(&pool).await.unwrap(),
             LabelStats {
