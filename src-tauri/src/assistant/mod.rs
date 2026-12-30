@@ -4,6 +4,7 @@ pub mod approvals;
 pub mod chat;
 pub mod engine;
 pub mod items;
+pub mod projects;
 pub mod router;
 pub mod schedule;
 pub mod store;

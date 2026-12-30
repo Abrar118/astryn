@@ -7,7 +7,7 @@ use sqlx::SqlitePool;
 
 const MAX_MEMORIES: i64 = 50;
 
-const TABLES: [&str; 7] = [
+const TABLES: [&str; 9] = [
     "assistant_triage",
     "assistant_labels",
     "assistant_reminders",
@@ -15,6 +15,8 @@ const TABLES: [&str; 7] = [
     "assistant_messages",
     "assistant_approvals",
     "assistant_briefs",
+    "assistant_projects",
+    "assistant_sessions",
 ];
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
@@ -502,7 +504,7 @@ pub async fn latest_brief(pool: &SqlitePool) -> Result<Option<BriefRow>, sqlx::E
     .await
 }
 
-/// Deletes every row across all seven assistant tables in one transaction.
+/// Deletes every row across all assistant tables in one transaction.
 pub async fn wipe(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     for table in TABLES {
@@ -834,6 +836,22 @@ mod tests {
         save_brief(&pool, "2026-12-30", "brief", true, now)
             .await
             .unwrap();
+        sqlx::query(
+            "INSERT INTO assistant_projects (name, path, created_at)
+             VALUES ('astryn', '/work/astryn', ?1)",
+        )
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO assistant_sessions (project_id, project_name, tool, prompt, status, started_at)
+             VALUES (1, 'astryn', 'claude', 'fix bug', 'done', ?1)",
+        )
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
 
         wipe(&pool).await.unwrap();
 

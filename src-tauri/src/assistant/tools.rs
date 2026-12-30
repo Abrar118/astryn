@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use time::format_description::well_known::{Iso8601, Rfc3339};
 use time::{Date, Duration, OffsetDateTime};
 
-use super::{approvals, engine, store, triage};
+use super::{approvals, engine, projects, store, triage};
 use crate::commands::AppState;
 use crate::db::{google as google_db, jira as jdb};
 use crate::google::{self, calendar};
@@ -129,6 +129,16 @@ pub fn definitions_with(state: &AppState, calendar_write: bool) -> Vec<Value> {
                 "text": { "type": "string" }
             },
             "required": ["text"],
+            "additionalProperties": false
+        }),
+    ));
+    out.push(function_def(
+        "list_projects",
+        "List the projects the owner allowed the assistant to open (id and name only).",
+        json!({
+            "type": "object",
+            "properties": {},
+            "required": [],
             "additionalProperties": false
         }),
     ));
@@ -628,6 +638,17 @@ pub(crate) async fn list_writable_calendars(pool: &SqlitePool) -> Result<String,
     serde_json::to_string(&out).map_err(|_| "Internal error.".to_string())
 }
 
+pub(crate) async fn list_projects_inner(pool: &SqlitePool, args: &Value) -> Result<String, String> {
+    let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
+    if !obj.is_empty() {
+        return Err(INVALID_ARGS.to_string());
+    }
+    let rows = projects::list_refs(pool)
+        .await
+        .map_err(|_| "Internal error.".to_string())?;
+    serde_json::to_string(&rows).map_err(|_| "Internal error.".to_string())
+}
+
 pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcome, String> {
     let args = parse_arguments(arguments)?;
     let state = app.state::<AppState>();
@@ -669,6 +690,10 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
                 .await
                 .map_err(|_| "Internal error.".to_string())?;
             let json = serde_json::to_string(&rows).map_err(|_| "Internal error.".to_string())?;
+            Ok(Outcome::Result(cut_result(json)))
+        }
+        "list_projects" => {
+            let json = list_projects_inner(&state.pool, &args).await?;
             Ok(Outcome::Result(cut_result(json)))
         }
         "set_reminder" => {
@@ -893,9 +918,40 @@ mod tests {
         assert!(names.contains(&"list_reminders"));
         assert!(names.contains(&"set_reminder"));
         assert!(names.contains(&"propose_memory"));
+        assert!(names.contains(&"list_projects"));
         assert!(!names.contains(&"list_calendars"));
         assert!(!names.contains(&"create_calendar_event"));
         assert!(!names.contains(&"list_jira_tickets"));
+    }
+
+    #[tokio::test]
+    async fn list_projects_returns_only_id_and_name_and_rejects_arguments() {
+        let (_d, state) = test_state(&[ModuleId::Llm]).await;
+        sqlx::query(
+            "INSERT INTO assistant_projects (name, path, created_at)
+             VALUES ('demo', '/secret/path/to/demo', '2026-12-30T09:00:00Z')",
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+        let err = list_projects_inner(&state.pool, &json!({ "path": "/etc" }))
+            .await
+            .unwrap_err();
+        assert_eq!(err, INVALID_ARGS);
+
+        let raw = list_projects_inner(&state.pool, &json!({})).await.unwrap();
+        assert!(!raw.contains("/secret/path/to/demo"));
+        assert!(!raw.contains("path"));
+        assert!(!raw.contains("createdAt"));
+
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        let items = parsed.as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        let obj = items[0].as_object().unwrap();
+        assert_eq!(obj.len(), 2);
+        assert!(obj["id"].is_i64());
+        assert_eq!(obj["name"], json!("demo"));
     }
 
     #[tokio::test]

@@ -9,6 +9,7 @@ import {
   getLabelStats,
   listAssistantApprovals,
   listAssistantMemories,
+  listAssistantProjects,
   listAssistantReminders,
   listAttention,
 } from "./commands";
@@ -23,6 +24,7 @@ export const ASSISTANT_KEYS = {
   approvals: ["assistant", "approvals"] as const,
   reminders: ["assistant", "reminders"] as const,
   memories: ["assistant", "memories"] as const,
+  projects: ["assistant", "projects"] as const,
   history: ["assistant", "history"] as const,
   labelStats: ["assistant", "label-stats"] as const,
 };
@@ -106,6 +108,15 @@ export function useMemories() {
     queryKey: ASSISTANT_KEYS.memories,
     queryFn: listAssistantMemories,
     enabled,
+  });
+}
+
+export function useAssistantProjects() {
+  const on = useModules().isActive("llm");
+  return useQuery({
+    queryKey: ASSISTANT_KEYS.projects,
+    queryFn: listAssistantProjects,
+    enabled: on,
   });
 }
 
