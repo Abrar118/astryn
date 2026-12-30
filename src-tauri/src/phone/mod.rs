@@ -4,4 +4,5 @@
 #![allow(dead_code)]
 
 pub mod pairing;
+pub mod push;
 pub mod store;
