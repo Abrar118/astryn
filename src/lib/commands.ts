@@ -1704,6 +1704,22 @@ export const addAssistantProject = (): Promise<AssistantProject | null> =>
 export const removeAssistantProject = (id: number): Promise<void> =>
   invoke("remove_assistant_project", { id });
 
+export type AssistantSession = {
+  id: number;
+  projectId: number;
+  projectName: string;
+  tool: string;
+  status: string;
+  exitCode: number | null;
+  startedAt: string;
+  endedAt: string | null;
+  branch: string | null;
+  changedFiles: number | null;
+};
+
+export const listAssistantSessions = (): Promise<AssistantSession[]> =>
+  invoke("list_assistant_sessions");
+
 // ---- Phone companion (loopback server behind Tailscale Serve) ----
 
 export type PhoneProblem = "assistant_off" | "no_host" | "port_in_use";

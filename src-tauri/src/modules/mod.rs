@@ -491,6 +491,7 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "list_assistant_projects"
         | "add_assistant_project"
         | "remove_assistant_project"
+        | "list_assistant_sessions"
         | "get_phone_status"
         | "set_phone_access"
         | "start_phone_pairing"

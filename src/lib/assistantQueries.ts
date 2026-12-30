@@ -11,6 +11,7 @@ import {
   listAssistantMemories,
   listAssistantProjects,
   listAssistantReminders,
+  listAssistantSessions,
   listAttention,
 } from "./commands";
 import { useModules } from "./modules";
@@ -25,6 +26,7 @@ export const ASSISTANT_KEYS = {
   reminders: ["assistant", "reminders"] as const,
   memories: ["assistant", "memories"] as const,
   projects: ["assistant", "projects"] as const,
+  sessions: ["assistant", "sessions"] as const,
   history: ["assistant", "history"] as const,
   labelStats: ["assistant", "label-stats"] as const,
 };
@@ -120,6 +122,15 @@ export function useAssistantProjects() {
   });
 }
 
+export function useAssistantSessions() {
+  const on = useModules().isActive("llm");
+  return useQuery({
+    queryKey: ASSISTANT_KEYS.sessions,
+    queryFn: listAssistantSessions,
+    enabled: on,
+  });
+}
+
 export function useAssistantHistory() {
   const enabled = useAssistantDataEnabled();
   return useQuery({
@@ -153,9 +164,13 @@ export function useAssistantEvents(): void {
     const stopApprovals = listen("assistant-approvals-changed", () => {
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.approvals });
     }).catch(() => undefined);
+    const stopSessions = listen("assistant-sessions-changed", () => {
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.sessions });
+    }).catch(() => undefined);
     return () => {
       void stopBrief.then((unlisten) => unlisten?.());
       void stopApprovals.then((unlisten) => unlisten?.());
+      void stopSessions.then((unlisten) => unlisten?.());
     };
   }, [on, qc]);
 }

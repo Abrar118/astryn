@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use time::format_description::well_known::{Iso8601, Rfc3339};
 use time::{Date, Duration, OffsetDateTime};
 
-use super::{approvals, engine, projects, store, triage};
+use super::{approvals, engine, projects, sessions, store, triage};
 use crate::commands::AppState;
 use crate::db::{google as google_db, jira as jdb};
 use crate::google::{self, calendar};
@@ -139,6 +139,30 @@ pub fn definitions_with(state: &AppState, calendar_write: bool) -> Vec<Value> {
             "type": "object",
             "properties": {},
             "required": [],
+            "additionalProperties": false
+        }),
+    ));
+    out.push(function_def(
+        "list_coding_sessions",
+        "List recent coding sessions started by the assistant (project, tool, status, start time, current branch, and number of changed files).",
+        json!({
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+        }),
+    ));
+    out.push(function_def(
+        "start_coding_session",
+        "Propose starting an interactive coding session in an allowlisted project folder (tool: \"claude\" or \"antigravity\", prompt: 1 to 4,000 characters, no control characters except line breaks, must not start with \"-\"). Requires the owner's approval before anything starts.",
+        json!({
+            "type": "object",
+            "properties": {
+                "projectId": { "type": "integer", "minimum": 1 },
+                "tool": { "type": "string", "enum": ["claude", "antigravity"] },
+                "prompt": { "type": "string", "minLength": 1, "maxLength": sessions::MAX_PROMPT_CHARS }
+            },
+            "required": ["projectId", "tool", "prompt"],
             "additionalProperties": false
         }),
     ));
@@ -649,6 +673,18 @@ pub(crate) async fn list_projects_inner(pool: &SqlitePool, args: &Value) -> Resu
     serde_json::to_string(&rows).map_err(|_| "Internal error.".to_string())
 }
 
+pub(crate) async fn list_coding_sessions_inner(
+    pool: &SqlitePool,
+    args: &Value,
+) -> Result<String, String> {
+    let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
+    if !obj.is_empty() {
+        return Err(INVALID_ARGS.to_string());
+    }
+    let rows = sessions::list_sessions(pool).await?;
+    serde_json::to_string(&rows).map_err(|_| "Internal error.".to_string())
+}
+
 pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcome, String> {
     let args = parse_arguments(arguments)?;
     let state = app.state::<AppState>();
@@ -695,6 +731,16 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
         "list_projects" => {
             let json = list_projects_inner(&state.pool, &args).await?;
             Ok(Outcome::Result(cut_result(json)))
+        }
+        "list_coding_sessions" => {
+            let json = list_coding_sessions_inner(&state.pool, &args).await?;
+            Ok(Outcome::Result(cut_result(json)))
+        }
+        "start_coding_session" => {
+            let (_approval_id, summary) =
+                approvals::propose(&state.pool, name, &args, &now_str).await?;
+            let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
+            Ok(Outcome::Waiting { summary })
         }
         "set_reminder" => {
             let (text, due_utc) = validate_reminder(&args, now)?;
@@ -919,6 +965,11 @@ mod tests {
         assert!(names.contains(&"set_reminder"));
         assert!(names.contains(&"propose_memory"));
         assert!(names.contains(&"list_projects"));
+        assert!(names.contains(&"list_coding_sessions"));
+        assert!(names.contains(&"start_coding_session"));
+        assert!(mcp::tools::TOOLS
+            .iter()
+            .all(|t| t.name != "start_coding_session" && t.name != "list_coding_sessions"));
         assert!(!names.contains(&"list_calendars"));
         assert!(!names.contains(&"create_calendar_event"));
         assert!(!names.contains(&"list_jira_tickets"));
@@ -952,6 +1003,46 @@ mod tests {
         assert_eq!(obj.len(), 2);
         assert!(obj["id"].is_i64());
         assert_eq!(obj["name"], json!("demo"));
+    }
+
+    #[tokio::test]
+    async fn list_coding_sessions_rejects_args_and_hides_path_and_pid() {
+        let (_d, state) = test_state(&[ModuleId::Llm]).await;
+        sqlx::query(
+            "INSERT INTO assistant_projects (id, name, path, created_at)
+             VALUES (1, 'demo', '/secret/path/to/demo', '2026-12-30T09:00:00Z')",
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO assistant_sessions (project_id, project_name, tool, prompt, pid, status, started_at)
+             VALUES (1, 'demo', 'claude', 'secret prompt text', 99999, 'running', '2026-12-30T10:00:00Z')",
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+        let err = list_coding_sessions_inner(&state.pool, &json!({ "projectId": 1 }))
+            .await
+            .unwrap_err();
+        assert_eq!(err, INVALID_ARGS);
+
+        let raw = list_coding_sessions_inner(&state.pool, &json!({}))
+            .await
+            .unwrap();
+        assert!(!raw.contains("/secret/path/to/demo"));
+        assert!(!raw.contains("99999"));
+        assert!(!raw.contains("secret prompt text"));
+
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        let obj = parsed.as_array().unwrap()[0].as_object().unwrap();
+        assert_eq!(obj["projectName"], json!("demo"));
+        assert_eq!(obj["tool"], json!("claude"));
+        assert_eq!(obj["status"], json!("running"));
+        assert!(!obj.contains_key("path"));
+        assert!(!obj.contains_key("pid"));
+        assert!(!obj.contains_key("prompt"));
     }
 
     #[tokio::test]

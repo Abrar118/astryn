@@ -7,6 +7,7 @@ pub mod items;
 pub mod projects;
 pub mod router;
 pub mod schedule;
+pub mod sessions;
 pub mod store;
 pub mod tools;
 pub mod triage;

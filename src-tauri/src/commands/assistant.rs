@@ -12,7 +12,9 @@ use super::reports::get_llm_config_logic;
 use super::{AppState, CmdError};
 use crate::assistant::router::{ModelState, RouterError};
 use crate::assistant::triage::RankedItem;
-use crate::assistant::{approvals, chat, engine, items, projects, schedule, store, tools, triage};
+use crate::assistant::{
+    approvals, chat, engine, items, projects, schedule, sessions, store, tools, triage,
+};
 use crate::generators::presets;
 use crate::google::calendar;
 
@@ -504,6 +506,16 @@ pub async fn remove_assistant_project(state: State<'_, AppState>, id: i64) -> Re
         .await
         .map_err(|_| CmdError::Internal)?;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn list_assistant_sessions(
+    state: State<'_, AppState>,
+) -> Result<Vec<sessions::SessionView>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    sessions::list_sessions(&state.pool)
+        .await
+        .map_err(CmdError::Assistant)
 }
 
 #[cfg(test)]

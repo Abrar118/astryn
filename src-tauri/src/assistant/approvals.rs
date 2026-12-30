@@ -15,7 +15,7 @@ use time::format_description::well_known::{Iso8601, Rfc3339};
 use time::{Date, Duration, OffsetDateTime, UtcOffset};
 
 use super::store::{self, ApprovalRow};
-use super::{engine, tools};
+use super::{engine, sessions, tools};
 use crate::commands::AppState;
 use crate::db::{google as google_db, jira as jdb};
 use crate::google::{calendar, scopes, GoogleError};
@@ -368,6 +368,17 @@ pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
             req_str(obj, "key")?.to_ascii_uppercase(),
             req_str(obj, "toStatus")?
         )),
+        "start_coding_session" => {
+            let tool = req_str(obj, "tool")?;
+            let project_id = obj
+                .get("projectId")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| "Missing field \"projectId\".".to_string())?;
+            let prompt = req_str(obj, "prompt")?;
+            Ok(format!(
+                "Start {tool} session in project {project_id}: \"{prompt}\""
+            ))
+        }
         _ => Err(format!("Cannot summarize action \"{kind}\".")),
     }
 }
@@ -550,6 +561,10 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
         tools::validate_move_jira_issue(args)?;
         return Ok(());
     }
+    if kind == "start_coding_session" {
+        sessions::validate_start_args(args)?;
+        return Ok(());
+    }
     let tool = mcp::tools::TOOLS
         .iter()
         .find(|t| t.name == kind)
@@ -614,6 +629,17 @@ async fn target_name(
             (_, None) => ticket.title,
         }));
     }
+    if kind == "start_coding_session" {
+        let Some(project_id) = args.get("projectId").and_then(Value::as_i64) else {
+            return Ok(None);
+        };
+        return sqlx::query_scalar(
+            "SELECT 'project ' || name FROM assistant_projects WHERE id = ?1",
+        )
+        .bind(project_id)
+        .fetch_optional(pool)
+        .await;
+    }
     let (field, sql) = match kind {
         "create_local_task" => (
             "listId",
@@ -671,6 +697,13 @@ pub async fn propose(
                 .await
                 .map_err(|_| "Internal error.".to_string())?
                 .ok_or_else(|| JIRA_UNKNOWN_KEY_MSG.to_string())?;
+        }
+        "start_coding_session" => {
+            let start = sessions::validate_start_args(args)?;
+            sessions::load_project(pool, start.project_id)
+                .await
+                .map_err(|_| "Internal error.".to_string())?
+                .ok_or_else(|| sessions::UNKNOWN_PROJECT_MSG.to_string())?;
         }
         _ => {}
     }
@@ -959,6 +992,7 @@ pub async fn approve(
     let pool_for_mem = state.pool.clone();
     let pool_for_cal = state.pool.clone();
     let pool_for_jira = state.pool.clone();
+    let pool_for_session = state.pool.clone();
     let now_for_mem = calendar::format_instant(now);
     let calendar_write_on = engine::load_settings(&state.pool)
         .await
@@ -973,6 +1007,7 @@ pub async fn approve(
         now,
         |kind| match kind {
             "propose_memory" => true,
+            "start_coding_session" => true,
             "create_calendar_event" => cal_enabled,
             "add_jira_comment" | "move_jira_issue" => jira_ready,
             _ => mcp::tools::find(&state, kind).is_some(),
@@ -1066,6 +1101,21 @@ pub async fn approve(
                     },
                 )
                 .await
+            } else if kind == "start_coding_session" {
+                let app_on_end = app_for_run.clone();
+                let launcher = std::sync::Arc::new(sessions::SystemLauncher);
+                let msg = sessions::run_start_coding_session(
+                    &pool_for_session,
+                    &value,
+                    now,
+                    launcher,
+                    Some(Box::new(move || {
+                        let _ = app_on_end.emit(sessions::SESSIONS_CHANGED_EVENT, ());
+                    })),
+                )
+                .await?;
+                let _ = app_for_run.emit(sessions::SESSIONS_CHANGED_EVENT, ());
+                Ok(msg)
             } else {
                 mcp::tools::execute(&app_for_run, &kind, value).await
             }

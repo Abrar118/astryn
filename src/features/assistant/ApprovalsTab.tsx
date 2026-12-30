@@ -283,6 +283,7 @@ export function ApprovalsTab() {
       });
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.approvals });
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.memories });
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.sessions });
     } catch (err) {
       inFlightRef.current.delete(approval.id);
       setCardState(approval.id, {

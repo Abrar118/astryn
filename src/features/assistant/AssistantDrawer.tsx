@@ -7,10 +7,11 @@ import { cn } from "@/lib/utils";
 import { ApprovalsTab } from "./ApprovalsTab";
 import { ChatTab } from "./ChatTab";
 import { RemindersTab } from "./RemindersTab";
+import { SessionsTab } from "./SessionsTab";
 
-type AssistantTabId = "chat" | "approvals" | "reminders";
+type AssistantTabId = "chat" | "approvals" | "reminders" | "sessions";
 
-const TAB_ORDER: readonly AssistantTabId[] = ["chat", "approvals", "reminders"];
+const TAB_ORDER: readonly AssistantTabId[] = ["chat", "approvals", "reminders", "sessions"];
 
 export function AssistantDrawer() {
   const { open, setOpen } = useAssistantPanel();
@@ -134,6 +135,7 @@ export function AssistantDrawer() {
                 </>
               )}
               {id === "reminders" && "Reminders"}
+              {id === "sessions" && "Sessions"}
             </button>
           );
         })}
@@ -169,6 +171,17 @@ export function AssistantDrawer() {
           className="flex min-h-0 flex-1 flex-col"
         >
           <RemindersTab />
+        </div>
+      )}
+
+      {open && tab === "sessions" && (
+        <div
+          id={panelId("sessions")}
+          role="tabpanel"
+          aria-labelledby={tabId("sessions")}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <SessionsTab />
         </div>
       )}
     </aside>
