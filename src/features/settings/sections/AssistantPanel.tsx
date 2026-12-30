@@ -118,6 +118,7 @@ export function AssistantPanel() {
         enabled: on,
         briefTimes: settings.briefTimes,
         idleMinutes: settings.idleMinutes,
+        calendarWrite: settings.calendarWrite,
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
@@ -125,6 +126,27 @@ export function AssistantPanel() {
       gooeyToast.error("Couldn't update the assistant", { description: errorText(err) });
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.settings });
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleCalendarWrite = async (on: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const saved = await setAssistantSettings({
+        enabled: settings.enabled,
+        briefTimes: settings.briefTimes,
+        idleMinutes: settings.idleMinutes,
+        calendarWrite: on,
+      });
+      qc.setQueryData(ASSISTANT_KEYS.settings, saved);
+      void qc.invalidateQueries({ queryKey: ["google-status"] });
+    } catch (err) {
+      gooeyToast.error("Couldn't update the assistant", { description: errorText(err) });
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.settings });
+      void qc.invalidateQueries({ queryKey: ["google-status"] });
     } finally {
       setBusy(false);
     }
@@ -186,6 +208,7 @@ export function AssistantPanel() {
         enabled: settings.enabled,
         briefTimes: trimmed,
         idleMinutes,
+        calendarWrite: settings.calendarWrite,
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
       setDraftTimes(null);
@@ -254,6 +277,18 @@ export function AssistantPanel() {
             // Turning it off always works, also after switching to another provider.
             disabled={busy || (!status.configured && !status.enabled)}
             onChange={(on) => void toggleEnabled(on)}
+          />
+        }
+      />
+      <SettingsZone
+        title="May create calendar events"
+        hint="Asks you each time. Calendar accounts must be reconnected once."
+        aside={
+          <Switch
+            label="May create calendar events"
+            checked={settings.calendarWrite}
+            disabled={busy}
+            onChange={(on) => void toggleCalendarWrite(on)}
           />
         }
       />

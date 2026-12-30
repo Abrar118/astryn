@@ -3,22 +3,48 @@
 //! `propose_memory` create pending approvals and never execute here.
 
 use serde_json::{json, Value};
+use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter, Manager};
-use time::format_description::well_known::Rfc3339;
-use time::{Duration, OffsetDateTime};
+use time::format_description::well_known::{Iso8601, Rfc3339};
+use time::{Date, Duration, OffsetDateTime};
 
-use super::{approvals, store, triage};
+use super::{approvals, engine, store, triage};
 use crate::commands::AppState;
-use crate::google::calendar;
+use crate::db::google as google_db;
+use crate::google::{self, calendar};
 use crate::mcp;
 use crate::mcp::tools::Gate;
+use crate::modules::ModuleId;
 
 const MAX_ARGS_BYTES: usize = 64 * 1024;
 const MAX_RESULT_CHARS: usize = 24_000;
 const MAX_ATTENTION_ITEMS: usize = 50;
 const MAX_REMINDER_CHARS: usize = 300;
 const MAX_REMINDER_DAYS: i64 = 365 * 2;
+pub(crate) const MAX_EVENT_TITLE_CHARS: usize = 200;
+pub(crate) const MAX_EVENT_LOCATION_CHARS: usize = 300;
+pub(crate) const MAX_EVENT_DESC_CHARS: usize = 5_000;
+pub(crate) const MAX_EVENT_DAYS: i64 = 14;
+pub(crate) const MAX_EVENT_ATTENDEES: usize = 20;
+pub(crate) const MAX_EVENT_AHEAD_DAYS: i64 = 365 * 2;
 const INVALID_ARGS: &str = "Invalid arguments.";
+const UNKNOWN_TOOL: &str = "Unknown tool, or it is not available right now.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ValidatedCalendarEvent {
+    pub account_id: String,
+    pub calendar_id: String,
+    pub title: String,
+    /// Timed: UTC RFC 3339. All-day: `YYYY-MM-DD`.
+    pub start: String,
+    /// Timed: UTC RFC 3339. All-day: exclusive `YYYY-MM-DD`.
+    pub end: String,
+    pub all_day: bool,
+    pub location: Option<String>,
+    pub description: Option<String>,
+    pub attendees: Vec<String>,
+    pub meet: bool,
+}
 
 pub enum Outcome {
     Result(String),
@@ -37,8 +63,9 @@ fn function_def(name: &str, description: &str, parameters: Value) -> Value {
 }
 
 /// The OpenAI `"tools"` array: every enabled MCP tool across all gates
-/// except `generate_report`, plus the assistant's own reminder and memory tools.
-pub fn definitions(state: &AppState) -> Vec<Value> {
+/// except `generate_report`, plus the assistant's own reminder, memory, and
+/// (when enabled) calendar tools.
+pub fn definitions_with(state: &AppState, calendar_write: bool) -> Vec<Value> {
     let mut out: Vec<Value> = mcp::tools::TOOLS
         .iter()
         .filter(|t| t.name != "generate_report" && t.owners.iter().any(|m| state.module_active(*m)))
@@ -94,7 +121,52 @@ pub fn definitions(state: &AppState) -> Vec<Value> {
         }),
     ));
 
+    if state.module_active(ModuleId::GoogleCalendar) && calendar_write {
+        out.push(function_def(
+            "list_calendars",
+            "List selected Google Calendars that allow creating events (accountId, email, calendarId, name).",
+            json!({
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+            }),
+        ));
+        out.push(function_def(
+            "create_calendar_event",
+            "Propose creating a Google Calendar event. Requires the owner's approval before anything is sent. For timed events, start and end are RFC 3339 timestamps with offsets. For all-day events, start and end are YYYY-MM-DD dates with an exclusive end date.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "accountId": { "type": "string" },
+                    "calendarId": { "type": "string" },
+                    "title": { "type": "string", "minLength": 1, "maxLength": MAX_EVENT_TITLE_CHARS },
+                    "start": { "type": "string" },
+                    "end": { "type": "string" },
+                    "allDay": { "type": "boolean" },
+                    "location": { "type": "string", "maxLength": MAX_EVENT_LOCATION_CHARS },
+                    "description": { "type": "string", "maxLength": MAX_EVENT_DESC_CHARS },
+                    "attendees": {
+                        "type": "array",
+                        "maxItems": MAX_EVENT_ATTENDEES,
+                        "items": { "type": "string", "format": "email" }
+                    },
+                    "meet": { "type": "boolean", "description": "Attach a new Google Meet link." }
+                },
+                "required": ["accountId", "calendarId", "title", "start", "end", "allDay"],
+                "additionalProperties": false
+            }),
+        ));
+    }
+
     out
+}
+
+pub async fn definitions(state: &AppState) -> Vec<Value> {
+    let calendar_write = engine::load_settings(&state.pool)
+        .await
+        .is_ok_and(|s| s.calendar_write);
+    definitions_with(state, calendar_write)
 }
 
 fn parse_arguments(raw: &str) -> Result<Value, String> {
@@ -155,6 +227,246 @@ fn validate_reminder(args: &Value, now: OffsetDateTime) -> Result<(String, Strin
     check_reminder(text, due_raw, now)
 }
 
+fn is_valid_email(s: &str) -> bool {
+    if s.is_empty() || s.len() > 254 {
+        return false;
+    }
+    if s.chars().any(|c| {
+        c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | ',' | ';' | '"' | '\\' | ':')
+    }) {
+        return false;
+    }
+    let Some((local, domain)) = s.split_once('@') else {
+        return false;
+    };
+    if domain.contains('@')
+        || local.is_empty()
+        || local.len() > 64
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+    {
+        return false;
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    for label in &labels {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return false;
+        }
+    }
+    let tld = labels[labels.len() - 1];
+    tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic())
+}
+
+fn parse_day(s: &str) -> Option<Date> {
+    (s.len() == 10)
+        .then(|| Date::parse(s, &Iso8601::DATE).ok())
+        .flatten()
+}
+
+pub(crate) fn validate_create_calendar_event(
+    args: &Value,
+    now: OffsetDateTime,
+) -> Result<ValidatedCalendarEvent, String> {
+    let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
+    for key in obj.keys() {
+        if !matches!(
+            key.as_str(),
+            "accountId"
+                | "calendarId"
+                | "title"
+                | "start"
+                | "end"
+                | "allDay"
+                | "location"
+                | "description"
+                | "attendees"
+                | "meet"
+        ) {
+            return Err(format!("Unknown field \"{key}\" in arguments."));
+        }
+    }
+
+    let account_id = obj
+        .get("accountId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    if !google::valid_account_id(account_id) {
+        return Err("Invalid accountId.".to_string());
+    }
+
+    let calendar_id = obj
+        .get("calendarId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    if calendar_id.is_empty() {
+        return Err("calendarId is required.".to_string());
+    }
+
+    let title = obj
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    let title_len = title.chars().count();
+    if title_len == 0 || title_len > MAX_EVENT_TITLE_CHARS {
+        return Err("Event title must be 1 to 200 characters.".to_string());
+    }
+
+    let all_day = obj
+        .get("allDay")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+
+    let start_raw = obj
+        .get("start")
+        .and_then(Value::as_str)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    let end_raw = obj
+        .get("end")
+        .and_then(Value::as_str)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+
+    let (start, end) = if all_day {
+        let s =
+            parse_day(start_raw).ok_or_else(|| "start must be a YYYY-MM-DD date.".to_string())?;
+        let e = parse_day(end_raw).ok_or_else(|| "end must be a YYYY-MM-DD date.".to_string())?;
+        if e <= s {
+            return Err("end must be after start.".to_string());
+        }
+        if e - s > Duration::days(MAX_EVENT_DAYS) {
+            return Err("Event cannot be longer than 14 days.".to_string());
+        }
+        let today = now.to_offset(approvals::dhaka_offset()).date();
+        if s <= today {
+            return Err("start must be in the future.".to_string());
+        }
+        if s > today + Duration::days(MAX_EVENT_AHEAD_DAYS) {
+            return Err("start must be within 2 years.".to_string());
+        }
+        (s.to_string(), e.to_string())
+    } else {
+        let s = OffsetDateTime::parse(start_raw, &Rfc3339).map_err(|_| {
+            "start must be an RFC 3339 timestamp with a timezone offset.".to_string()
+        })?;
+        let e = OffsetDateTime::parse(end_raw, &Rfc3339)
+            .map_err(|_| "end must be an RFC 3339 timestamp with a timezone offset.".to_string())?;
+        if e <= s {
+            return Err("end must be after start.".to_string());
+        }
+        if e - s > Duration::days(MAX_EVENT_DAYS) {
+            return Err("Event cannot be longer than 14 days.".to_string());
+        }
+        if s <= now {
+            return Err("start must be in the future.".to_string());
+        }
+        if s > now + Duration::days(MAX_EVENT_AHEAD_DAYS) {
+            return Err("start must be within 2 years.".to_string());
+        }
+        (calendar::format_instant(s), calendar::format_instant(e))
+    };
+
+    let location = match obj.get("location") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let raw = v.as_str().ok_or_else(|| INVALID_ARGS.to_string())?;
+            if raw.chars().count() > MAX_EVENT_LOCATION_CHARS {
+                return Err("Location must be at most 300 characters.".to_string());
+            }
+            let s = raw.trim();
+            (!s.is_empty()).then(|| s.to_string())
+        }
+    };
+
+    let description = match obj.get("description") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let raw = v.as_str().ok_or_else(|| INVALID_ARGS.to_string())?;
+            if raw.chars().count() > MAX_EVENT_DESC_CHARS {
+                return Err("Description must be at most 5,000 characters.".to_string());
+            }
+            let trimmed = raw.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+    };
+
+    let attendees = match obj.get("attendees") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => {
+            let list = v.as_array().ok_or_else(|| INVALID_ARGS.to_string())?;
+            if list.len() > MAX_EVENT_ATTENDEES {
+                return Err("At most 20 attendees are allowed.".to_string());
+            }
+            let mut out: Vec<String> = Vec::with_capacity(list.len());
+            for item in list {
+                let email = item
+                    .as_str()
+                    .map(str::trim)
+                    .ok_or_else(|| INVALID_ARGS.to_string())?;
+                if !is_valid_email(email) {
+                    return Err("Each attendee must be a valid email address.".to_string());
+                }
+                if !out
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(email))
+                {
+                    out.push(email.to_string());
+                }
+            }
+            out
+        }
+    };
+
+    let meet = match obj.get("meet") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().ok_or_else(|| INVALID_ARGS.to_string())?,
+    };
+
+    Ok(ValidatedCalendarEvent {
+        account_id: account_id.to_string(),
+        calendar_id: calendar_id.to_string(),
+        title: title.to_string(),
+        start,
+        end,
+        all_day,
+        location,
+        description,
+        attendees,
+        meet,
+    })
+}
+
+pub(crate) async fn list_writable_calendars(pool: &SqlitePool) -> Result<String, String> {
+    let rows = google_db::list_calendars(pool)
+        .await
+        .map_err(|_| "Internal error.".to_string())?;
+    let out: Vec<Value> = rows
+        .into_iter()
+        .filter(|c| c.selected && matches!(c.access_role.as_deref(), Some("owner" | "writer")))
+        .map(|c| {
+            json!({
+                "accountId": c.account_id,
+                "email": c.account_email,
+                "calendarId": c.id,
+                "name": c.name,
+            })
+        })
+        .collect();
+    serde_json::to_string(&out).map_err(|_| "Internal error.".to_string())
+}
+
 pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcome, String> {
     let args = parse_arguments(arguments)?;
     let state = app.state::<AppState>();
@@ -213,10 +525,41 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
             Ok(Outcome::Waiting { summary })
         }
-        "generate_report" => Err("Unknown tool, or it is not available right now.".to_string()),
+        "list_calendars" => {
+            if !state.module_active(ModuleId::GoogleCalendar) {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let calendar_write = engine::load_settings(&state.pool)
+                .await
+                .is_ok_and(|s| s.calendar_write);
+            if !calendar_write {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
+            if !obj.is_empty() {
+                return Err(INVALID_ARGS.to_string());
+            }
+            let json = list_writable_calendars(&state.pool).await?;
+            Ok(Outcome::Result(cut_result(json)))
+        }
+        "create_calendar_event" => {
+            if !state.module_active(ModuleId::GoogleCalendar) {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let calendar_write = engine::load_settings(&state.pool)
+                .await
+                .is_ok_and(|s| s.calendar_write);
+            if !calendar_write {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let (_approval_id, summary) =
+                approvals::propose(&state.pool, name, &args, &now_str).await?;
+            let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
+            Ok(Outcome::Waiting { summary })
+        }
+        "generate_report" => Err(UNKNOWN_TOOL.to_string()),
         _ => {
-            let tool = mcp::tools::find(&state, name)
-                .ok_or_else(|| "Unknown tool, or it is not available right now.".to_string())?;
+            let tool = mcp::tools::find(&state, name).ok_or_else(|| UNKNOWN_TOOL.to_string())?;
             match tool.gate {
                 Gate::Read | Gate::Chat | Gate::Mail => {
                     let text = mcp::tools::execute(app, name, args).await?;
@@ -341,7 +684,7 @@ mod tests {
             ModuleId::Gmail,
         ])
         .await;
-        let defs = definitions(&state);
+        let defs = definitions(&state).await;
         let names: Vec<&str> = defs
             .iter()
             .map(|d| d["function"]["name"].as_str().unwrap())
@@ -356,6 +699,318 @@ mod tests {
         assert!(names.contains(&"list_reminders"));
         assert!(names.contains(&"set_reminder"));
         assert!(names.contains(&"propose_memory"));
+        assert!(!names.contains(&"list_calendars"));
+        assert!(!names.contains(&"create_calendar_event"));
         assert!(!names.contains(&"list_jira_tickets"));
+    }
+
+    #[tokio::test]
+    async fn definitions_offer_create_calendar_event_only_with_module_and_setting() {
+        let tool_names = |defs: Vec<Value>| -> Vec<String> {
+            defs.into_iter()
+                .map(|d| d["function"]["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        // Module off, setting on.
+        let (_d1, s_off) = test_state(&[ModuleId::Llm]).await;
+        engine::save_settings(
+            &s_off.pool,
+            &engine::Settings {
+                calendar_write: true,
+                ..engine::Settings::default()
+            },
+        )
+        .await
+        .unwrap();
+        let names = tool_names(definitions(&s_off).await);
+        assert!(!names.contains(&"list_calendars".to_string()));
+        assert!(!names.contains(&"create_calendar_event".to_string()));
+
+        // Module on, setting off.
+        let (_d2, s_cal) = test_state(&[ModuleId::Llm, ModuleId::GoogleCalendar]).await;
+        let names = tool_names(definitions(&s_cal).await);
+        assert!(!names.contains(&"list_calendars".to_string()));
+        assert!(!names.contains(&"create_calendar_event".to_string()));
+
+        // Both on.
+        engine::save_settings(
+            &s_cal.pool,
+            &engine::Settings {
+                calendar_write: true,
+                ..engine::Settings::default()
+            },
+        )
+        .await
+        .unwrap();
+        let names = tool_names(definitions(&s_cal).await);
+        assert!(names.contains(&"list_calendars".to_string()));
+        assert!(names.contains(&"create_calendar_event".to_string()));
+
+        // MCP server never gets either tool.
+        assert!(mcp::tools::TOOLS
+            .iter()
+            .all(|t| t.name != "create_calendar_event" && t.name != "list_calendars"));
+    }
+
+    #[test]
+    fn create_calendar_event_validation_checks_every_limit() {
+        // 2026-12-30 16:00 Asia/Dhaka = 10:00 UTC.
+        let now = calendar::parse_instant("2026-12-30T10:00:00Z").unwrap();
+        let base = |over: Value| {
+            let mut v = json!({
+                "accountId": "acct1",
+                "calendarId": "primary",
+                "title": "Design review",
+                "start": "2026-12-31T10:00:00+06:00",
+                "end": "2026-12-31T11:00:00+06:00",
+                "allDay": false,
+            });
+            if let Some(patch) = over.as_object() {
+                for (k, val) in patch {
+                    v.as_object_mut().unwrap().insert(k.clone(), val.clone());
+                }
+            }
+            v
+        };
+
+        // Valid minimal timed event.
+        let ok = validate_create_calendar_event(&base(json!({})), now).unwrap();
+        assert_eq!(ok.start, "2026-12-31T04:00:00Z");
+        assert_eq!(ok.end, "2026-12-31T05:00:00Z");
+        assert!(!ok.meet);
+        assert!(ok.attendees.is_empty());
+
+        // Title: 0, whitespace, 201 rejected; 200 accepted.
+        assert!(validate_create_calendar_event(&base(json!({ "title": "" })), now).is_err());
+        assert!(validate_create_calendar_event(&base(json!({ "title": "   " })), now).is_err());
+        assert!(
+            validate_create_calendar_event(&base(json!({ "title": "x".repeat(201) })), now)
+                .is_err()
+        );
+        assert!(
+            validate_create_calendar_event(&base(json!({ "title": "x".repeat(200) })), now).is_ok()
+        );
+
+        // End after start.
+        assert!(validate_create_calendar_event(
+            &base(json!({
+                "start": "2026-12-31T11:00:00+06:00",
+                "end": "2026-12-31T11:00:00+06:00",
+            })),
+            now
+        )
+        .is_err());
+        assert!(validate_create_calendar_event(
+            &base(json!({
+                "start": "2026-12-31T12:00:00+06:00",
+                "end": "2026-12-31T11:00:00+06:00",
+            })),
+            now
+        )
+        .is_err());
+
+        // Duration <= 14 days.
+        assert!(validate_create_calendar_event(
+            &base(json!({
+                "start": "2026-12-31T10:00:00Z",
+                "end": "2027-01-14T10:00:00Z",
+            })),
+            now
+        )
+        .is_ok());
+        assert!(validate_create_calendar_event(
+            &base(json!({
+                "start": "2026-12-31T10:00:00Z",
+                "end": "2027-01-14T10:00:01Z",
+            })),
+            now
+        )
+        .is_err());
+
+        // Start in future and within 2 years.
+        assert!(validate_create_calendar_event(
+            &base(json!({
+                "start": "2026-12-30T10:00:00Z",
+                "end": "2026-12-30T11:00:00Z",
+            })),
+            now
+        )
+        .is_err());
+        assert!(validate_create_calendar_event(
+            &base(json!({
+                "start": "2028-12-29T10:00:00Z",
+                "end": "2028-12-29T11:00:00Z",
+            })),
+            now
+        )
+        .is_ok());
+        assert!(validate_create_calendar_event(
+            &base(json!({
+                "start": "2028-12-29T10:00:01Z",
+                "end": "2028-12-29T11:00:00Z",
+            })),
+            now
+        )
+        .is_err());
+
+        // All-day bounds: end > start, <= 14 days, strictly future date, within 2 years.
+        let ad = |s: &str, e: &str| {
+            base(json!({
+                "allDay": true,
+                "start": s,
+                "end": e,
+            }))
+        };
+        assert!(validate_create_calendar_event(&ad("2026-12-31", "2027-01-01"), now).is_ok());
+        assert!(validate_create_calendar_event(&ad("2026-12-31", "2027-01-14"), now).is_ok());
+        assert!(validate_create_calendar_event(&ad("2026-12-31", "2027-01-15"), now).is_err());
+        assert!(validate_create_calendar_event(&ad("2026-12-30", "2026-12-31"), now).is_err());
+        assert!(validate_create_calendar_event(&ad("2026-12-31", "2026-12-31"), now).is_err());
+        assert!(validate_create_calendar_event(&ad("2028-12-30", "2028-12-31"), now).is_err());
+
+        // Attendees: 20 valid ok, 21 rejected, bad emails rejected, dedup preserves order.
+        let twenty: Vec<String> = (0..20).map(|i| format!("u{i}@example.com")).collect();
+        assert!(validate_create_calendar_event(&base(json!({ "attendees": twenty })), now).is_ok());
+        let mut twenty_one = twenty;
+        twenty_one.push("u20@example.com".into());
+        assert!(
+            validate_create_calendar_event(&base(json!({ "attendees": twenty_one })), now).is_err()
+        );
+        for bad in [
+            "",
+            "not-an-email",
+            "a@localhost",
+            "a@@example.com",
+            "a@.example.com",
+            "a@example.com.",
+            "a@example..com",
+            "A <a@example.com>",
+            "a@example.c",
+        ] {
+            assert!(
+                validate_create_calendar_event(&base(json!({ "attendees": [bad] })), now).is_err(),
+                "expected bad email {bad:?} to be rejected"
+            );
+        }
+        let dedup = validate_create_calendar_event(
+            &base(json!({ "attendees": ["Alice@Example.com", "bob@example.com", "alice@example.com"] })),
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            dedup.attendees,
+            vec!["Alice@Example.com", "bob@example.com"]
+        );
+
+        // Description <= 5,000 chars.
+        assert!(validate_create_calendar_event(
+            &base(json!({ "description": "d".repeat(5_000) })),
+            now
+        )
+        .is_ok());
+        assert!(validate_create_calendar_event(
+            &base(json!({ "description": "d".repeat(5_001) })),
+            now
+        )
+        .is_err());
+
+        // Location <= 300 chars.
+        assert!(
+            validate_create_calendar_event(&base(json!({ "location": "l".repeat(300) })), now)
+                .is_ok()
+        );
+        assert_eq!(
+            validate_create_calendar_event(&base(json!({ "location": "l".repeat(301) })), now)
+                .unwrap_err(),
+            "Location must be at most 300 characters."
+        );
+
+        // timezone is not accepted as an argument.
+        assert!(
+            validate_create_calendar_event(&base(json!({ "timezone": "Europe/Berlin" })), now)
+                .is_err()
+        );
+        assert!(
+            validate_create_calendar_event(&base(json!({ "timezone": "Asia/Dhaka" })), now)
+                .is_err()
+        );
+
+        // Unknown field and bad accountId.
+        assert!(validate_create_calendar_event(&base(json!({ "extra": 1 })), now).is_err());
+        assert!(
+            validate_create_calendar_event(&base(json!({ "accountId": "Bad/Id" })), now).is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn list_calendars_returns_only_selected_writable_calendars() {
+        let (_d, state) = test_state(&[ModuleId::Llm, ModuleId::GoogleCalendar]).await;
+        google_db::upsert_account(&state.pool, "a1", Some("alice@corp.example"), &[], "t")
+            .await
+            .unwrap();
+        google_db::upsert_calendars(
+            &state.pool,
+            "a1",
+            &[
+                calendar::ParsedCalendar {
+                    id: "owner-cal".into(),
+                    name: "Work".into(),
+                    color: None,
+                    primary: true,
+                    access_role: Some("owner".into()),
+                },
+                calendar::ParsedCalendar {
+                    id: "writer-cal".into(),
+                    name: "Team".into(),
+                    color: None,
+                    primary: false,
+                    access_role: Some("writer".into()),
+                },
+                calendar::ParsedCalendar {
+                    id: "reader-cal".into(),
+                    name: "Holidays".into(),
+                    color: None,
+                    primary: false,
+                    access_role: Some("reader".into()),
+                },
+                calendar::ParsedCalendar {
+                    id: "unselected-writer".into(),
+                    name: "Hidden".into(),
+                    color: None,
+                    primary: false,
+                    access_role: Some("writer".into()),
+                },
+            ],
+        )
+        .await
+        .unwrap();
+        google_db::set_selected(
+            &state.pool,
+            "a1",
+            &["owner-cal".into(), "writer-cal".into(), "reader-cal".into()],
+        )
+        .await
+        .unwrap();
+
+        let got: Value =
+            serde_json::from_str(&list_writable_calendars(&state.pool).await.unwrap()).unwrap();
+        assert_eq!(
+            got,
+            json!([
+                {
+                    "accountId": "a1",
+                    "email": "alice@corp.example",
+                    "calendarId": "owner-cal",
+                    "name": "Work"
+                },
+                {
+                    "accountId": "a1",
+                    "email": "alice@corp.example",
+                    "calendarId": "writer-cal",
+                    "name": "Team"
+                }
+            ])
+        );
     }
 }

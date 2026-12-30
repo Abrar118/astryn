@@ -170,10 +170,25 @@ pub struct GoogleStatus {
     pub accounts: Vec<GoogleAccountStatus>,
 }
 
+/// Extra OAuth scopes needed on Calendar accounts while the assistant is
+/// allowed to create calendar events.
+pub async fn calendar_extra_scopes(pool: &SqlitePool) -> &'static [&'static str] {
+    const WRITE: &[&str] = &[scopes::CALENDAR_EVENTS];
+    if crate::assistant::engine::load_settings(pool)
+        .await
+        .is_ok_and(|s| s.calendar_write)
+    {
+        WRITE
+    } else {
+        &[]
+    }
+}
+
 pub fn build_account_status(
     has_token: bool,
     account: gdb::AccountRecord,
     enabled: &BTreeSet<ModuleId>,
+    calendar_extra: &[&str],
 ) -> GoogleAccountStatus {
     let state = match (has_token, account.email.is_some()) {
         (false, _) => GoogleConnection::NotConfigured,
@@ -181,7 +196,7 @@ pub fn build_account_status(
         (true, false) => GoogleConnection::Unverified,
     };
     let reconnect = if has_token {
-        scopes::needs_reconnect_for(&account.scopes, &account.services, enabled)
+        scopes::needs_reconnect_for(&account.scopes, &account.services, enabled, calendar_extra)
     } else {
         scopes::enabled_google_modules(enabled)
             .into_iter()
@@ -208,6 +223,7 @@ pub async fn status_logic(
     let accounts = gdb::list_accounts(&g.pool)
         .await
         .map_err(|_| CmdError::Internal)?;
+    let calendar_extra = calendar_extra_scopes(&g.pool).await;
     let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
     let creds = g.creds.clone();
     let (has_secret, tokens) = blocking(move || {
@@ -222,7 +238,7 @@ pub async fn status_logic(
     let statuses = accounts
         .into_iter()
         .zip(tokens)
-        .map(|(a, has_token)| build_account_status(has_token, a, enabled))
+        .map(|(a, has_token)| build_account_status(has_token, a, enabled, calendar_extra))
         .collect();
     Ok(GoogleStatus {
         client_id,
@@ -406,7 +422,11 @@ pub async fn plan_sign_in_scopes(
         }
         login_hint = acct.email;
     }
-    Ok((scopes::scopes_for_modules(&wanted), login_hint))
+    let calendar_extra = calendar_extra_scopes(pool).await;
+    Ok((
+        scopes::scopes_for_modules(&wanted, calendar_extra),
+        login_hint,
+    ))
 }
 
 /// Store a finished sign-in.
@@ -1095,10 +1115,7 @@ pub async fn set_google_calendars(
         .map_err(|_| CmdError::Internal)
 }
 
-#[tauri::command]
-pub async fn sync_google_calendar(
-    state: State<'_, AppState>,
-) -> Result<CalendarSyncSummary, CmdError> {
+pub async fn sync_google_calendar_live(state: &AppState) -> Result<CalendarSyncSummary, CmdError> {
     state.require(crate::modules::ModuleId::GoogleCalendar)?;
     let _g = state.google.calendar_lock.lock().await;
     // It may have been turned off while this waited for the lock.
@@ -1118,6 +1135,14 @@ pub async fn sync_google_calendar(
         },
     )
     .await
+}
+
+#[tauri::command]
+pub async fn sync_google_calendar(
+    state: State<'_, AppState>,
+) -> Result<CalendarSyncSummary, CmdError> {
+    state.require(crate::modules::ModuleId::GoogleCalendar)?;
+    sync_google_calendar_live(&state).await
 }
 
 #[tauri::command]
@@ -1203,6 +1228,7 @@ mod tests {
                 &[ModuleId::GoogleCalendar],
             ),
             &enabled,
+            &[],
         );
         assert_eq!(s.state, GoogleConnection::Connected);
         assert!(s.reconnect.is_empty());
@@ -1215,13 +1241,77 @@ mod tests {
                 &[ModuleId::GoogleCalendar, ModuleId::Gmail],
             ),
             &enabled,
+            &[],
         );
         assert_eq!(s.reconnect, vec![ModuleId::Gmail]);
 
         // Missing token marks account NotConfigured and flags assigned enabled services.
-        let s = build_account_status(false, mk(&[], &[ModuleId::Gmail]), &enabled);
+        let s = build_account_status(false, mk(&[], &[ModuleId::Gmail]), &enabled, &[]);
         assert_eq!(s.state, GoogleConnection::NotConfigured);
         assert_eq!(s.reconnect, vec![ModuleId::Gmail]);
+    }
+
+    #[tokio::test]
+    async fn calendar_write_setting_adds_events_scope_only_while_on() {
+        let (_d, g) = google().await;
+        let id = finish_sign_in_logic(
+            &g,
+            grant(
+                "alice@corp.example",
+                Some("rt1"),
+                &["openid", "email", scopes::CALENDAR_READONLY],
+            ),
+            &[ModuleId::GoogleCalendar],
+            None,
+        )
+        .await
+        .unwrap();
+        let enabled = on(&[ModuleId::GoogleCalendar, ModuleId::Gmail]);
+
+        // Setting off: readonly only, no reconnect needed.
+        let (scopes_off, _) = plan_sign_in_scopes(&g.pool, &[ModuleId::GoogleCalendar], Some(&id))
+            .await
+            .unwrap();
+        assert_eq!(
+            scopes_off,
+            vec!["openid", "email", scopes::CALENDAR_READONLY]
+        );
+        let st_off = status_logic(&g, &enabled).await.unwrap();
+        assert!(st_off.accounts[0].reconnect.is_empty());
+
+        // Setting on: calendar.events added to sign-in and flags reconnect.
+        crate::assistant::engine::save_settings(
+            &g.pool,
+            &crate::assistant::engine::Settings {
+                calendar_write: true,
+                ..crate::assistant::engine::Settings::default()
+            },
+        )
+        .await
+        .unwrap();
+        let (scopes_on, _) = plan_sign_in_scopes(&g.pool, &[ModuleId::GoogleCalendar], Some(&id))
+            .await
+            .unwrap();
+        assert_eq!(
+            scopes_on,
+            vec![
+                "openid",
+                "email",
+                scopes::CALENDAR_READONLY,
+                scopes::CALENDAR_EVENTS
+            ]
+        );
+        let st_on = status_logic(&g, &enabled).await.unwrap();
+        assert_eq!(st_on.accounts[0].reconnect, vec![ModuleId::GoogleCalendar]);
+
+        // Gmail-only sign-in never requests calendar.events even when the setting is on.
+        let (gmail_scopes, _) = plan_sign_in_scopes(&g.pool, &[ModuleId::Gmail], None)
+            .await
+            .unwrap();
+        assert_eq!(
+            gmail_scopes,
+            vec!["openid", "email", scopes::GMAIL_READONLY]
+        );
     }
 
     #[test]

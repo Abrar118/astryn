@@ -1589,6 +1589,7 @@ export type AssistantSettings = {
   enabled: boolean;
   briefTimes: string[];
   idleMinutes: number;
+  calendarWrite: boolean;
 };
 
 export type AssistantBrief = {

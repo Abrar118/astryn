@@ -2,13 +2,13 @@
 //! bucketing, the rolling sync window and URL building. No I/O here.
 
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{json, Value};
 use time::format_description::well_known::{Iso8601, Rfc3339};
 use time::{Date, Duration, OffsetDateTime, UtcOffset};
 
 use super::GoogleError;
 
-const API: &str = "https://www.googleapis.com/calendar/v3";
+pub const API: &str = "https://www.googleapis.com/calendar/v3";
 
 /// Rolling sync window around today.
 pub const WINDOW_PAST_DAYS: i64 = 30;
@@ -304,6 +304,80 @@ pub fn events_url(calendar_id: &str, query: &EventQuery, page_token: Option<&str
     url.to_string()
 }
 
+/// URL for `events.insert`. `sendUpdates=all` only when attendees are present;
+/// `conferenceDataVersion=1` only when creating a Google Meet link.
+pub fn create_event_url(
+    api_base: &str,
+    calendar_id: &str,
+    has_attendees: bool,
+    meet: bool,
+) -> String {
+    let mut url = reqwest::Url::parse(api_base).expect("valid");
+    url.path_segments_mut()
+        .expect("has path")
+        .extend(["calendars", calendar_id, "events"]);
+    {
+        let mut q = url.query_pairs_mut();
+        q.append_pair("sendUpdates", if has_attendees { "all" } else { "none" });
+        if meet {
+            q.append_pair("conferenceDataVersion", "1");
+        }
+    }
+    url.to_string()
+}
+
+/// Fields for building an `events.insert` JSON body.
+pub struct NewEvent<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub start: &'a str,
+    pub end: &'a str,
+    pub all_day: bool,
+    pub location: Option<&'a str>,
+    pub description: Option<&'a str>,
+    pub attendees: &'a [String],
+    pub meet: bool,
+}
+
+pub fn create_event_body(e: &NewEvent<'_>) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("id".into(), json!(e.id));
+    map.insert("summary".into(), json!(e.title));
+    if e.all_day {
+        map.insert("start".into(), json!({ "date": e.start }));
+        map.insert("end".into(), json!({ "date": e.end }));
+    } else {
+        map.insert("start".into(), json!({ "dateTime": e.start }));
+        map.insert("end".into(), json!({ "dateTime": e.end }));
+    }
+    if let Some(loc) = e.location.filter(|s| !s.is_empty()) {
+        map.insert("location".into(), json!(loc));
+    }
+    if let Some(desc) = e.description.filter(|s| !s.is_empty()) {
+        map.insert("description".into(), json!(desc));
+    }
+    if !e.attendees.is_empty() {
+        let list: Vec<Value> = e
+            .attendees
+            .iter()
+            .map(|email| json!({ "email": email }))
+            .collect();
+        map.insert("attendees".into(), Value::Array(list));
+    }
+    if e.meet {
+        map.insert(
+            "conferenceData".into(),
+            json!({
+                "createRequest": {
+                    "requestId": e.id,
+                    "conferenceSolutionKey": { "type": "hangoutsMeet" }
+                }
+            }),
+        );
+    }
+    Value::Object(map)
+}
+
 /// Map a Google error from an `events.list` call to "re-read the calendar in full".
 pub fn needs_full_resync(e: &GoogleError) -> bool {
     matches!(e, GoogleError::Gone)
@@ -312,7 +386,6 @@ pub fn needs_full_resync(e: &GoogleError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn dhaka_bucketing_crosses_the_utc_date() {
@@ -494,5 +567,79 @@ mod tests {
         assert_eq!(w.time_min, "2026-11-06T00:00:00Z");
         assert_eq!(w.time_max, "2027-03-06T00:00:00Z");
         assert_eq!(w.first_day, "2026-11-06");
+    }
+
+    #[test]
+    fn create_event_url_sets_send_updates_and_conference_version_only_when_needed() {
+        assert_eq!(
+            create_event_url(API, "primary", false, false),
+            "https://www.googleapis.com/calendar/v3/calendars/primary/events?sendUpdates=none"
+        );
+        assert_eq!(
+            create_event_url(API, "team@group.calendar.google.com", true, false),
+            "https://www.googleapis.com/calendar/v3/calendars/team@group.calendar.google.com/events?sendUpdates=all"
+        );
+        assert_eq!(
+            create_event_url(API, "a b", false, true),
+            "https://www.googleapis.com/calendar/v3/calendars/a%20b/events?sendUpdates=none&conferenceDataVersion=1"
+        );
+        assert_eq!(
+            create_event_url(API, "primary", true, true),
+            "https://www.googleapis.com/calendar/v3/calendars/primary/events?sendUpdates=all&conferenceDataVersion=1"
+        );
+    }
+
+    #[test]
+    fn create_event_body_matches_timed_all_day_attendees_and_meet() {
+        let timed = create_event_body(&NewEvent {
+            id: "a1d0123456789abcdef0123",
+            title: "Review",
+            start: "2026-12-31T04:00:00Z",
+            end: "2026-12-31T05:00:00Z",
+            all_day: false,
+            location: Some("Room 4"),
+            description: Some("Notes"),
+            attendees: &["a@example.com".into(), "b@example.com".into()],
+            meet: true,
+        });
+        assert_eq!(
+            timed,
+            json!({
+                "id": "a1d0123456789abcdef0123",
+                "summary": "Review",
+                "start": { "dateTime": "2026-12-31T04:00:00Z" },
+                "end": { "dateTime": "2026-12-31T05:00:00Z" },
+                "location": "Room 4",
+                "description": "Notes",
+                "attendees": [{ "email": "a@example.com" }, { "email": "b@example.com" }],
+                "conferenceData": {
+                    "createRequest": {
+                        "requestId": "a1d0123456789abcdef0123",
+                        "conferenceSolutionKey": { "type": "hangoutsMeet" }
+                    }
+                }
+            })
+        );
+
+        let all_day = create_event_body(&NewEvent {
+            id: "a2d0123456789abcdef0123",
+            title: "Offsite",
+            start: "2026-12-31",
+            end: "2027-01-02",
+            all_day: true,
+            location: None,
+            description: None,
+            attendees: &[],
+            meet: false,
+        });
+        assert_eq!(
+            all_day,
+            json!({
+                "id": "a2d0123456789abcdef0123",
+                "summary": "Offsite",
+                "start": { "date": "2026-12-31" },
+                "end": { "date": "2027-01-02" }
+            })
+        );
     }
 }

@@ -49,6 +49,7 @@ const baseSettings: AssistantSettings = {
   enabled: true,
   briefTimes: [],
   idleMinutes: 5,
+  calendarWrite: false,
 };
 
 function renderPanel() {
@@ -168,6 +169,7 @@ describe("AssistantPanel", () => {
       enabled: false,
       briefTimes: ["08:30", "17:00"],
       idleMinutes: 15,
+      calendarWrite: false,
     };
     commands.assistantStatus.mockResolvedValue({ ...baseStatus, enabled: false, router: "off" });
     commands.getAssistantSettings.mockResolvedValue(initial);
@@ -186,6 +188,36 @@ describe("AssistantPanel", () => {
       enabled: true,
       briefTimes: ["08:30", "17:00"],
       idleMinutes: 15,
+      calendarWrite: false,
+    });
+  });
+
+  it("toggles May create calendar events and keeps other settings unchanged", async () => {
+    const initial: AssistantSettings = {
+      enabled: true,
+      briefTimes: ["08:30"],
+      idleMinutes: 10,
+      calendarWrite: false,
+    };
+    commands.getAssistantSettings.mockResolvedValue(initial);
+    commands.setAssistantSettings.mockResolvedValue({ ...initial, calendarWrite: true });
+
+    renderPanel();
+
+    const toggle = await screen.findByRole("switch", { name: "May create calendar events" });
+    expect(toggle).not.toBeChecked();
+    expect(
+      screen.getByText("Asks you each time. Calendar accounts must be reconnected once."),
+    ).toBeInTheDocument();
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(commands.setAssistantSettings).toHaveBeenCalledWith({
+        enabled: true,
+        briefTimes: ["08:30"],
+        idleMinutes: 10,
+        calendarWrite: true,
+      });
     });
   });
 
@@ -251,6 +283,7 @@ describe("AssistantPanel", () => {
         enabled: true,
         briefTimes: ["09:00", "18:00"],
         idleMinutes: 5,
+        calendarWrite: false,
       });
     });
   });

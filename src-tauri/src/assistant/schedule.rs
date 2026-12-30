@@ -571,6 +571,7 @@ mod tests {
                 enabled: true,
                 brief_times,
                 idle_minutes: 5,
+                calendar_write: false,
             },
         )
         .await
