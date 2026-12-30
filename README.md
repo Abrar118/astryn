@@ -53,6 +53,7 @@ On first run, a picker lets you choose which modules and screens to turn on.
 - **Tray icon** — closing the window keeps Astryn syncing and notifying; open or quit it from the tray. Settings → Appearance changes this (off by default on Linux, where not every desktop has a tray).
 - **Jira tickets linked to code** — a ticket key in a branch name or title links the merge request, its pipeline and the ticket, both ways.
 - **Agent access** — a coding agent such as Claude Code can also read Jira tickets, merge requests and pipelines, and, behind its own switch, Google Chat mentions.
+- **Coding sessions and pull requests** — after your explicit approval, the local assistant can start an interactive Claude Code or Antigravity session in an allowlisted project folder, or push a non-protected branch by its exact HEAD commit and open a GitHub pull request or GitLab merge request. The MCP server never exposes these tools.
 
 ### WhatsApp
 

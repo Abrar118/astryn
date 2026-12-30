@@ -15,9 +15,9 @@ use time::format_description::well_known::{Iso8601, Rfc3339};
 use time::{Date, Duration, OffsetDateTime, UtcOffset};
 
 use super::store::{self, ApprovalRow};
-use super::{engine, sessions, tools};
+use super::{engine, pull_request, sessions, tools};
 use crate::commands::AppState;
-use crate::db::{google as google_db, jira as jdb};
+use crate::db::{gitlab as gitlab_db, google as google_db, jira as jdb};
 use crate::google::{calendar, scopes, GoogleError};
 use crate::jira::{self, adf, JiraError, JiraRequest};
 use crate::mcp;
@@ -335,6 +335,51 @@ fn summarize_create_calendar_event(obj: &Map<String, Value>) -> Result<String, S
     Ok(out)
 }
 
+fn summarize_open_pull_request(obj: &Map<String, Value>) -> Result<String, String> {
+    let raw_title = obj
+        .get("title")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Missing field \"title\".".to_string())?;
+    let title = clean_text(&pull_request::scrub_credentials(raw_title));
+    let raw_repo = obj
+        .get("repoSpec")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Missing field \"repoSpec\".".to_string())?;
+    let repo_spec = clean_text(&pull_request::scrub_credentials(raw_repo));
+    let branch = req_str(obj, "branch")?;
+    let base = req_str(obj, "base")?;
+    let head = req_str(obj, "head")?;
+    let short_head = cut_chars(&head, 8);
+    let draft = obj.get("draft").and_then(Value::as_bool).unwrap_or(false);
+    let host_kind = obj
+        .get("hostKind")
+        .and_then(Value::as_str)
+        .unwrap_or("github");
+    let noun = if host_kind == "gitlab" {
+        "merge request"
+    } else {
+        "pull request"
+    };
+    let kind_label = if draft {
+        format!("draft {noun}")
+    } else {
+        noun.to_string()
+    };
+    let commit_count = obj.get("commitCount").and_then(Value::as_u64).unwrap_or(0);
+    let commit_label = if commit_count == 1 {
+        "1 commit".to_string()
+    } else {
+        format!("{commit_count} commits")
+    };
+    let mut out = format!(
+        "Open {kind_label} \"{title}\" on {repo_spec}: {branch} -> {base} ({commit_label}, {short_head})"
+    );
+    if obj.get("hasUncommittedChanges").and_then(Value::as_bool) == Some(true) {
+        out.push_str("; warning: uncommitted changes are not included");
+    }
+    Ok(out)
+}
+
 /// Build a plain-text summary directly from `args`. Any Write tool without a
 /// dedicated arm returns `Err` so it cannot be proposed.
 pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
@@ -379,6 +424,7 @@ pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
                 "Start {tool} session in project {project_id}: \"{prompt}\""
             ))
         }
+        "open_pull_request" => summarize_open_pull_request(obj),
         _ => Err(format!("Cannot summarize action \"{kind}\".")),
     }
 }
@@ -565,6 +611,10 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
         sessions::validate_start_args(args)?;
         return Ok(());
     }
+    if kind == "open_pull_request" {
+        pull_request::validate_payload(args)?;
+        return Ok(());
+    }
     let tool = mcp::tools::TOOLS
         .iter()
         .find(|t| t.name == kind)
@@ -629,7 +679,7 @@ async fn target_name(
             (_, None) => ticket.title,
         }));
     }
-    if kind == "start_coding_session" {
+    if matches!(kind, "start_coding_session" | "open_pull_request") {
         let Some(project_id) = args.get("projectId").and_then(Value::as_i64) else {
             return Ok(None);
         };
@@ -704,6 +754,24 @@ pub async fn propose(
                 .await
                 .map_err(|_| "Internal error.".to_string())?
                 .ok_or_else(|| sessions::UNKNOWN_PROJECT_MSG.to_string())?;
+        }
+        "open_pull_request" => {
+            let pr = pull_request::validate_payload(args)?;
+            sessions::load_project(pool, pr.project_id)
+                .await
+                .map_err(|_| "Internal error.".to_string())?
+                .ok_or_else(|| sessions::UNKNOWN_PROJECT_MSG.to_string())?;
+            let configured_gitlab_host = gitlab_db::load_host(pool)
+                .await
+                .map_err(|_| "Internal error.".to_string())?;
+            let parsed =
+                pull_request::parse_remote_url(&pr.remote, configured_gitlab_host.as_deref())?;
+            if parsed.host_kind != pr.host_kind
+                || parsed.repo_spec != pr.repo_spec
+                || parsed.sanitized_url != pr.remote
+            {
+                return Err(pull_request::BAD_REMOTE_MSG.to_string());
+            }
         }
         _ => {}
     }
@@ -993,6 +1061,7 @@ pub async fn approve(
     let pool_for_cal = state.pool.clone();
     let pool_for_jira = state.pool.clone();
     let pool_for_session = state.pool.clone();
+    let pool_for_pr = state.pool.clone();
     let now_for_mem = calendar::format_instant(now);
     let calendar_write_on = engine::load_settings(&state.pool)
         .await
@@ -1008,6 +1077,7 @@ pub async fn approve(
         |kind| match kind {
             "propose_memory" => true,
             "start_coding_session" => true,
+            "open_pull_request" => true,
             "create_calendar_event" => cal_enabled,
             "add_jira_comment" | "move_jira_issue" => jira_ready,
             _ => mcp::tools::find(&state, kind).is_some(),
@@ -1116,6 +1186,8 @@ pub async fn approve(
                 .await?;
                 let _ = app_for_run.emit(sessions::SESSIONS_CHANGED_EVENT, ());
                 Ok(msg)
+            } else if kind == "open_pull_request" {
+                pull_request::run_open_pull_request(&pool_for_pr, &value).await
             } else {
                 mcp::tools::execute(&app_for_run, &kind, value).await
             }
@@ -2786,5 +2858,94 @@ mod tests {
             assert!(!err.contains(raw_secret));
         }
         assert_eq!(recorded.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn open_pull_request_propose_checks_project_remote_and_builds_summary() {
+        let (_d, pool) = temp_pool().await;
+        sqlx::query(
+            "INSERT INTO assistant_projects (id, name, path, created_at)
+             VALUES (1, 'astryn', '/tmp/astryn', '2026-12-30T09:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let payload = json!({
+            "projectId": 1,
+            "projectName": "astryn",
+            "hostKind": "github",
+            "repoSpec": "github.com/acme/astryn",
+            "remote": "https://github.com/acme/astryn.git",
+            "branch": "feat/pr-tool",
+            "head": "0123456789abcdef0123456789abcdef01234567",
+            "base": "main",
+            "defaultBranch": "main",
+            "title": "Add \u{202E}PR tool https://u:pw@github.com/acme/astryn.git",
+            "body": "Details",
+            "draft": true,
+            "commitCount": 2,
+            "commits": ["first", "second"],
+            "changedFiles": " 1 file changed, 10 insertions(+)",
+            "hasUncommittedChanges": true,
+        });
+
+        let (_id, summary) = propose(&pool, "open_pull_request", &payload, "2026-12-30T10:00:00Z")
+            .await
+            .unwrap();
+        assert!(summary.contains("Open draft pull request"), "{summary}");
+        assert!(summary.contains("github.com/acme/astryn"), "{summary}");
+        assert!(summary.contains("feat/pr-tool -> main"), "{summary}");
+        assert!(summary.contains("2 commits, 01234567"), "{summary}");
+        assert!(
+            summary.contains("uncommitted changes are not included"),
+            "{summary}"
+        );
+        assert!(summary.contains("(project astryn)"), "{summary}");
+        assert!(!summary.contains('\n'));
+        assert!(!summary.contains('\u{202E}'));
+        assert!(!summary.contains("u:pw"));
+
+        // Mismatched repoSpec is refused.
+        let mut bad_repo = payload.clone();
+        bad_repo["repoSpec"] = json!("github.com/other/repo");
+        assert!(propose(
+            &pool,
+            "open_pull_request",
+            &bad_repo,
+            "2026-12-30T10:00:00Z"
+        )
+        .await
+        .is_err());
+
+        // Missing project is refused.
+        let mut missing_proj = payload.clone();
+        missing_proj["projectId"] = json!(99);
+        assert_eq!(
+            propose(
+                &pool,
+                "open_pull_request",
+                &missing_proj,
+                "2026-12-30T10:00:00Z"
+            )
+            .await
+            .unwrap_err(),
+            sessions::UNKNOWN_PROJECT_MSG
+        );
+
+        // Remote with credentials is refused.
+        let mut cred_remote = payload;
+        cred_remote["remote"] = json!("https://alice:secret@github.com/acme/astryn.git");
+        assert_eq!(
+            propose(
+                &pool,
+                "open_pull_request",
+                &cred_remote,
+                "2026-12-30T10:00:00Z"
+            )
+            .await
+            .unwrap_err(),
+            pull_request::BAD_REMOTE_MSG
+        );
     }
 }

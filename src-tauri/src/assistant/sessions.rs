@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
 use time::OffsetDateTime;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use super::projects;
 use crate::google::calendar;
@@ -26,7 +26,8 @@ const INVALID_ARGS_MSG: &str = "Invalid arguments.";
 const MAX_SESSIONS_LIST: i64 = 50;
 const GIT_TIMEOUT: Duration = Duration::from_secs(10);
 const GIT_OUTPUT_CAP: usize = 1024 * 1024;
-const GIT_STDERR_CAP: usize = 64 * 1024;
+pub(crate) const COMMAND_OUTPUT_CAP: usize = 64 * 1024;
+const GIT_STDERR_CAP: usize = COMMAND_OUTPUT_CAP;
 
 #[cfg(windows)]
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
@@ -345,7 +346,7 @@ fn same_or_inside(candidate_dir: &Path, forbidden: &Path) -> bool {
     false
 }
 
-fn is_forbidden_dir(dir: &Path, project_dir: &Path, cwd: Option<&Path>) -> bool {
+pub(crate) fn is_forbidden_dir(dir: &Path, project_dir: &Path, cwd: Option<&Path>) -> bool {
     if same_or_inside(dir, project_dir) {
         return true;
     }
@@ -455,6 +456,131 @@ pub fn resolve_program(
     ))
 }
 
+/// Standard install folders outside `PATH` for helper CLI binaries.
+#[cfg(windows)]
+pub(crate) fn extra_binary_dirs(
+    name: &str,
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let pf = env("ProgramFiles")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let pf86 = env("ProgramFiles(x86)")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let local = env("LOCALAPPDATA")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    match name {
+        "git" => {
+            for base in [pf, pf86].into_iter().flatten() {
+                dirs.push(base.join("Git").join("cmd"));
+                dirs.push(base.join("Git").join("bin"));
+            }
+            if let Some(l) = local {
+                dirs.push(l.join("Programs").join("Git").join("cmd"));
+            }
+        }
+        "gh" => {
+            for base in [pf, pf86].into_iter().flatten() {
+                dirs.push(base.join("GitHub CLI"));
+            }
+            if let Some(l) = local {
+                dirs.push(l.join("Programs").join("GitHub CLI"));
+                dirs.push(l.join("Microsoft").join("WinGet").join("Links"));
+            }
+        }
+        "glab" => {
+            for base in [pf86, pf].into_iter().flatten() {
+                dirs.push(base.join("glab"));
+            }
+            if let Some(l) = local {
+                dirs.push(l.join("Programs").join("glab"));
+                dirs.push(l.join("Microsoft").join("WinGet").join("Links"));
+            }
+        }
+        _ => {}
+    }
+    dirs
+}
+
+/// Standard install folders outside `PATH` for helper CLI binaries.
+#[cfg(not(windows))]
+pub(crate) fn extra_binary_dirs(
+    _name: &str,
+    _env: impl Fn(&str) -> Option<OsString>,
+) -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+    ]
+}
+
+/// Resolve a binary by base name (e.g. `"git"`, `"gh"`, `"glab"`) from absolute
+/// `PATH` folders and `extra_dirs`, never from `project_dir` or `cwd` (including
+/// symlink targets).
+pub(crate) fn resolve_binary(
+    name: &str,
+    project_dir: &Path,
+    cwd: Option<&Path>,
+    path_var: Option<&OsStr>,
+    extra_dirs: &[PathBuf],
+    is_file: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) && !name.to_ascii_lowercase().ends_with(".exe") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(path_var) = path_var {
+        for dir in std::env::split_paths(path_var) {
+            if dir.is_absolute() && !is_forbidden_dir(&dir, project_dir, cwd) {
+                dirs.push(dir);
+            }
+        }
+    }
+    for dir in extra_dirs {
+        if dir.is_absolute() && !is_forbidden_dir(dir, project_dir, cwd) {
+            dirs.push(dir.clone());
+        }
+    }
+
+    for dir in dirs {
+        if dir.is_absolute() && !is_forbidden_dir(&dir, project_dir, cwd) {
+            let p = dir.join(&exe_name);
+            if is_file(&p) {
+                if let Ok(canon) = std::fs::canonicalize(&p) {
+                    if let Some(parent) = canon.parent() {
+                        if is_forbidden_dir(parent, project_dir, cwd) {
+                            continue;
+                        }
+                    }
+                }
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Find a helper CLI binary (`git`, `gh`, `glab`) using the process environment
+/// while ignoring `project_dir` and the current working directory.
+pub(crate) fn find_binary(name: &str, project_dir: &Path) -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok();
+    let extra = extra_binary_dirs(name, |k| std::env::var_os(k));
+    resolve_binary(
+        name,
+        project_dir,
+        cwd.as_deref(),
+        std::env::var_os("PATH").as_deref(),
+        &extra,
+        |p| p.is_file(),
+    )
+}
+
 /// Resolve `git` from absolute `PATH` folders and standard install locations,
 /// never from `project_dir` or `cwd`.
 pub fn resolve_git_binary(
@@ -464,43 +590,8 @@ pub fn resolve_git_binary(
     env: impl Fn(&str) -> Option<OsString>,
     is_file: impl Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
-    let name = if cfg!(windows) { "git.exe" } else { "git" };
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(path_var) = path_var {
-        for dir in std::env::split_paths(path_var) {
-            if dir.is_absolute() && !is_forbidden_dir(&dir, project_dir, cwd) {
-                dirs.push(dir);
-            }
-        }
-    }
-    if cfg!(windows) {
-        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
-            if let Some(base) = env(var).filter(|s| !s.is_empty()).map(PathBuf::from) {
-                dirs.push(base.join("Git").join("cmd"));
-                dirs.push(base.join("Git").join("bin"));
-            }
-        }
-        if let Some(local) = env("LOCALAPPDATA")
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-        {
-            dirs.push(local.join("Programs").join("Git").join("cmd"));
-        }
-    } else {
-        dirs.push(PathBuf::from("/opt/homebrew/bin"));
-        dirs.push(PathBuf::from("/usr/local/bin"));
-        dirs.push(PathBuf::from("/usr/bin"));
-    }
-
-    for dir in dirs {
-        if dir.is_absolute() && !is_forbidden_dir(&dir, project_dir, cwd) {
-            let p = dir.join(name);
-            if is_file(&p) {
-                return Some(p);
-            }
-        }
-    }
-    None
+    let extra = extra_binary_dirs("git", env);
+    resolve_binary("git", project_dir, cwd, path_var, &extra, is_file)
 }
 
 pub fn parse_branch(output: &str) -> Option<String> {
@@ -540,19 +631,88 @@ async fn read_capped<R: AsyncRead + Unpin>(mut r: R, cap: usize) -> Result<Vec<u
     }
 }
 
-async fn run_git(git_bin: &Path, project_dir: &Path, args: &[&str]) -> Option<String> {
-    let mut std_cmd = std::process::Command::new(git_bin);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CommandOutput {
+    pub status: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl CommandOutput {
+    pub(crate) fn success(&self) -> bool {
+        self.status == Some(0)
+    }
+}
+
+pub(crate) type RunFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<CommandOutput, String>> + Send + 'a>>;
+
+pub(crate) trait CommandRunner: Send + Sync {
+    fn run<'a>(
+        &'a self,
+        program: &'a Path,
+        args: &'a [String],
+        dir: &'a Path,
+        stdin: Option<&'a str>,
+        timeout: Duration,
+    ) -> RunFuture<'a>;
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct SystemRunner;
+
+impl CommandRunner for SystemRunner {
+    fn run<'a>(
+        &'a self,
+        program: &'a Path,
+        args: &'a [String],
+        dir: &'a Path,
+        stdin: Option<&'a str>,
+        timeout: Duration,
+    ) -> RunFuture<'a> {
+        Box::pin(exec_command(
+            program,
+            args,
+            dir,
+            stdin,
+            &[],
+            timeout,
+            COMMAND_OUTPUT_CAP,
+            COMMAND_OUTPUT_CAP,
+        ))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn exec_command(
+    program: &Path,
+    args: &[String],
+    dir: &Path,
+    stdin_data: Option<&str>,
+    extra_env: &[(&str, &str)],
+    timeout: Duration,
+    stdout_cap: usize,
+    stderr_cap: usize,
+) -> Result<CommandOutput, String> {
+    if !program.is_absolute() {
+        return Err("Program path must be absolute.".to_string());
+    }
+    let mut std_cmd = std::process::Command::new(program);
     std_cmd
-        .arg("-C")
-        .arg(project_dir)
-        .arg("-c")
-        .arg("core.fsmonitor=false")
         .args(args)
+        .current_dir(dir)
         .env_clear()
         .envs(child_env(std::env::vars_os()))
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
+        .env("GIT_TERMINAL_PROMPT", "0");
+    for (k, v) in extra_env {
+        std_cmd.env(k, v);
+    }
+    std_cmd
+        .stdin(if stdin_data.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(windows)]
@@ -562,49 +722,92 @@ async fn run_git(git_bin: &Path, project_dir: &Path, args: &[&str]) -> Option<St
     }
     let mut cmd = tokio::process::Command::from(std_cmd);
     cmd.kill_on_drop(true);
-    let mut child = cmd.spawn().ok()?;
-    let stdout = child.stdout.take()?;
-    let stderr = child.stderr.take()?;
-    let run = async {
-        let (out, _err) = tokio::try_join!(
-            read_capped(stdout, GIT_OUTPUT_CAP),
-            read_capped(stderr, GIT_STDERR_CAP),
+    let mut child = cmd
+        .spawn()
+        .map_err(|_| "Could not run the command.".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Could not capture command output.".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "Could not capture command output.".to_string())?;
+    let mut child_stdin = child.stdin.take();
+    let bytes_in = stdin_data.map(|s| s.as_bytes().to_vec());
+    let cap_err = || {
+        format!(
+            "Command output exceeded {} KB.",
+            stdout_cap.min(stderr_cap) / 1024
         )
-        .ok()?;
-        let status = child.wait().await.ok()?;
-        if !status.success() {
-            return None;
-        }
-        Some(String::from_utf8_lossy(&out).into_owned())
     };
-    match tokio::time::timeout(GIT_TIMEOUT, run).await {
-        Ok(Some(text)) => Some(text),
-        _ => {
+
+    let work = async {
+        let write_fut = async {
+            if let (Some(mut pipe), Some(data)) = (child_stdin.take(), bytes_in) {
+                let _ = pipe.write_all(&data).await;
+                let _ = pipe.shutdown().await;
+            }
+            Ok::<(), ()>(())
+        };
+        let (_, out, err) = tokio::try_join!(
+            write_fut,
+            read_capped(stdout, stdout_cap),
+            read_capped(stderr, stderr_cap),
+        )
+        .map_err(|_| cap_err())?;
+        let status = child
+            .wait()
+            .await
+            .map_err(|_| "Could not wait for the command.".to_string())?;
+        Ok::<CommandOutput, String>(CommandOutput {
+            status: status.code(),
+            stdout: String::from_utf8_lossy(&out).into_owned(),
+            stderr: String::from_utf8_lossy(&err).into_owned(),
+        })
+    };
+    match tokio::time::timeout(timeout, work).await {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(e)) => {
             let _ = child.kill().await;
-            None
+            Err(e)
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            Err("The command timed out.".to_string())
         }
     }
+}
+
+async fn run_git(git_bin: &Path, project_dir: &Path, args: &[&str]) -> Option<String> {
+    let mut full_args = vec![
+        "-C".to_string(),
+        project_dir.to_string_lossy().into_owned(),
+        "-c".to_string(),
+        "core.fsmonitor=false".to_string(),
+    ];
+    full_args.extend(args.iter().map(|s| (*s).to_string()));
+    exec_command(
+        git_bin,
+        &full_args,
+        project_dir,
+        None,
+        &[("GIT_OPTIONAL_LOCKS", "0")],
+        GIT_TIMEOUT,
+        GIT_OUTPUT_CAP,
+        GIT_STDERR_CAP,
+    )
+    .await
+    .ok()
+    .filter(CommandOutput::success)
+    .map(|o| o.stdout)
 }
 
 async fn inspect_git(project_path: &str) -> (Option<String>, Option<usize>) {
     let raw = project_path.to_string();
     let checked = tokio::task::spawn_blocking(move || {
         let dir = projects::check(Path::new(&raw)).ok()?;
-        let cwd = std::env::current_dir().ok();
-        let git_bin = resolve_git_binary(
-            &dir,
-            cwd.as_deref(),
-            std::env::var_os("PATH").as_deref(),
-            |k| std::env::var_os(k),
-            |p| p.is_file(),
-        )?;
-        if let Ok(canon) = std::fs::canonicalize(&git_bin) {
-            if let Some(parent) = canon.parent() {
-                if is_forbidden_dir(parent, &dir, cwd.as_deref()) {
-                    return None;
-                }
-            }
-        }
+        let git_bin = find_binary("git", &dir)?;
         Some((dir, git_bin))
     })
     .await

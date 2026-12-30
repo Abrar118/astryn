@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use time::format_description::well_known::{Iso8601, Rfc3339};
 use time::{Date, Duration, OffsetDateTime};
 
-use super::{approvals, engine, projects, sessions, store, triage};
+use super::{approvals, engine, projects, pull_request, sessions, store, triage};
 use crate::commands::AppState;
 use crate::db::{google as google_db, jira as jdb};
 use crate::google::{self, calendar};
@@ -163,6 +163,22 @@ pub fn definitions_with(state: &AppState, calendar_write: bool) -> Vec<Value> {
                 "prompt": { "type": "string", "minLength": 1, "maxLength": sessions::MAX_PROMPT_CHARS }
             },
             "required": ["projectId", "tool", "prompt"],
+            "additionalProperties": false
+        }),
+    ));
+    out.push(function_def(
+        "open_pull_request",
+        "Propose pushing the current branch by exact HEAD commit and opening a GitHub pull request or GitLab merge request. Never pushes to a default or protected branch, and never force-pushes. title is 1 to 200 characters on one line; body is up to 20,000 characters; base defaults to the remote's default branch. Requires the owner's approval before anything is pushed or created.",
+        json!({
+            "type": "object",
+            "properties": {
+                "projectId": { "type": "integer", "minimum": 1 },
+                "title": { "type": "string", "minLength": 1, "maxLength": pull_request::MAX_TITLE_CHARS },
+                "body": { "type": "string", "maxLength": pull_request::MAX_BODY_CHARS },
+                "base": { "type": "string", "minLength": 1 },
+                "draft": { "type": "boolean" }
+            },
+            "required": ["projectId", "title", "body"],
             "additionalProperties": false
         }),
     ));
@@ -742,6 +758,15 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
             Ok(Outcome::Waiting { summary })
         }
+        "open_pull_request" => {
+            let payload = pull_request::prepare_payload(&state.pool, &args).await?;
+            let payload_val =
+                serde_json::to_value(&payload).map_err(|_| "Internal error.".to_string())?;
+            let (_approval_id, summary) =
+                approvals::propose(&state.pool, name, &payload_val, &now_str).await?;
+            let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
+            Ok(Outcome::Waiting { summary })
+        }
         "set_reminder" => {
             let (text, due_utc) = validate_reminder(&args, now)?;
             let id = store::add_reminder(&state.pool, &text, &due_utc, &now_str)
@@ -845,7 +870,6 @@ mod tests {
     use super::*;
     use crate::commands::test_state;
     use crate::modules::ModuleId;
-    use crate::secrets::SecretStore;
 
     #[test]
     fn parse_arguments_requires_object_within_64kb() {
@@ -967,9 +991,11 @@ mod tests {
         assert!(names.contains(&"list_projects"));
         assert!(names.contains(&"list_coding_sessions"));
         assert!(names.contains(&"start_coding_session"));
-        assert!(mcp::tools::TOOLS
-            .iter()
-            .all(|t| t.name != "start_coding_session" && t.name != "list_coding_sessions"));
+        assert!(names.contains(&"open_pull_request"));
+        assert!(mcp::tools::TOOLS.iter().all(|t| !matches!(
+            t.name,
+            "start_coding_session" | "list_coding_sessions" | "open_pull_request"
+        )));
         assert!(!names.contains(&"list_calendars"));
         assert!(!names.contains(&"create_calendar_event"));
         assert!(!names.contains(&"list_jira_tickets"));
