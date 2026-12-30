@@ -250,6 +250,7 @@ pub fn run() {
                 clickup_lock: tokio::sync::Mutex::new(()),
                 clickup_generation: std::sync::atomic::AtomicU64::new(0),
                 llm_generation: std::sync::atomic::AtomicU64::new(0),
+                assistant: assistant::engine::AssistantState::default(),
                 bitbucket,
                 gitlab,
                 google,

@@ -44,7 +44,7 @@ pub mod teams;
 pub mod whatsapp;
 
 const GITHUB_TOKEN_ACCOUNT: &str = "github_token";
-const LLM_API_KEY_ACCOUNT: &str = "llm_api_key";
+pub(crate) const LLM_API_KEY_ACCOUNT: &str = "llm_api_key";
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -335,6 +335,7 @@ pub struct AppState {
     /// The id of the LATEST generate_report call; an in-flight LLM stream
     /// stops as soon as a newer generation claims this slot.
     pub llm_generation: AtomicU64,
+    pub assistant: crate::assistant::engine::AssistantState,
     pub bitbucket: crate::bitbucket::BitbucketState,
     pub gitlab: crate::gitlab::GitlabState,
     pub google: crate::google::GoogleState,
@@ -1570,6 +1571,7 @@ pub(crate) async fn test_state(
         clickup_lock: tokio::sync::Mutex::new(()),
         clickup_generation: AtomicU64::new(0),
         llm_generation: AtomicU64::new(0),
+        assistant: crate::assistant::engine::AssistantState::default(),
         bitbucket: BitbucketState::new(
             Arc::new(crate::bitbucket::fake::FakeBitbucketCreds(None)),
             BitbucketClient::new().unwrap(),

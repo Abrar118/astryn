@@ -89,6 +89,7 @@ impl Default for LoadTiming {
     }
 }
 
+#[derive(Clone)]
 pub struct Router {
     http: Client,
     base: Url,
