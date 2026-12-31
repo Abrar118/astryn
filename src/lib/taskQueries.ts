@@ -18,7 +18,6 @@ import {
   type Task,
   type TaskFilters,
   type TaskPatch,
-  type TaskRelation,
   type TaskStatus,
   type TaskSummary,
   type TrackerId,
@@ -127,17 +126,13 @@ export function useUnscheduledTasks(filters: TaskFilters): Merged<TaskSummary> {
   return useTrackerList("unscheduled", filters, [], (t, f) => TRACKER_ADAPTERS[t].listUnscheduled(f));
 }
 
-/** One unfiltered list per active tracker (relations, statuses, users). */
+/** One unfiltered list per active tracker (statuses, users). */
 function useTrackerSimple<T>(root: string, fetch: (tracker: TrackerId) => Promise<T[]>, staleTime = 0): Merged<T> {
   const trackers = useActiveTrackers();
   return useQueries({
     queries: trackers.map((t) => ({ queryKey: [root, t] as QueryKey, queryFn: () => fetch(t), staleTime })),
     combine: mergeResults<T>,
   });
-}
-
-export function useTaskRelations(): Merged<TaskRelation> {
-  return useTrackerSimple("relations", (t) => TRACKER_ADAPTERS[t].listRelations());
 }
 
 export function useTaskStatuses(): Merged<TaskStatus> {
@@ -364,7 +359,7 @@ export function useCreateTask() {
     mutationFn: (input: NewTask) => TRACKER_ADAPTERS[trackerOf(input.listId)].create(input),
     onSuccess: (_data, input) => {
       const tracker = trackerOf(input.listId);
-      for (const root of ["issues", "calendar", "unscheduled", "relations", "filter-options", "workflow-states"]) {
+      for (const root of ["issues", "calendar", "unscheduled", "filter-options", "workflow-states"]) {
         void qc.invalidateQueries({ queryKey: [root, tracker] });
       }
       // The parent's detail lists its sub-tasks.
@@ -414,7 +409,7 @@ export function useDeleteTask() {
   });
 }
 
-/** Create a relation between two tasks of the same tracker, then refresh relations. */
+/** Create a relation between two tasks of the same tracker, then refresh both details. */
 export function useCreateTaskRelation() {
   const qc = useQueryClient();
   return useMutation({
@@ -426,7 +421,6 @@ export function useCreateTaskRelation() {
       return TRACKER_ADAPTERS[tracker].createRelation(issueId, relatedIssueId, type);
     },
     onSuccess: (_data, { issueId, relatedIssueId }) => {
-      qc.invalidateQueries({ queryKey: ["relations"] });
       // The drawer/full-page detail reads relations live, so refresh both ends.
       qc.invalidateQueries({ queryKey: TRACKER_ADAPTERS[trackerOf(issueId)].detailKey(issueId) });
       qc.invalidateQueries({ queryKey: TRACKER_ADAPTERS[trackerOf(relatedIssueId)].detailKey(relatedIssueId) });

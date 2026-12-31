@@ -878,16 +878,6 @@ pub async fn list_issues(
 }
 
 #[tauri::command]
-pub async fn list_relations(
-    state: State<'_, AppState>,
-) -> Result<Vec<issues::RelationItem>, CmdError> {
-    state.require(crate::modules::ModuleId::Linear)?;
-    issues::load_relations(&state.pool)
-        .await
-        .map_err(|_| CmdError::Internal)
-}
-
-#[tauri::command]
 pub async fn list_filter_options(state: State<'_, AppState>) -> Result<FilterOptions, CmdError> {
     state.require(crate::modules::ModuleId::Linear)?;
     issues::list_filter_options(&state.pool)

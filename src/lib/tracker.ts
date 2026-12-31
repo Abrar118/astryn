@@ -1,7 +1,7 @@
 /**
- * Tracker-neutral task model (module spec 3). Calendar, This Week,
- * Dependencies, the task drawer, Reports and the Dashboard read tasks through
- * this registry so several trackers (Linear, local tasks, …) can be merged.
+ * Tracker-neutral task model (module spec 3). Calendar, This Week, the task
+ * drawer, Reports and the Dashboard read tasks through this registry so
+ * several trackers (Linear, local tasks, …) can be merged.
  * See docs/superpowers/specs/2026-10-28-swappable-tracker-design.md.
  */
 import {
@@ -22,7 +22,6 @@ import {
   listCalendarIssues,
   listJiraCalendar,
   listJiraFilterOptions,
-  listJiraRelations,
   listJiraStatuses,
   listJiraTasks,
   listJiraUnscheduled,
@@ -31,11 +30,9 @@ import {
   listIssues,
   listLocalCalendar,
   listLocalFilterOptions,
-  listLocalRelations,
   listLocalStatuses,
   listLocalTasks,
   listLocalUnscheduled,
-  listRelations,
   listUnscheduled,
   listUsers,
   listWorkflowStates,
@@ -53,7 +50,6 @@ import {
   type Me,
   type ModuleId,
   type NewTask,
-  type Relation,
   type RelationType,
   type UpdateIssuePatch,
   type User,
@@ -86,7 +82,6 @@ export const positionOf = (t: Task): number | null => (t as Task & { position?: 
 export const startDateOf = (t: Task): string | null => (t as Task & { startDate?: string | null }).startDate ?? null;
 /** The light row the calendar and unscheduled rail render. */
 export type TaskSummary = CalendarIssue;
-export type TaskRelation = Relation;
 /** A status; `type` is its category and `teamId` the workflow scope that owns it. */
 export type TaskStatus = WorkflowState;
 /** The neutral patch; `startDate`/`position` only apply to trackers that have them (local tasks). */
@@ -167,7 +162,6 @@ export type TrackerAdapter = {
   listTasks: (filters: TaskFilters) => Promise<Task[]>;
   listCalendar: (args: { start: string; end: string } & TaskFilters) => Promise<TaskSummary[]>;
   listUnscheduled: (filters: TaskFilters) => Promise<TaskSummary[]>;
-  listRelations: () => Promise<TaskRelation[]>;
   listFilterOptions: () => Promise<FilterOptions>;
   listStatuses: () => Promise<TaskStatus[]>;
   listUsers: () => Promise<User[]>;
@@ -256,7 +250,6 @@ export const TRACKER_ADAPTERS: Record<TrackerId, TrackerAdapter> = {
     listTasks: (f) => listIssues(f),
     listCalendar: (a) => listCalendarIssues(a),
     listUnscheduled: (f) => listUnscheduled(f),
-    listRelations: () => listRelations(),
     listFilterOptions: () => listFilterOptions(),
     listStatuses: () => listWorkflowStates(),
     listUsers: () => listUsers(),
@@ -275,7 +268,6 @@ export const TRACKER_ADAPTERS: Record<TrackerId, TrackerAdapter> = {
     listTasks: (f) => listJiraTasks(f),
     listCalendar: (a) => listJiraCalendar(a),
     listUnscheduled: (f) => listJiraUnscheduled(f),
-    listRelations: () => listJiraRelations(),
     listFilterOptions: () => listJiraFilterOptions(),
     listStatuses: () => listJiraStatuses(),
     listUsers: () => listJiraUsers(),
@@ -294,7 +286,6 @@ export const TRACKER_ADAPTERS: Record<TrackerId, TrackerAdapter> = {
     listTasks: (f) => listLocalTasks(f),
     listCalendar: (a) => listLocalCalendar(a),
     listUnscheduled: (f) => listLocalUnscheduled(f),
-    listRelations: () => listLocalRelations(),
     listFilterOptions: () => listLocalFilterOptions(),
     listStatuses: () => listLocalStatuses(),
     listUsers: async () => [{ id: LOCAL_ME, name: "Me" }],
@@ -317,7 +308,6 @@ export const TRACKER_ADAPTERS: Record<TrackerId, TrackerAdapter> = {
     listTasks: (f) => listGoogleTasks(f),
     listCalendar: (a) => listGoogleTasksCalendar(a),
     listUnscheduled: (f) => listGoogleTasksUnscheduled(f),
-    listRelations: async () => [],
     listFilterOptions: () => listGoogleTasksFilterOptions(),
     listStatuses: () => listGoogleTasksStatuses(),
     // No other users: the "me" entry comes from the viewer.

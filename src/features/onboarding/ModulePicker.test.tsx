@@ -88,7 +88,7 @@ describe("ModulePicker", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /^linear/i }));
     const group = screen.getByRole("group", { name: /linear screens/i });
     const boxes = within(group).getAllByRole("checkbox") as HTMLInputElement[];
-    expect(boxes.map((b) => b.closest("label")?.textContent)).toEqual(["Tickets", "This Week", "Dependencies", "Inbox"]);
+    expect(boxes.map((b) => b.closest("label")?.textContent)).toEqual(["Tickets", "This Week", "Inbox"]);
     expect(boxes.every((b) => b.checked)).toBe(true);
   });
 

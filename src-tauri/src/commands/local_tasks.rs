@@ -8,7 +8,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use super::{AppState, CmdError};
-use crate::db::issues::{FilterOptions, RelationItem};
+use crate::db::issues::FilterOptions;
 use crate::local_tasks::backup;
 use crate::local_tasks::db::{
     self, Attachment, ChecklistItem, Comment, CreateTaskInput, Filters, Label, List, NeutralStatus,
@@ -226,14 +226,6 @@ pub async fn list_local_unscheduled(
 ) -> Result<Vec<TaskRow>, CmdError> {
     state.require(crate::modules::ModuleId::LocalTasks)?;
     Ok(db::list_unscheduled(&state.pool, &args).await?)
-}
-
-#[tauri::command]
-pub async fn list_local_relations(
-    state: State<'_, AppState>,
-) -> Result<Vec<RelationItem>, CmdError> {
-    state.require(crate::modules::ModuleId::LocalTasks)?;
-    Ok(db::relations(&state.pool).await?)
 }
 
 #[tauri::command]

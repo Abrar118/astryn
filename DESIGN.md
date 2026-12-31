@@ -286,7 +286,7 @@ All themes share the exact same token contract in `src/styles/themes.css`, selec
 ### Borders and Spacing
 - `--border` is a barely visible hairline: the foreground color at 6% alpha (5.5% white on Astryn Dark, 6% ink on Astryn Light).
 - Separate cards, panels and list rows with surface steps, 4–8px spacing and a subtle hover fill instead of hard outlines or divider lines.
-- Keep borders only where lines carry meaning: time grids, dependency graphs, resize handles and markdown table cells in `.astryn-prose`.
+- Keep borders only where lines carry meaning: time grids, resize handles and markdown table cells in `.astryn-prose`.
 
 ### State and Contrast
 - State colors (`--success`, `--warning`, `--destructive`, `--info`, `--merged`) report status only.

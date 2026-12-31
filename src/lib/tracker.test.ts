@@ -39,11 +39,10 @@ describe("google-tasks adapter", () => {
     });
     expect(TRACKER_ADAPTERS["local-tasks"].capabilities.richFields).toBe(true);
   });
-  it("has the viewer as its only identity and no relations", async () => {
+  it("has the viewer as its only identity and can't link tasks", async () => {
     const adapter = TRACKER_ADAPTERS["google-tasks"];
     expect(await adapter.getViewer()).toEqual({ viewerId: GOOGLE_ME, viewerName: "" });
     expect(await adapter.listUsers()).toEqual([]);
-    expect(await adapter.listRelations()).toEqual([]);
     await expect(adapter.createRelation("gt_a", "gt_b", "related")).rejects.toBeTruthy();
   });
   it("patches a cached detail with only the fields Google Tasks has", () => {

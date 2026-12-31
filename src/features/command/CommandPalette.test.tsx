@@ -198,10 +198,10 @@ describe("CommandPalette module gating", () => {
   });
 
   it("omits switched-off screens from Go to", async () => {
-    screensOff.current = ["inbox", "graph"];
+    screensOff.current = ["inbox", "this-week"];
     await openPalette();
     expect(screen.queryByText("Go to Inbox")).toBeNull();
-    expect(screen.queryByText("Go to Dependencies")).toBeNull();
+    expect(screen.queryByText("Go to This Week")).toBeNull();
     expect(screen.getByText("Go to Tickets")).toBeTruthy();
     expect(screen.getByText("Go to Calendar")).toBeTruthy();
   });

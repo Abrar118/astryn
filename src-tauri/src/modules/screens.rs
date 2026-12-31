@@ -15,8 +15,6 @@ pub enum ScreenId {
     Issues,
     #[serde(rename = "this-week")]
     ThisWeek,
-    #[serde(rename = "graph")]
-    Dependencies,
     #[serde(rename = "inbox")]
     Inbox,
 }
@@ -64,20 +62,20 @@ mod tests {
     #[tokio::test]
     async fn round_trips_and_uses_view_ids() {
         let (_d, pool) = pool().await;
-        let set = BTreeSet::from([ScreenId::Inbox, ScreenId::Dependencies]);
+        let set = BTreeSet::from([ScreenId::Inbox, ScreenId::ThisWeek]);
         save_disabled(&pool, &set).await.unwrap();
         assert_eq!(load_disabled(&pool).await.unwrap(), set);
         let raw = db::load_setting(&pool, DISABLED_KEY)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(raw, r#"["graph","inbox"]"#);
+        assert_eq!(raw, r#"["this-week","inbox"]"#);
     }
 
     #[tokio::test]
     async fn unknown_ids_dropped_and_bad_json_falls_back_to_all_on() {
         let (_d, pool) = pool().await;
-        db::save_setting(&pool, DISABLED_KEY, r#"["inbox","calendar",3]"#)
+        db::save_setting(&pool, DISABLED_KEY, r#"["inbox","calendar","graph",3]"#)
             .await
             .unwrap();
         assert_eq!(

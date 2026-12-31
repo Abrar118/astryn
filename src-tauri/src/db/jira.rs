@@ -1,5 +1,5 @@
-//! SQLite cache of Jira issues, in the neutral Issue read-shape so the list,
-//! calendar and graph screens treat them like any other tracker's tasks.
+//! SQLite cache of Jira issues, in the neutral Issue read-shape so the list
+//! and calendar screens treat them like any other tracker's tasks.
 
 use std::collections::{HashMap, HashSet};
 
@@ -383,6 +383,7 @@ async fn relations_where(
     Ok(rows)
 }
 
+#[cfg(test)]
 pub async fn relations(pool: &SqlitePool) -> Result<Vec<RelationItem>, sqlx::Error> {
     relations_where(pool, None).await
 }
