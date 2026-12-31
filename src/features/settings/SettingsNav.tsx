@@ -45,6 +45,7 @@ const STATUS_HOOKS: Partial<Record<SettingsSection, StatusHook>> = {
 const STATE_TEXT: Record<ConnectionState, string> = {
   connected: "connected",
   unverified: "not verified",
+  rejected: "token rejected",
   not_configured: "not connected",
 };
 

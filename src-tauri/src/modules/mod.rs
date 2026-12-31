@@ -548,7 +548,8 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "get_bitbucket_pr_detail"
         | "get_bitbucket_pr_diff" => Some(ModuleId::Bitbucket),
         "get_gitlab_status"
-        | "set_gitlab_host"
+        | "set_gitlab_connection"
+        | "clear_gitlab_connection"
         | "sync_gitlab_mrs"
         | "list_gitlab_mrs"
         | "set_gitlab_repo_favorite"

@@ -242,8 +242,10 @@ pub async fn remove_module_data_logic(
             })
             .await?;
         }
-        // glab owns the login; only Astryn's cache and chosen host are ours.
+        // The token goes first: the wipe forgets the host, and a token left behind
+        // must never be sent to the default host instead of its own.
         ModuleId::Gitlab => {
+            keychain(&store, |s| s.delete(super::gitlab::GITLAB_TOKEN_ACCOUNT)).await?;
             db::gitlab::wipe_gitlab_cache(pool).await.map_err(db_err)?;
         }
         // The Google account is shared by every Google module, so only this
@@ -900,9 +902,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remove_gitlab_wipes_cache_and_host_and_touches_no_secrets() {
+    async fn remove_gitlab_wipes_cache_host_and_token() {
         let (_d, pool) = pool().await;
         let store = std::sync::Arc::new(FakeSecretStore::default());
+        store
+            .set(
+                crate::commands::gitlab::GITLAB_TOKEN_ACCOUNT,
+                "glpat-secret",
+            )
+            .unwrap();
         store.set("github_token", "x").unwrap();
         db::save_setting(&pool, "gitlab_host", "git.example.com")
             .await
@@ -911,6 +919,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(db::gitlab::load_host(&pool).await.unwrap(), None);
+        assert_eq!(
+            store
+                .get(crate::commands::gitlab::GITLAB_TOKEN_ACCOUNT)
+                .unwrap(),
+            None
+        );
         assert!(store.get("github_token").unwrap().is_some());
     }
 

@@ -77,7 +77,7 @@ fn id_string(v: &Value) -> Option<String> {
 }
 
 /// A full page means there may be more (GitLab paginates by headers, which a
-/// body-only CLI call doesn't see).
+/// body-only call doesn't see).
 fn maybe_more(page: &Value, per_page: usize) -> bool {
     page.as_array().is_some_and(|a| a.len() >= per_page)
 }

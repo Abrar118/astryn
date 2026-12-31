@@ -200,11 +200,11 @@ function PrWorkspace({ host }: { host: CodeHostApi }) {
     clearRequestedPr();
   }, [requestedId, dashboard]);
 
-  if (status?.state === "not_configured") {
+  if (status?.state === "not_configured" || status?.state === "rejected") {
     return (
       <SetupState
         title={host.title}
-        message={host.setupMessage ?? `Link your ${host.name} account to see your pull requests.`}
+        message={status.state === "rejected" ? `${host.name} rejected the saved token. Save a new one in Settings.` : host.setupMessage ?? `Link your ${host.name} account to see your pull requests.`}
         action={`Connect ${host.name}`}
         onAction={() => {
           requestSettingsSection(host.settingsSection);

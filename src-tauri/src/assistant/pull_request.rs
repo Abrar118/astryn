@@ -12,7 +12,8 @@ use super::projects;
 use super::sessions::{self, CommandOutput, CommandRunner, SystemRunner};
 use crate::code_host;
 use crate::db::gitlab as gitlab_db;
-use crate::gitlab::cli::valid_host;
+use crate::gitlab::client::{valid_host, CreateMrError, GitlabClient, NewMergeRequest};
+use crate::gitlab::{percent_encode, project_api_path, GitlabError};
 
 pub const MAX_TITLE_CHARS: usize = 200;
 pub const MAX_BODY_CHARS: usize = 20_000;
@@ -33,8 +34,131 @@ pub const PUSH_ELSEWHERE_MSG: &str =
     "Remote origin pushes to a different address than it fetches from.";
 pub const BAD_HOST_MSG: &str = "Remote origin host must be GitHub or GitLab.";
 pub const BAD_REF_MSG: &str = "Branch or base name is not a valid Git ref.";
+pub const GITLAB_SCOPE_MSG: &str = "GitLab did not allow this. The token needs the api scope.";
 const INVALID_ARGS_MSG: &str = "Invalid arguments.";
 const GIT_MISSING_MSG: &str = "Could not find git. Install it first.";
+
+pub fn gitlab_not_connected_msg(host: &str) -> String {
+    format!("Connect GitLab for {host} in Settings first.")
+}
+
+/// Split `host/group[/sub...]/project` into `(host, repo_path)`.
+fn split_gitlab_repo_spec(repo_spec: &str) -> Result<(&str, &str), String> {
+    let (host, repo_path) = repo_spec
+        .split_once('/')
+        .ok_or_else(|| BAD_REMOTE_MSG.to_string())?;
+    if !valid_host(host) || code_host::parse_project_path(repo_path).is_none() {
+        return Err(BAD_REMOTE_MSG.to_string());
+    }
+    Ok((host, repo_path))
+}
+
+/// API path for finding an already-open GitLab merge request on `branch`.
+pub fn existing_mr_path(repo_path: &str, branch: &str) -> Result<String, String> {
+    let repo =
+        code_host::parse_project_path(repo_path).ok_or_else(|| BAD_REMOTE_MSG.to_string())?;
+    Ok(format!(
+        "{}/merge_requests?state=opened&source_branch={}&per_page=1",
+        project_api_path(&repo),
+        percent_encode(branch)
+    ))
+}
+
+pub struct CreateMrParams<'a> {
+    pub host: &'a str,
+    pub repo_path: &'a str,
+    pub source_branch: &'a str,
+    pub target_branch: &'a str,
+    pub title: &'a str,
+    pub description: &'a str,
+    pub draft: bool,
+}
+
+pub type GitlabFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// Narrow GitLab API access for opening merge requests, fakeable in tests.
+pub trait GitlabMrClient: Send + Sync {
+    /// Connected `(host, token)`, or `None` when GitLab is disabled or has no token.
+    fn connection(&self) -> Option<(&str, &str)>;
+
+    /// Existing open MR URL for `branch`, if any.
+    fn existing_mr<'a>(
+        &'a self,
+        host: &'a str,
+        token: &'a str,
+        repo_path: &'a str,
+        branch: &'a str,
+    ) -> GitlabFuture<'a, Result<Option<String>, GitlabError>>;
+
+    /// Create a merge request and return its `web_url` if GitLab included one.
+    fn create_mr<'a>(
+        &'a self,
+        token: &'a str,
+        params: CreateMrParams<'a>,
+    ) -> GitlabFuture<'a, Result<Option<String>, CreateMrError>>;
+}
+
+pub struct SystemGitlabMrClient {
+    connection: Option<(String, String)>,
+    client: GitlabClient,
+}
+
+impl SystemGitlabMrClient {
+    pub fn new(connection: Option<(String, String)>, client: GitlabClient) -> Self {
+        Self { connection, client }
+    }
+}
+
+impl GitlabMrClient for SystemGitlabMrClient {
+    fn connection(&self) -> Option<(&str, &str)> {
+        self.connection
+            .as_ref()
+            .map(|(host, token)| (host.as_str(), token.as_str()))
+    }
+
+    fn existing_mr<'a>(
+        &'a self,
+        host: &'a str,
+        token: &'a str,
+        repo_path: &'a str,
+        branch: &'a str,
+    ) -> GitlabFuture<'a, Result<Option<String>, GitlabError>> {
+        Box::pin(async move {
+            let path = existing_mr_path(repo_path, branch).map_err(|_| GitlabError::Malformed)?;
+            let val = self.client.get_json(host, token, &path).await?;
+            let items = val.as_array().ok_or(GitlabError::Malformed)?;
+            Ok(items
+                .first()
+                .and_then(|item| item.get("web_url"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .map(scrub_credentials))
+        })
+    }
+
+    fn create_mr<'a>(
+        &'a self,
+        token: &'a str,
+        params: CreateMrParams<'a>,
+    ) -> GitlabFuture<'a, Result<Option<String>, CreateMrError>> {
+        Box::pin(async move {
+            let mr = NewMergeRequest {
+                repo_path: params.repo_path,
+                source_branch: params.source_branch,
+                target_branch: params.target_branch,
+                title: params.title,
+                description: params.description,
+                draft: params.draft,
+            };
+            let url = self
+                .client
+                .create_merge_request(params.host, token, &mr)
+                .await?;
+            Ok(url.map(|u| scrub_credentials(&u)))
+        })
+    }
+}
 
 const PROTECTED_BRANCHES: &[&str] = &["main", "master", "develop", "trunk", "production"];
 
@@ -46,10 +170,10 @@ pub enum HostKind {
 }
 
 impl HostKind {
-    pub fn cli_name(self) -> &'static str {
+    pub fn cli_name(self) -> Option<&'static str> {
         match self {
-            Self::Github => "gh",
-            Self::Gitlab => "glab",
+            Self::Github => Some("gh"),
+            Self::Gitlab => None,
         }
     }
 
@@ -604,105 +728,49 @@ pub fn push_args(head: &str, branch: &str) -> Vec<String> {
     ]
 }
 
-pub fn existing_pr_args(host_kind: HostKind, repo_spec: &str, branch: &str) -> Vec<String> {
-    match host_kind {
-        HostKind::Github => vec![
-            "pr".to_string(),
-            "list".to_string(),
-            "--repo".to_string(),
-            repo_spec.to_string(),
-            "--head".to_string(),
-            branch.to_string(),
-            "--state".to_string(),
-            "open".to_string(),
-            "--json".to_string(),
-            "url".to_string(),
-            "--limit".to_string(),
-            "1".to_string(),
-        ],
-        HostKind::Gitlab => vec![
-            "mr".to_string(),
-            "list".to_string(),
-            "--repo".to_string(),
-            repo_spec.to_string(),
-            "--source-branch".to_string(),
-            branch.to_string(),
-            "--output".to_string(),
-            "json".to_string(),
-            "--per-page".to_string(),
-            "1".to_string(),
-        ],
-    }
+pub fn existing_pr_args(repo_spec: &str, branch: &str) -> Vec<String> {
+    vec![
+        "pr".to_string(),
+        "list".to_string(),
+        "--repo".to_string(),
+        repo_spec.to_string(),
+        "--head".to_string(),
+        branch.to_string(),
+        "--state".to_string(),
+        "open".to_string(),
+        "--json".to_string(),
+        "url".to_string(),
+        "--limit".to_string(),
+        "1".to_string(),
+    ]
 }
 
 pub fn create_pr_args(payload: &PullRequestPayload) -> Vec<String> {
-    match payload.host_kind {
-        HostKind::Github => {
-            let mut args = vec![
-                "pr".to_string(),
-                "create".to_string(),
-                "--repo".to_string(),
-                payload.repo_spec.clone(),
-                "--head".to_string(),
-                payload.branch.clone(),
-                "--base".to_string(),
-                payload.base.clone(),
-                "--title".to_string(),
-                payload.title.clone(),
-                "--body-file".to_string(),
-                "-".to_string(),
-            ];
-            if payload.draft {
-                args.push("--draft".to_string());
-            }
-            args
-        }
-        HostKind::Gitlab => {
-            let mut args = vec![
-                "mr".to_string(),
-                "create".to_string(),
-                "--source-branch".to_string(),
-                payload.branch.clone(),
-                "--target-branch".to_string(),
-                payload.base.clone(),
-                "--title".to_string(),
-                payload.title.clone(),
-                "--description".to_string(),
-                payload.body.clone(),
-                "--yes".to_string(),
-                "--repo".to_string(),
-                payload.repo_spec.clone(),
-            ];
-            if payload.draft {
-                args.push("--draft".to_string());
-            }
-            args
-        }
+    let mut args = vec![
+        "pr".to_string(),
+        "create".to_string(),
+        "--repo".to_string(),
+        payload.repo_spec.clone(),
+        "--head".to_string(),
+        payload.branch.clone(),
+        "--base".to_string(),
+        payload.base.clone(),
+        "--title".to_string(),
+        payload.title.clone(),
+        "--body-file".to_string(),
+        "-".to_string(),
+    ];
+    if payload.draft {
+        args.push("--draft".to_string());
     }
+    args
 }
 
-pub fn parse_existing_pr_url(host_kind: HostKind, stdout: &str) -> Option<String> {
+pub fn parse_existing_pr_url(stdout: &str) -> Option<String> {
     let parsed: Value = serde_json::from_str(stdout.trim()).ok()?;
     let items = parsed.as_array()?;
-    match host_kind {
-        HostKind::Github => {
-            let url = items.first()?.get("url")?.as_str()?.trim();
-            (!url.is_empty()).then(|| scrub_credentials(url))
-        }
-        HostKind::Gitlab => {
-            let item = items.iter().find(|item| match item.get("state") {
-                None | Some(Value::Null) => true,
-                Some(Value::String(s)) => s.eq_ignore_ascii_case("opened"),
-                _ => false,
-            })?;
-            let url = item
-                .get("web_url")
-                .or_else(|| item.get("url"))
-                .and_then(Value::as_str)?
-                .trim();
-            (!url.is_empty()).then(|| scrub_credentials(url))
-        }
-    }
+    let url = items.first()?.get("url")?.as_str()?.trim();
+    (!url.is_empty()).then(|| scrub_credentials(url))
 }
 
 async fn run_git(
@@ -1008,10 +1076,25 @@ pub(crate) async fn run_open_pull_request_with(
     args: &Value,
     git_runner: &dyn CommandRunner,
     cli_runner: &dyn CommandRunner,
+    gitlab: &dyn GitlabMrClient,
     find_bin: impl Fn(&str, &Path) -> Option<PathBuf> + Send + 'static,
     remote_parser: &(dyn Fn(&str) -> Result<ParsedRemote, String> + Sync),
 ) -> Result<String, String> {
     let payload = validate_payload(args)?;
+    // Verify GitLab is enabled, has a token, and matches the target host before
+    // running any git command or pushing anything.
+    let gitlab_target = match payload.host_kind {
+        HostKind::Gitlab => {
+            let (host, repo_path) = split_gitlab_repo_spec(&payload.repo_spec)?;
+            let (connected_host, token) = match gitlab.connection() {
+                Some((h, t)) if h.eq_ignore_ascii_case(host) => (h.to_string(), t.to_string()),
+                _ => return Err(gitlab_not_connected_msg(host)),
+            };
+            Some((connected_host, repo_path, token))
+        }
+        HostKind::Github => None,
+    };
+
     let project = sessions::load_project(pool, payload.project_id)
         .await
         .map_err(|_| "Internal error.".to_string())?
@@ -1021,9 +1104,14 @@ pub(crate) async fn run_open_pull_request_with(
     let (dir, git_bin, cli_bin) = tokio::task::spawn_blocking(move || {
         let checked = projects::check(Path::new(&raw_path))?;
         let git_bin = find_bin("git", &checked).ok_or_else(|| GIT_MISSING_MSG.to_string())?;
-        let cli_bin = find_bin(cli_name, &checked)
-            .ok_or_else(|| format!("Could not find {cli_name}. Install it first."))?;
-        Ok::<(PathBuf, PathBuf, PathBuf), String>((checked, git_bin, cli_bin))
+        let cli_bin = match cli_name {
+            Some(name) => Some(
+                find_bin(name, &checked)
+                    .ok_or_else(|| format!("Could not find {name}. Install it first."))?,
+            ),
+            None => None,
+        };
+        Ok::<(PathBuf, PathBuf, Option<PathBuf>), String>((checked, git_bin, cli_bin))
     })
     .await
     .map_err(|_| "Internal error.".to_string())??;
@@ -1062,28 +1150,45 @@ pub(crate) async fn run_open_pull_request_with(
         .map_err(|_| BRANCH_CHANGED_MSG.to_string())?;
 
     // Check for an already-open PR/MR before pushing.
-    let list_args = existing_pr_args(payload.host_kind, &payload.repo_spec, &payload.branch);
-    let list_out = cli_runner
-        .run(&cli_bin, &list_args, &dir, None, COMMAND_TIMEOUT)
-        .await
-        .map_err(|e| {
-            format!(
+    if let Some((ref connected_host, repo_path, ref token)) = gitlab_target {
+        match gitlab
+            .existing_mr(connected_host, token, repo_path, &payload.branch)
+            .await
+        {
+            Ok(Some(existing_url)) => {
+                return Ok(format!(
+                    "Merge request already open: {}",
+                    scrub_credentials(&existing_url)
+                ));
+            }
+            Ok(None) => {}
+            Err(e) => {
+                return Err(format!("Could not check existing merge requests: {e}"));
+            }
+        }
+    } else {
+        let gh_bin = cli_bin
+            .as_deref()
+            .ok_or_else(|| "Could not find gh. Install it first.".to_string())?;
+        let list_args = existing_pr_args(&payload.repo_spec, &payload.branch);
+        let list_out = cli_runner
+            .run(gh_bin, &list_args, &dir, None, COMMAND_TIMEOUT)
+            .await
+            .map_err(|e| {
+                format!(
+                    "Could not check existing pull requests: {}",
+                    scrub_credentials(&e)
+                )
+            })?;
+        if !list_out.success() {
+            return Err(format!(
                 "Could not check existing pull requests: {}",
-                scrub_credentials(&e)
-            )
-        })?;
-    if !list_out.success() {
-        return Err(format!(
-            "Could not check existing pull requests: {}",
-            short_reason(&list_out.stderr, &list_out.stdout)
-        ));
-    }
-    if let Some(existing_url) = parse_existing_pr_url(payload.host_kind, &list_out.stdout) {
-        let label = match payload.host_kind {
-            HostKind::Github => "Pull request already open",
-            HostKind::Gitlab => "Merge request already open",
-        };
-        return Ok(format!("{label}: {existing_url}"));
+                short_reason(&list_out.stderr, &list_out.stdout)
+            ));
+        }
+        if let Some(existing_url) = parse_existing_pr_url(&list_out.stdout) {
+            return Ok(format!("Pull request already open: {existing_url}"));
+        }
     }
 
     // Push exact HEAD commit to refs/heads/<branch>. Never force, tags, delete, or --no-verify.
@@ -1100,40 +1205,80 @@ pub(crate) async fn run_open_pull_request_with(
     }
 
     // Open PR/MR using only values from the approved payload.
-    let create_argv = create_pr_args(&payload);
-    let stdin_body = match payload.host_kind {
-        HostKind::Github => Some(payload.body.as_str()),
-        HostKind::Gitlab => None,
-    };
-    let create_res = cli_runner
-        .run(&cli_bin, &create_argv, &dir, stdin_body, COMMAND_TIMEOUT)
-        .await;
-    match create_res {
-        Ok(out) if out.success() => {
-            if let Some(url) = extract_url(&out.stdout, &out.stderr) {
-                Ok(format!("Pushed {} and opened {url}", payload.branch))
-            } else {
-                Ok(format!(
-                    "Pushed {} and opened the {}.",
-                    payload.branch,
-                    payload.host_kind.request_noun()
-                ))
-            }
+    if let Some((ref connected_host, repo_path, ref token)) = gitlab_target {
+        let params = CreateMrParams {
+            host: connected_host,
+            repo_path,
+            source_branch: &payload.branch,
+            target_branch: &payload.base,
+            title: &payload.title,
+            description: &payload.body,
+            draft: payload.draft,
+        };
+        match gitlab.create_mr(token, params).await {
+            Ok(Some(url)) => Ok(format!(
+                "Pushed {} and opened {}",
+                payload.branch,
+                scrub_credentials(&url)
+            )),
+            Ok(None) => Ok(format!(
+                "Pushed {} and opened the merge request.",
+                payload.branch
+            )),
+            Err(CreateMrError::Forbidden) => Err(format!(
+                "Pushed {}, but opening the merge request failed: {GITLAB_SCOPE_MSG}",
+                payload.branch
+            )),
+            Err(CreateMrError::Other(e)) => Err(format!(
+                "Pushed {}, but opening the merge request failed: {e}",
+                payload.branch
+            )),
         }
-        Ok(out) => Err(format!(
-            "Pushed {}, but opening the pull request failed: {}",
-            payload.branch,
-            short_reason(&out.stderr, &out.stdout)
-        )),
-        Err(e) => Err(format!(
-            "Pushed {}, but opening the pull request failed: {}",
-            payload.branch,
-            single_line(&scrub_credentials(&e), MAX_SHORT_REASON_CHARS)
-        )),
+    } else {
+        let gh_bin = cli_bin
+            .as_deref()
+            .ok_or_else(|| "Could not find gh. Install it first.".to_string())?;
+        let create_argv = create_pr_args(&payload);
+        let create_res = cli_runner
+            .run(
+                gh_bin,
+                &create_argv,
+                &dir,
+                Some(payload.body.as_str()),
+                COMMAND_TIMEOUT,
+            )
+            .await;
+        match create_res {
+            Ok(out) if out.success() => {
+                if let Some(url) = extract_url(&out.stdout, &out.stderr) {
+                    Ok(format!("Pushed {} and opened {url}", payload.branch))
+                } else {
+                    Ok(format!(
+                        "Pushed {} and opened the {}.",
+                        payload.branch,
+                        payload.host_kind.request_noun()
+                    ))
+                }
+            }
+            Ok(out) => Err(format!(
+                "Pushed {}, but opening the pull request failed: {}",
+                payload.branch,
+                short_reason(&out.stderr, &out.stdout)
+            )),
+            Err(e) => Err(format!(
+                "Pushed {}, but opening the pull request failed: {}",
+                payload.branch,
+                single_line(&scrub_credentials(&e), MAX_SHORT_REASON_CHARS)
+            )),
+        }
     }
 }
 
-pub async fn run_open_pull_request(pool: &SqlitePool, args: &Value) -> Result<String, String> {
+pub async fn run_open_pull_request(
+    pool: &SqlitePool,
+    args: &Value,
+    gitlab: &dyn GitlabMrClient,
+) -> Result<String, String> {
     let configured_gitlab_host = gitlab_db::load_host(pool)
         .await
         .map_err(|_| "Internal error.".to_string())?;
@@ -1143,6 +1288,7 @@ pub async fn run_open_pull_request(pool: &SqlitePool, args: &Value) -> Result<St
         args,
         &runner,
         &runner,
+        gitlab,
         sessions::find_binary,
         &|raw| parse_remote_url(raw, configured_gitlab_host.as_deref()),
     )
@@ -1371,6 +1517,90 @@ mod tests {
         Some(real_git())
     }
 
+    struct FakeGitlabMrClient {
+        conn: Option<(String, String)>,
+        existing: Mutex<Option<Result<Option<String>, GitlabError>>>,
+        create: Mutex<Option<Result<Option<String>, CreateMrError>>>,
+        existing_calls: Mutex<Vec<(String, String, String)>>,
+        create_calls: Mutex<Vec<(String, String, String, String, String, bool)>>,
+    }
+
+    impl FakeGitlabMrClient {
+        fn disconnected() -> Self {
+            Self {
+                conn: None,
+                existing: Mutex::new(None),
+                create: Mutex::new(None),
+                existing_calls: Mutex::new(Vec::new()),
+                create_calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn connected(
+            host: &str,
+            token: &str,
+            existing: Result<Option<String>, GitlabError>,
+            create: Option<Result<Option<String>, CreateMrError>>,
+        ) -> Self {
+            Self {
+                conn: Some((host.to_string(), token.to_string())),
+                existing: Mutex::new(Some(existing)),
+                create: Mutex::new(create),
+                existing_calls: Mutex::new(Vec::new()),
+                create_calls: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl GitlabMrClient for FakeGitlabMrClient {
+        fn connection(&self) -> Option<(&str, &str)> {
+            self.conn.as_ref().map(|(h, t)| (h.as_str(), t.as_str()))
+        }
+
+        fn existing_mr<'a>(
+            &'a self,
+            host: &'a str,
+            _token: &'a str,
+            repo_path: &'a str,
+            branch: &'a str,
+        ) -> GitlabFuture<'a, Result<Option<String>, GitlabError>> {
+            self.existing_calls.lock().unwrap().push((
+                host.to_string(),
+                repo_path.to_string(),
+                branch.to_string(),
+            ));
+            let resp = self
+                .existing
+                .lock()
+                .unwrap()
+                .take()
+                .expect("unexpected existing_mr call");
+            Box::pin(async move { resp })
+        }
+
+        fn create_mr<'a>(
+            &'a self,
+            _token: &'a str,
+            params: CreateMrParams<'a>,
+        ) -> GitlabFuture<'a, Result<Option<String>, CreateMrError>> {
+            self.create_calls.lock().unwrap().push((
+                params.host.to_string(),
+                params.repo_path.to_string(),
+                params.source_branch.to_string(),
+                params.target_branch.to_string(),
+                params.title.to_string(),
+                params.draft,
+            ));
+            let resp = self
+                .create
+                .lock()
+                .unwrap()
+                .take()
+                .expect("unexpected create_mr call");
+            Box::pin(async move { resp })
+        }
+    }
+
     fn fake_bin(name: &str, _dir: &Path) -> Option<PathBuf> {
         match name {
             "git" => Some(real_git()),
@@ -1378,11 +1608,6 @@ mod tests {
                 r"C:\Program Files\GitHub CLI\gh.exe"
             } else {
                 "/usr/local/bin/gh"
-            })),
-            "glab" => Some(PathBuf::from(if cfg!(windows) {
-                r"C:\Program Files (x86)\glab\glab.exe"
-            } else {
-                "/usr/local/bin/glab"
             })),
             _ => None,
         }
@@ -1718,9 +1943,18 @@ mod tests {
         // Advance HEAD after proposal.
         commit_file(&repo.work, "b.txt", "two\n", "extra change");
         let cli = FakeCliRunner::new(vec![]);
-        let err = run_open_pull_request_with(&pool, &payload_val, &runner, &cli, fake_bin, &remote)
-            .await
-            .unwrap_err();
+        let gitlab = FakeGitlabMrClient::disconnected();
+        let err = run_open_pull_request_with(
+            &pool,
+            &payload_val,
+            &runner,
+            &cli,
+            &gitlab,
+            fake_bin,
+            &remote,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err, BRANCH_CHANGED_MSG);
         assert!(cli.calls.lock().unwrap().is_empty());
 
@@ -1760,10 +1994,12 @@ mod tests {
         let other_url = other.to_str().unwrap();
         git_sync(&repo.work, &["config", "remote.origin.pushurl", other_url]);
         let cli = FakeCliRunner::new(vec![]);
+        let gitlab = FakeGitlabMrClient::disconnected();
         let value = serde_json::to_value(&payload).unwrap();
-        let err = run_open_pull_request_with(&pool, &value, &runner, &cli, fake_bin, &remote)
-            .await
-            .unwrap_err();
+        let err =
+            run_open_pull_request_with(&pool, &value, &runner, &cli, &gitlab, fake_bin, &remote)
+                .await
+                .unwrap_err();
         assert_eq!(err, BRANCH_CHANGED_MSG);
         let err = prepare_payload_with(&pool, &args, &runner, test_find_git, &remote)
             .await
@@ -1813,9 +2049,18 @@ mod tests {
         let cli = FakeCliRunner::new(vec![ok_out(
             r#"[{"url":"https://github.com/acme/app/pull/77"}]"#,
         )]);
-        let msg = run_open_pull_request_with(&pool, &payload_val, &runner, &cli, fake_bin, &remote)
-            .await
-            .unwrap();
+        let gitlab = FakeGitlabMrClient::disconnected();
+        let msg = run_open_pull_request_with(
+            &pool,
+            &payload_val,
+            &runner,
+            &cli,
+            &gitlab,
+            fake_bin,
+            &remote,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             msg,
             "Pull request already open: https://github.com/acme/app/pull/77"
@@ -1877,9 +2122,18 @@ mod tests {
             ok_out("[]"),
             ok_out("https://github.com/acme/app/pull/99\n"),
         ]);
-        let msg = run_open_pull_request_with(&pool, &payload_val, &runner, &cli, fake_bin, &remote)
-            .await
-            .unwrap();
+        let gitlab = FakeGitlabMrClient::disconnected();
+        let msg = run_open_pull_request_with(
+            &pool,
+            &payload_val,
+            &runner,
+            &cli,
+            &gitlab,
+            fake_bin,
+            &remote,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             msg,
             "Pushed feat/gh and opened https://github.com/acme/app/pull/99"
@@ -1914,7 +2168,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pushes_exact_head_and_passes_exact_glab_args() {
+    async fn pushes_exact_head_and_opens_gitlab_mr_via_api() {
         let (_d, pool) = temp_pool().await;
         let repo = setup_repo("main", "feat/gl");
         let proj = projects::add(&pool, repo.work.to_str().unwrap(), "2026-12-30T09:00:00Z")
@@ -1924,13 +2178,14 @@ mod tests {
 
         let runner = SystemRunner;
         let remote = local_gitlab_remote(&repo.bare);
-        let body = "MR description";
+        let secret = "glpat-super-secret-token";
         let payload = prepare_payload_with(
             &pool,
             &json!({
                 "projectId": proj.id,
                 "title": "Add MR",
-                "body": body,
+                "body": "MR description",
+                "draft": true,
             }),
             &runner,
             test_find_git,
@@ -1939,57 +2194,153 @@ mod tests {
         .await
         .unwrap();
         let payload_val = serde_json::to_value(&payload).unwrap();
+        assert!(!payload_val.to_string().contains(secret));
 
-        let cli = FakeCliRunner::new(vec![
-            ok_out("[]"),
-            ok_out("https://gitlab.com/acme/platform/app/-/merge_requests/12\n"),
-        ]);
-        let msg = run_open_pull_request_with(&pool, &payload_val, &runner, &cli, fake_bin, &remote)
-            .await
-            .unwrap();
+        let cli = FakeCliRunner::new(vec![]);
+        let gitlab = FakeGitlabMrClient::connected(
+            "GITLAB.COM",
+            secret,
+            Ok(None),
+            Some(Ok(Some(
+                "https://gitlab.com/acme/platform/app/-/merge_requests/12".to_string(),
+            ))),
+        );
+        let msg = run_open_pull_request_with(
+            &pool,
+            &payload_val,
+            &runner,
+            &cli,
+            &gitlab,
+            fake_bin,
+            &remote,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             msg,
             "Pushed feat/gl and opened https://gitlab.com/acme/platform/app/-/merge_requests/12"
         );
+        assert!(!msg.contains(secret));
+        assert!(cli.calls.lock().unwrap().is_empty());
 
         let bare_sha = git_sync(&repo.bare, &["rev-parse", "refs/heads/feat/gl"]);
         assert_eq!(bare_sha, sha);
 
-        let calls = cli.calls.lock().unwrap();
-        assert_eq!(calls.len(), 2);
-        assert_eq!(
-            calls[0].args,
-            vec![
-                "mr",
-                "list",
-                "--repo",
-                "gitlab.com/acme/platform/app",
-                "--source-branch",
-                "feat/gl",
-                "--output",
-                "json",
-                "--per-page",
-                "1",
-            ]
+        let create_calls = gitlab.create_calls.lock().unwrap();
+        assert_eq!(create_calls.len(), 1);
+        assert_eq!(create_calls[0].1, "acme/platform/app");
+        assert_eq!(create_calls[0].2, "feat/gl");
+        assert_eq!(create_calls[0].3, "main");
+        assert_eq!(create_calls[0].4, "Add MR");
+        assert!(create_calls[0].5);
+    }
+
+    #[tokio::test]
+    async fn gitlab_existing_mr_wrong_host_disconnected_and_403_behave_safely() {
+        let (_d, pool) = temp_pool().await;
+        let repo = setup_repo("main", "feat/gl-safe");
+        let proj = projects::add(&pool, repo.work.to_str().unwrap(), "2026-12-30T09:00:00Z")
+            .await
+            .unwrap();
+        commit_file(&repo.work, "a.txt", "one\n", "gitlab commit");
+
+        let runner = SystemRunner;
+        let remote = local_gitlab_remote(&repo.bare);
+        let secret = "glpat-never-leak";
+        let payload = prepare_payload_with(
+            &pool,
+            &json!({
+                "projectId": proj.id,
+                "title": "Add MR",
+                "body": "desc",
+            }),
+            &runner,
+            test_find_git,
+            &remote,
+        )
+        .await
+        .unwrap();
+        let payload_val = serde_json::to_value(&payload).unwrap();
+        let cli = FakeCliRunner::new(vec![]);
+
+        // 1. Disconnected / module off stops before pushing or calling GitLab.
+        let off = FakeGitlabMrClient::disconnected();
+        let err =
+            run_open_pull_request_with(&pool, &payload_val, &runner, &cli, &off, fake_bin, &remote)
+                .await
+                .unwrap_err();
+        assert_eq!(err, "Connect GitLab for gitlab.com in Settings first.");
+        assert!(off.existing_calls.lock().unwrap().is_empty());
+        assert!(!git_sync(&repo.bare, &["show-ref"]).contains("feat/gl-safe"));
+
+        // 2. Wrong connected host stops before pushing or calling GitLab.
+        let wrong = FakeGitlabMrClient::connected("git.other.example", secret, Ok(None), None);
+        let err = run_open_pull_request_with(
+            &pool,
+            &payload_val,
+            &runner,
+            &cli,
+            &wrong,
+            fake_bin,
+            &remote,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "Connect GitLab for gitlab.com in Settings first.");
+        assert!(!err.contains(secret));
+        assert!(wrong.existing_calls.lock().unwrap().is_empty());
+        assert!(!git_sync(&repo.bare, &["show-ref"]).contains("feat/gl-safe"));
+
+        // 3. Existing open MR is returned without pushing.
+        let existing = FakeGitlabMrClient::connected(
+            "gitlab.com",
+            secret,
+            Ok(Some(
+                "https://gitlab.com/acme/platform/app/-/merge_requests/7".to_string(),
+            )),
+            None,
         );
-        assert_eq!(calls[1].stdin, None);
+        let msg = run_open_pull_request_with(
+            &pool,
+            &payload_val,
+            &runner,
+            &cli,
+            &existing,
+            fake_bin,
+            &remote,
+        )
+        .await
+        .unwrap();
         assert_eq!(
-            calls[1].args,
-            vec![
-                "mr",
-                "create",
-                "--source-branch",
-                "feat/gl",
-                "--target-branch",
-                "main",
-                "--title",
-                "Add MR",
-                "--description",
-                "MR description",
-                "--yes",
-                "--repo",
-                "gitlab.com/acme/platform/app",
-            ]
+            msg,
+            "Merge request already open: https://gitlab.com/acme/platform/app/-/merge_requests/7"
+        );
+        assert!(!msg.contains(secret));
+        assert!(!git_sync(&repo.bare, &["show-ref"]).contains("feat/gl-safe"));
+
+        // 4. 403 on create gives the api scope message and never leaks the token.
+        let forbidden = FakeGitlabMrClient::connected(
+            "gitlab.com",
+            secret,
+            Ok(None),
+            Some(Err(CreateMrError::Forbidden)),
+        );
+        let err = run_open_pull_request_with(
+            &pool,
+            &payload_val,
+            &runner,
+            &cli,
+            &forbidden,
+            fake_bin,
+            &remote,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains(GITLAB_SCOPE_MSG), "{err}");
+        assert!(!err.contains(secret));
+        assert_eq!(
+            existing_mr_path("acme/platform/app", "feat/gl-safe").unwrap(),
+            "projects/acme%2Fplatform%2Fapp/merge_requests?state=opened&source_branch=feat%2Fgl-safe&per_page=1"
         );
     }
 
@@ -2026,9 +2377,18 @@ mod tests {
                 "HTTP 403 for https://alice:supersecret@github.com/acme/app.git",
             ),
         ]);
-        let err = run_open_pull_request_with(&pool, &payload_val, &runner, &cli, fake_bin, &remote)
-            .await
-            .unwrap_err();
+        let gitlab = FakeGitlabMrClient::disconnected();
+        let err = run_open_pull_request_with(
+            &pool,
+            &payload_val,
+            &runner,
+            &cli,
+            &gitlab,
+            fake_bin,
+            &remote,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(
             err,
             "Pushed feat/half, but opening the pull request failed: HTTP 403 for https://github.com/acme/app.git"
@@ -2071,19 +2431,13 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn resolves_gh_and_glab_from_standard_windows_dirs() {
+    fn resolves_gh_from_standard_windows_dirs() {
         use std::ffi::OsString;
         let gh_dirs = sessions::extra_binary_dirs("gh", |k| match k {
             "ProgramFiles" => Some(OsString::from(r"C:\Program Files")),
             _ => None,
         });
         assert!(gh_dirs.contains(&PathBuf::from(r"C:\Program Files\GitHub CLI")));
-
-        let glab_dirs = sessions::extra_binary_dirs("glab", |k| match k {
-            "ProgramFiles(x86)" => Some(OsString::from(r"C:\Program Files (x86)")),
-            _ => None,
-        });
-        assert!(glab_dirs.contains(&PathBuf::from(r"C:\Program Files (x86)\glab")));
     }
 
     #[tokio::test]
@@ -2123,7 +2477,8 @@ mod tests {
 
         let row = store::get_approval(&pool, id).await.unwrap().unwrap();
         let cli = FakeCliRunner::new(vec![]);
-        let (runner, remote, cli_ref) = (&runner, &remote, &cli);
+        let gitlab = FakeGitlabMrClient::disconnected();
+        let (runner, remote, cli_ref, gitlab_ref) = (&runner, &remote, &cli, &gitlab);
         let err = approvals::approve_inner(
             &pool,
             id,
@@ -2133,7 +2488,10 @@ mod tests {
             |_, v| {
                 let p = pool.clone();
                 async move {
-                    run_open_pull_request_with(&p, &v, runner, cli_ref, fake_bin, remote).await
+                    run_open_pull_request_with(
+                        &p, &v, runner, cli_ref, gitlab_ref, fake_bin, remote,
+                    )
+                    .await
                 }
             },
         )

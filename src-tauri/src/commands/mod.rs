@@ -204,10 +204,10 @@ pub enum CmdError {
     BitbucketNotConfigured,
     #[error("Bitbucket rejected the request.")]
     BitbucketApi,
-    #[error("The glab CLI isn't installed. Install it (brew install glab) and try again.")]
-    GlabNotInstalled,
-    #[error("glab isn't logged in. Run `glab auth login`.")]
-    GlabNotLoggedIn,
+    #[error("Connect GitLab in Settings first.")]
+    GitlabNotConfigured,
+    #[error("GitLab rejected the token. Save a new one in Settings.")]
+    GitlabRejected,
     #[error("GitLab rejected the request.")]
     GitlabApi,
     #[error("Google isn't connected. Add your OAuth client and sign in.")]
@@ -1523,7 +1523,7 @@ pub(crate) async fn test_state(
     use crate::bitbucket::{BitbucketClient, BitbucketState};
     use crate::clickup::ClickUpClient;
     use crate::github::GitHubClient;
-    use crate::gitlab::{GitlabState, GlabCli};
+    use crate::gitlab::{GitlabClient, GitlabState};
     use crate::google::client::GoogleApi;
     use crate::google::GoogleState;
     use crate::jira::{JiraClient, JiraState, KeychainTokenProvider};
@@ -1583,7 +1583,7 @@ pub(crate) async fn test_state(
             Arc::new(crate::bitbucket::fake::FakeBitbucketCreds(None)),
             BitbucketClient::new().unwrap(),
         ),
-        gitlab: GitlabState::new(GlabCli::system()),
+        gitlab: GitlabState::new(GitlabClient::new().unwrap()),
         google: GoogleState::new(
             crate::google::fake::creds(),
             GoogleApi::new().unwrap(),

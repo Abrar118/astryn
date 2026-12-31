@@ -6,10 +6,10 @@ import type {
   useGithubPrDiff,
   useGithubPrs,
   useGithubRepositories,
-  useGithubStatus,
   useGithubSync,
   useSetGithubRepoFavorite,
 } from "@/lib/queries";
+import type { GitHubStatus } from "@/lib/commands";
 import type { SettingsSection } from "@/features/settings/settingsSection";
 import type { PrimaryPrScope } from "./prScopes";
 import { GITHUB_HOST } from "./githubHost";
@@ -37,7 +37,8 @@ export type CodeHostApi = {
   diffUrl: (pullRequestUrl: string) => string;
   /** Per-scope empty-state overrides. */
   emptyCopy?: Partial<Record<PrimaryPrScope, string>>;
-  useStatus: typeof useGithubStatus;
+  /** `rejected`: the saved token no longer works (GitLab reports it). */
+  useStatus: () => { data?: GitHubStatus | { state: "rejected" } };
   usePrs: typeof useGithubPrs;
   useSync: typeof useGithubSync;
   useSetFavorite: typeof useSetGithubRepoFavorite;
