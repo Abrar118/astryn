@@ -1,5 +1,6 @@
 import { statusHue } from "@/lib/statusHue";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { ChevronRight, X } from "lucide-react";
 import { dueLabel } from "@/features/issues/IssueRow";
@@ -14,7 +15,8 @@ import {
   useSlackCatchup,
   useSlackStatus,
 } from "@/lib/queries";
-import { openWhatsappAccount, errorText, type IssueListItem } from "@/lib/commands";
+import { labelAttention, openWhatsappAccount, errorText, type IssueListItem } from "@/lib/commands";
+import { ASSISTANT_KEYS, useAssistantStatus, useAttention, useBrief } from "@/lib/assistantQueries";
 import { useGitlabMrs, useGitlabStatus } from "@/lib/gitlabQueries";
 import { useGoogleChatCatchup, useGoogleEvents, useGoogleReady } from "@/lib/googleQueries";
 import { useWhatsappAccounts } from "@/lib/whatsappQueries";
@@ -31,6 +33,8 @@ import { cn } from "@/lib/utils";
 import { setInboxSource } from "@/features/inbox/inboxSource";
 import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
 import { addDays, dhakaToday } from "@/lib/dates";
+import { formatDhakaTime, fromAssistant } from "./assistantItems";
+import { BriefPanel } from "./BriefPanel";
 import {
   attentionItems,
   dashboardMetrics,
@@ -245,11 +249,13 @@ function Readouts({ readouts }: { readouts: Readout[] }) {
 const SOURCE_LABEL: Record<AttentionItem["source"], string> = {
   task: "task",
   github: "github",
+  gitlab: "gitlab",
+  bitbucket: "bitbucket",
   slack: "slack",
   inbox: "inbox",
-  gitlab: "gitlab",
   chat: "chat",
   meeting: "meeting",
+  mail: "mail",
   whatsapp: "whatsapp",
 };
 
@@ -282,16 +288,18 @@ function AttentionRow({
   onFocus,
   onOpen,
   onDismiss,
+  onLabel,
 }: {
   item: AttentionItem;
   active: boolean;
   rowRef: (el: HTMLButtonElement | null) => void;
   onFocus: () => void;
   onOpen: () => void;
-  onDismiss: () => void;
+  onDismiss?: () => void;
+  onLabel?: (itemKey: string, urgent: boolean) => void;
 }) {
   return (
-    <li className="group relative">
+    <li className="group relative" data-labels={item.assistantKey && onLabel ? "" : undefined}>
       <button
         ref={rowRef}
         type="button"
@@ -299,13 +307,22 @@ function AttentionRow({
         onFocus={onFocus}
         onClick={onOpen}
         aria-label={item.source === "task" ? `Open ${item.context}` : `Open ${item.source} ${item.context}`}
-        aria-keyshortcuts="x"
+        aria-keyshortcuts={[onDismiss && "x", item.assistantKey && "u n"].filter(Boolean).join(" ") || undefined}
         className="dash-control dash-queue-row"
       >
         <IndicatorLamp tone={TONE_LAMP[item.tone]} />
         <span className="dash-queue-source text-[12px] text-muted-foreground">{SOURCE_LABEL[item.source]}</span>
         <span className="truncate font-mono text-[12px] text-muted-foreground">{item.context}</span>
-        <span className="truncate text-[14px] font-medium text-foreground">{item.title}</span>
+        {item.reason ? (
+          <span className="min-w-0">
+            <span className="block truncate text-[14px] font-medium text-foreground">{item.title}</span>
+            <span className="block truncate text-[12px] text-muted-foreground">
+              {item.reason}{item.action ? ` · ${item.action}` : ""}
+            </span>
+          </span>
+        ) : (
+          <span className="truncate text-[14px] font-medium text-foreground">{item.title}</span>
+        )}
         <span className={cn(
           "dash-queue-detail text-right text-[12px]",
           item.tone === "danger" ? "text-destructive" : "text-muted-foreground",
@@ -314,38 +331,87 @@ function AttentionRow({
           {item.detail}
         </span>
       </button>
-      {/* Pointer only: the keyboard dismisses the focused row with x. */}
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-label={`Dismiss ${item.context}`}
-        title="Dismiss until it changes (x)"
-        onClick={onDismiss}
-        className="dash-control dash-queue-dismiss opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
-      >
-        <X className="size-3.5" />
-      </button>
+      <div className="absolute top-1/2 right-[10px] flex -translate-y-1/2 items-center gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+        {item.assistantKey && onLabel && (
+          <>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-pressed={item.labelled === true}
+              onClick={(event) => {
+                event.stopPropagation();
+                onLabel(item.assistantKey!, true);
+              }}
+              className={cn(
+                "dash-control rounded-md border border-border bg-card px-2 py-1 text-[12px] leading-none transition-colors hover:bg-accent hover:text-foreground",
+                item.labelled === true ? "font-medium text-foreground" : "text-muted-foreground",
+              )}
+            >
+              Urgent
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-pressed={item.labelled === false}
+              onClick={(event) => {
+                event.stopPropagation();
+                onLabel(item.assistantKey!, false);
+              }}
+              className={cn(
+                "dash-control rounded-md border border-border bg-card px-2 py-1 text-[12px] leading-none transition-colors hover:bg-accent hover:text-foreground",
+                item.labelled === false ? "font-medium text-foreground" : "text-muted-foreground",
+              )}
+            >
+              Not urgent
+            </button>
+          </>
+        )}
+        {/* Pointer only: the keyboard dismisses the focused row with x. */}
+        {onDismiss && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={`Dismiss ${item.context}`}
+            title="Dismiss until it changes (x)"
+            onClick={onDismiss}
+            className="dash-control flex size-7 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </button>
+        )}
+      </div>
     </li>
   );
 }
 
 function AttentionQueue({
   items: all,
+  ignored = [],
   onOpen,
+  onLabel,
+  orderLabel,
+  assistantError,
   loading,
   partial,
 }: {
   items: AttentionItem[];
+  ignored?: AttentionItem[];
   onOpen: (item: AttentionItem) => void;
+  onLabel?: (itemKey: string, urgent: boolean) => void;
+  orderLabel?: string | null;
+  assistantError?: boolean;
   loading: boolean;
   partial: boolean;
 }) {
   const headingId = useId();
   const hintId = useId();
   const [cursor, setCursor] = useState(0);
+  const [ignoredCursor, setIgnoredCursor] = useState(0);
   const [showAll, setShowAll] = useState(false);
   const [showDismissed, setShowDismissed] = useState(false);
+  const [showIgnored, setShowIgnored] = useState(false);
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const ignoredRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const versioned = all.map((item) => ({ item, key: item.key, version: itemVersion(item) }));
   const needs = useNeedsMemory(versioned);
 
@@ -355,6 +421,8 @@ function AttentionQueue({
   const ordered = [...fresh, ...waiting.filter((v) => !isNew(needs.memory, v))];
   const rows = showAll ? ordered : ordered.slice(0, QUEUE_ROWS);
   const active = Math.min(cursor, Math.max(0, rows.length - 1));
+  const activeIgnored = Math.min(ignoredCursor, Math.max(0, ignored.length - 1));
+  const hasAssistantRows = rows.some((row) => Boolean(row.item.assistantKey));
 
   const move = (next: number) => {
     const target = Math.max(0, Math.min(rows.length - 1, next));
@@ -379,12 +447,40 @@ function AttentionQueue({
       setRefocus(true);
       return;
     }
+    if ((event.key === "u" || event.key === "n") && focused?.item.assistantKey && onLabel) {
+      event.preventDefault();
+      onLabel(focused.item.assistantKey, event.key === "u");
+      return;
+    }
     const keys: Record<string, number> = {
       j: active + 1, ArrowDown: active + 1, k: active - 1, ArrowUp: active - 1, Home: 0, End: rows.length - 1,
     };
     if (!(event.key in keys)) return;
     event.preventDefault();
     move(keys[event.key]);
+  };
+
+  const onIgnoredKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const focused = ignored[ignoredRefs.current.indexOf(event.target as HTMLButtonElement)];
+    if ((event.key === "u" || event.key === "n") && focused?.assistantKey && onLabel) {
+      event.preventDefault();
+      onLabel(focused.assistantKey, event.key === "u");
+      return;
+    }
+    const keys: Record<string, number> = {
+      j: activeIgnored + 1,
+      ArrowDown: activeIgnored + 1,
+      k: activeIgnored - 1,
+      ArrowUp: activeIgnored - 1,
+      Home: 0,
+      End: ignored.length - 1,
+    };
+    if (!(event.key in keys)) return;
+    event.preventDefault();
+    const target = Math.max(0, Math.min(ignored.length - 1, keys[event.key]));
+    setIgnoredCursor(target);
+    ignoredRefs.current[target]?.focus();
   };
 
   const list = (label: string, from: number, to: number) => (
@@ -400,6 +496,7 @@ function AttentionQueue({
             onFocus={() => setCursor(index)}
             onOpen={() => onOpen(row.item)}
             onDismiss={() => needs.dismiss(row)}
+            onLabel={onLabel}
           />
         );
       })}
@@ -415,14 +512,24 @@ function AttentionQueue({
           id={headingId}
           aside={rows.length > 0 ? (
             <span id={hintId} className="text-[12px] text-muted-foreground">
-              j / k to move · enter to open · x to dismiss
+              {hasAssistantRows
+                ? "j / k to move · enter to open · x to dismiss · u / n to label"
+                : "j / k to move · enter to open · x to dismiss"}
             </span>
           ) : undefined}
         >
           Needs you{waiting.length > 0 && (
             <span className="ml-2 font-normal tabular-nums text-muted-foreground">{waiting.length}</span>
           )}
+          {orderLabel && (
+            <span className="ml-2 text-[12px] font-normal text-muted-foreground">{orderLabel}</span>
+          )}
         </SectionTitle>
+        {assistantError && (
+          <p className="mt-1 text-[12px] text-muted-foreground">
+            The assistant&apos;s order isn&apos;t available. Showing the usual order.
+          </p>
+        )}
       </div>
       {rows.length === 0 ? (
         loading ? (
@@ -454,11 +561,16 @@ function AttentionQueue({
           {freshRows < rows.length && list("Needs you", freshRows, rows.length)}
         </div>
       )}
-      {(ordered.length > QUEUE_ROWS || dismissed.length > 0) && (
+      {(ordered.length > QUEUE_ROWS || dismissed.length > 0 || ignored.length > 0) && (
         <div className="flex items-center gap-4 border-t border-border px-4 py-2 text-[12px]">
           {ordered.length > QUEUE_ROWS && (
             <button type="button" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)} className={QUEUE_LINK}>
               {showAll ? "Show fewer" : `Show all ${ordered.length}`}
+            </button>
+          )}
+          {ignored.length > 0 && (
+            <button type="button" aria-expanded={showIgnored} onClick={() => setShowIgnored((v) => !v)} className={QUEUE_LINK}>
+              {ignored.length} the assistant would skip
             </button>
           )}
           {dismissed.length > 0 && (
@@ -466,6 +578,23 @@ function AttentionQueue({
               {dismissed.length} dismissed
             </button>
           )}
+        </div>
+      )}
+      {showIgnored && ignored.length > 0 && (
+        <div onKeyDown={onIgnoredKeyDown}>
+          <ul aria-label="Skipped by the assistant" className="dash-queue border-t border-border">
+            {ignored.map((item, index) => (
+              <AttentionRow
+                key={item.key}
+                item={item}
+                active={index === activeIgnored}
+                rowRef={(el) => { ignoredRefs.current[index] = el; }}
+                onFocus={() => setIgnoredCursor(index)}
+                onOpen={() => onOpen(item)}
+                onLabel={onLabel}
+              />
+            ))}
+          </ul>
         </div>
       )}
       {showDismissed && dismissed.length > 0 && (
@@ -689,6 +818,7 @@ function useDashboardNow(): Date {
 }
 
 export function DashboardPage() {
+  const qc = useQueryClient();
   const { setActiveView } = useWorkspace();
   const [, setParams] = useSearchParams();
   const now = useDashboardNow();
@@ -728,6 +858,10 @@ export function DashboardPage() {
   const whatsappAccounts = useWhatsappAccounts().data;
   const docsStatusQuery = useDocsStatus();
   const docsSourcesQuery = useDocsSources();
+  const assistantStatusQuery = useAssistantStatus();
+  const assistantOn = isActive("llm") && Boolean(assistantStatusQuery.data?.enabled);
+  const attentionQuery = useAttention();
+  const briefQuery = useBrief();
 
   const issues = issuesQuery.data ?? [];
   const { viewerIds } = viewer;
@@ -750,6 +884,21 @@ export function DashboardPage() {
   };
   const metrics = dashboardMetrics(input);
   const attention = attentionItems(input);
+  // The usual list changed (a sync, a finished task): the assistant's order is stale too.
+  const usual = attention.map((item) => `${item.key}|${itemVersion(item)}`).join("\n");
+  useEffect(() => {
+    void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.attention });
+  }, [qc, usual]);
+  const assistantError = assistantOn && attentionQuery.isError;
+  const assistantRows = assistantOn && !attentionQuery.isError ? attentionQuery.data : undefined;
+  const assistantResult = assistantRows !== undefined
+    ? fromAssistant(assistantRows, attention)
+    : { items: attention, ignored: [] };
+  const hasPriority = assistantRows !== undefined && assistantRows.some((row) => row.priority !== null);
+  const orderTime = briefQuery.data ? formatDhakaTime(briefQuery.data.createdAt) : "";
+  const orderLabel = hasPriority
+    ? (orderTime ? `Ordered by Qwen, ${orderTime}` : "Ordered by Qwen")
+    : null;
   const workload = workloadBuckets(issues, viewerIds);
   const dueDays = dueLoad(issues, viewerIds, today);
   // Overdue work already leads "Needs you"; the agenda lists what is still ahead.
@@ -770,6 +919,15 @@ export function DashboardPage() {
     openWhatsappAccount(id).catch((err) => gooeyToast.error("Couldn't open WhatsApp", { description: errorText(err) }));
   };
 
+  const onLabel = (itemKey: string, urgent: boolean) => {
+    labelAttention(itemKey, urgent)
+      .then(() => {
+        void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.attention });
+        void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.labelStats });
+      })
+      .catch((err) => gooeyToast.error("Couldn't save label", { description: errorText(err) }));
+  };
+
   const openAttention = (item: AttentionItem) => {
     if (item.target === "issue" && item.entityId) {
       setParams({ issue: item.entityId });
@@ -781,6 +939,11 @@ export function DashboardPage() {
     }
     if (item.target === "chat") {
       setInboxSource("google-chat");
+      setActiveView("inbox");
+      return;
+    }
+    if (item.source === "mail") {
+      setInboxSource("gmail");
       setActiveView("inbox");
       return;
     }
@@ -1025,7 +1188,17 @@ export function DashboardPage() {
             />
           )}
           <Readouts readouts={readouts} />
-          <AttentionQueue items={attention} onOpen={openAttention} loading={anyLoading} partial={attentionPartial} />
+          {assistantOn && <BriefPanel />}
+          <AttentionQueue
+            items={assistantResult.items}
+            ignored={assistantResult.ignored}
+            onOpen={openAttention}
+            onLabel={assistantOn ? onLabel : undefined}
+            orderLabel={orderLabel}
+            assistantError={assistantError}
+            loading={anyLoading}
+            partial={attentionPartial}
+          />
         </section>
 
         {(linearOn || isActive("jira")) && taskDataAvailable && (

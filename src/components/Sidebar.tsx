@@ -1,7 +1,9 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
-import { PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, SquareSplitHorizontal } from "lucide-react";
+import { MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, SquareSplitHorizontal } from "lucide-react";
 import { useWorkspace } from "@/lib/tabs";
 import { VIEW_META, sidebarEntries, visibleViews, useModules, type NavView } from "@/lib/modules";
+import { useApprovals, useAssistantStatus } from "@/lib/assistantQueries";
+import { useAssistantPanel } from "@/lib/assistantPanel";
 import { resolvePlaceView } from "@/lib/placeMemory";
 import { cn } from "@/lib/utils";
 
@@ -46,33 +48,39 @@ function SidebarTooltip({ children }: { children: ReactNode }) {
 
 function SidebarButton({
   label,
+  ariaLabel,
   active,
   collapsed,
   onClick,
   onContextMenu,
   ariaExpanded,
+  badge,
   icon,
 }: {
   label: string;
+  ariaLabel?: string;
   active?: boolean;
   collapsed: boolean;
   onClick: () => void;
   onContextMenu?: (e: MouseEvent) => void;
   ariaExpanded?: boolean;
+  badge?: number;
   icon: ReactNode;
 }) {
+  const accessibleLabel = ariaLabel ?? label;
+  const highlighted = active || ariaExpanded;
   return (
     <button
       type="button"
       onClick={onClick}
       onContextMenu={onContextMenu}
-      aria-label={label}
+      aria-label={accessibleLabel}
       aria-current={active ? "page" : undefined}
       aria-expanded={ariaExpanded}
       className={cn(
         "dash-control group relative flex h-8 w-full items-center rounded-md text-[13px] transition-colors motion-reduce:transition-none",
         collapsed ? "justify-center px-0" : "gap-2.5 px-2.5 text-left",
-        active
+        highlighted
           ? "bg-card font-medium text-foreground"
           : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
       )}
@@ -81,7 +89,23 @@ function SidebarButton({
         {icon}
       </span>
       {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
-      {collapsed && <SidebarTooltip>{label}</SidebarTooltip>}
+      {!collapsed && badge !== undefined && badge > 0 && (
+        <span
+          aria-hidden="true"
+          className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-foreground"
+        >
+          {badge}
+        </span>
+      )}
+      {collapsed && badge !== undefined && badge > 0 && (
+        <span
+          aria-hidden="true"
+          className="absolute top-0.5 right-0.5 flex min-w-3.5 items-center justify-center rounded-full bg-secondary px-1 text-[10px] font-medium leading-3.5 tabular-nums text-foreground"
+        >
+          {badge}
+        </span>
+      )}
+      {collapsed && <SidebarTooltip>{accessibleLabel}</SidebarTooltip>}
     </button>
   );
 }
@@ -89,6 +113,14 @@ function SidebarButton({
 export function Sidebar({ isSyncing, refresh }: { isSyncing: boolean; refresh: () => void }) {
   const { active, setActiveView, addTab, openViewInRightSplit } = useWorkspace();
   const { isActive, disabledScreens } = useModules();
+  const { data: assistantStatus } = useAssistantStatus();
+  const assistantOn = isActive("llm") && Boolean(assistantStatus?.enabled);
+  const { data: approvals } = useApprovals();
+  const { open: assistantOpen, toggle: toggleAssistant } = useAssistantPanel();
+  const pendingApprovals = assistantOn
+    ? (approvals ?? []).filter((a) => a.status === "pending").length
+    : 0;
+  const assistantAriaLabel = pendingApprovals > 0 ? `Assistant, ${pendingApprovals} waiting` : "Assistant";
   const [userCollapsed, setUserCollapsed] = useState(readSidebarCollapsed);
   const [narrow, setNarrow] = useState(isNarrowWindow);
   const [narrowOverride, setNarrowOverride] = useState<boolean | null>(null);
@@ -194,6 +226,17 @@ export function Sidebar({ isSyncing, refresh }: { isSyncing: boolean; refresh: (
         </nav>
 
         <div className="mt-auto flex flex-col gap-0.5 border-t border-sidebar-border pt-2">
+          {assistantOn && (
+            <SidebarButton
+              label="Assistant"
+              ariaLabel={assistantAriaLabel}
+              ariaExpanded={assistantOpen}
+              badge={pendingApprovals}
+              collapsed={collapsed}
+              onClick={toggleAssistant}
+              icon={<MessageSquare aria-hidden className="size-4" />}
+            />
+          )}
           <SidebarButton
             label={isSyncing ? "Syncing…" : "Refresh"}
             collapsed={collapsed}

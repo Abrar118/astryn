@@ -2,18 +2,50 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type {
+  AssistantBrief,
+  AssistantStatus,
   DocsSource,
   GithubPr,
   IssueListItem,
   Notification,
+  RankedItem,
   SlackCatchup,
 } from "@/lib/commands";
 
 const setActiveView = vi.hoisted(() => vi.fn());
 const setParams = vi.hoisted(() => vi.fn());
 const useNotificationsCall = vi.hoisted(() => vi.fn());
+const invalidateQueries = vi.hoisted(() => vi.fn());
+const labelAttentionMock = vi.hoisted(() => vi.fn());
+const runAssistantBriefMock = vi.hoisted(() => vi.fn());
+const listAttentionMock = vi.hoisted(() => vi.fn());
 const moduleOn = vi.hoisted(() => ({ current: (_id: string): boolean => true }));
 const screensOff = vi.hoisted(() => ({ current: [] as string[] }));
+
+const assistantState = vi.hoisted(() => ({
+  status: {
+    data: {
+      enabled: false,
+      configured: false,
+      router: "off",
+      ourModel: null,
+      ourModelLoaded: false,
+      otherModel: null,
+    } as AssistantStatus | undefined,
+    isLoading: false,
+    isError: false,
+  },
+  attention: {
+    data: undefined as RankedItem[] | undefined,
+    isLoading: false,
+    isError: false,
+  },
+  brief: {
+    data: null as AssistantBrief | null | undefined,
+    isLoading: false,
+    isError: false,
+  },
+}));
 
 function issue(overrides: Partial<IssueListItem> = {}): IssueListItem {
   return {
@@ -255,6 +287,30 @@ vi.mock("@/lib/googleQueries", () => ({
   useGoogleReady: () => ({ ready: false, needsReconnect: false, loaded: false }),
 }));
 vi.mock("@/lib/whatsappQueries", () => ({ useWhatsappAccounts: () => ({ data: undefined }) }));
+vi.mock("@tanstack/react-query", async (orig) => ({
+  ...(await orig<typeof import("@tanstack/react-query")>()),
+  useQueryClient: () => ({ invalidateQueries }),
+}));
+
+vi.mock("@/lib/commands", async (orig) => ({
+  ...(await orig<typeof import("@/lib/commands")>()),
+  labelAttention: (...args: unknown[]) => labelAttentionMock(...args),
+  runAssistantBrief: (...args: unknown[]) => runAssistantBriefMock(...args),
+  listAttention: (...args: unknown[]) => listAttentionMock(...args),
+}));
+
+vi.mock("@/lib/assistantQueries", async (orig) => ({
+  ...(await orig<typeof import("@/lib/assistantQueries")>()),
+  useAssistantStatus: () => assistantState.status,
+  useAttention: () => {
+    if (moduleOn.current("llm") && assistantState.status.data?.enabled) {
+      listAttentionMock();
+    }
+    return assistantState.attention;
+  },
+  useBrief: () => assistantState.brief,
+}));
+
 vi.mock("@/lib/modules", async (orig) => ({
   ...(await orig<typeof import("@/lib/modules")>()),
   useModules: () => ({ isActive: (id: string) => moduleOn.current(id), hasCapability: () => true, disabledScreens: screensOff.current, ready: true }),
@@ -297,6 +353,24 @@ beforeEach(() => {
   setActiveView.mockReset();
   setParams.mockReset();
   useNotificationsCall.mockReset();
+  invalidateQueries.mockReset();
+  labelAttentionMock.mockReset().mockResolvedValue(undefined);
+  runAssistantBriefMock.mockReset();
+  listAttentionMock.mockReset();
+  assistantState.status = {
+    data: {
+      enabled: false,
+      configured: false,
+      router: "off",
+      ourModel: null,
+      ourModelLoaded: false,
+      otherModel: null,
+    },
+    isLoading: false,
+    isError: false,
+  };
+  assistantState.attention = { data: undefined, isLoading: false, isError: false };
+  assistantState.brief = { data: null, isLoading: false, isError: false };
   moduleOn.current = (id) => !LATER.includes(id);
   screensOff.current = [];
 });
@@ -653,5 +727,251 @@ describe("DashboardPage", () => {
     };
     render(<DashboardPage />);
     expect(screen.getByRole("button", { name: /GitHub Unavailable/i })).toBeTruthy();
+  });
+});
+
+describe("DashboardPage assistant integration", () => {
+  const enableAssistant = () => {
+    assistantState.status = {
+      data: {
+        enabled: true,
+        configured: true,
+        router: "ready",
+        ourModel: "Qwen",
+        ourModelLoaded: true,
+        otherModel: null,
+      },
+      isLoading: false,
+      isError: false,
+    };
+  };
+
+  const rankedItem = (overrides: Partial<RankedItem> = {}): RankedItem => ({
+    key: "mail:acct1:thread-1",
+    version: "v1",
+    source: "mail",
+    context: "Ada",
+    title: "Budget review",
+    detail: "Unread",
+    rank: 3,
+    sortAt: "2026-12-30T03:00:00Z",
+    priority: "urgent",
+    reason: "Blocking release",
+    action: "Reply today",
+    labelled: null,
+    ...overrides,
+  });
+
+  it("keeps the usual list and skips attention calls when the assistant is off", () => {
+    render(<DashboardPage />);
+    expect(listAttentionMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "Brief" })).toBeNull();
+    expect(screen.queryByText(/Ordered by Qwen/)).toBeNull();
+    const queue = screen.getByRole("list", { name: "Needs you" });
+    expect(within(queue).getByText("Overdue since Jul 20")).toBeTruthy();
+    expect(screen.getByText("j / k to move · enter to open · x to dismiss")).toBeTruthy();
+  });
+
+  it("falls back to the usual order with an error line when attention fails", () => {
+    enableAssistant();
+    assistantState.attention = { data: undefined, isLoading: false, isError: true };
+    render(<DashboardPage />);
+    expect(screen.getByText("The assistant's order isn't available. Showing the usual order.")).toBeTruthy();
+    expect(screen.getByText("Overdue since Jul 20")).toBeTruthy();
+    expect(screen.queryByText(/Ordered by Qwen/)).toBeNull();
+  });
+
+  it("shows assistant order label, reason/action, and navigates mail and bitbucket rows", () => {
+    enableAssistant();
+    assistantState.brief = {
+      data: {
+        day: "2026-12-30",
+        content: "Focus on budget review.",
+        byModel: false,
+        createdAt: "2026-12-30T03:02:00Z",
+      },
+      isLoading: false,
+      isError: false,
+    };
+    assistantState.attention = {
+      data: [
+        rankedItem(),
+        rankedItem({
+          key: "pr:bitbucket:ws/repo:7",
+          source: "pr",
+          context: "ws/repo #7",
+          title: "Fix retry",
+          detail: "Review requested",
+          priority: "today",
+          reason: null,
+          action: null,
+        }),
+      ],
+      isLoading: false,
+      isError: false,
+    };
+    render(<DashboardPage />);
+    expect(screen.getByText("Ordered by Qwen, 09:02")).toBeTruthy();
+    expect(screen.getByText("Blocking release · Reply today")).toBeTruthy();
+    expect(screen.getByText("j / k to move · enter to open · x to dismiss · u / n to label")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open mail Ada" }));
+    expect(localStorage.getItem("astryn.inbox.source")).toBe("gmail");
+    expect(setActiveView).toHaveBeenCalledWith("inbox");
+
+    setActiveView.mockReset();
+    fireEvent.click(screen.getByRole("button", { name: "Open bitbucket ws/repo #7" }));
+    expect(setActiveView).toHaveBeenCalledWith("bitbucket-prs");
+  });
+
+  it("labels rows via buttons and u/n keys without opening the row", async () => {
+    enableAssistant();
+    assistantState.attention = {
+      data: [rankedItem({ labelled: true })],
+      isLoading: false,
+      isError: false,
+    };
+    render(<DashboardPage />);
+
+    const row = screen.getByRole("button", { name: "Open mail Ada" });
+    const urgentBtn = screen.getByRole("button", { name: "Urgent" });
+    const notUrgentBtn = screen.getByRole("button", { name: "Not urgent" });
+    expect(urgentBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(notUrgentBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(notUrgentBtn);
+    expect(labelAttentionMock).toHaveBeenCalledWith("mail:acct1:thread-1", false);
+    expect(setActiveView).not.toHaveBeenCalled();
+    expect(setParams).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["assistant", "attention"] });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["assistant", "label-stats"] });
+
+    labelAttentionMock.mockClear();
+    row.focus();
+    fireEvent.keyDown(row, { key: "u" });
+    expect(labelAttentionMock).toHaveBeenCalledWith("mail:acct1:thread-1", true);
+    fireEvent.keyDown(row, { key: "n" });
+    expect(labelAttentionMock).toHaveBeenCalledWith("mail:acct1:thread-1", false);
+    expect(setActiveView).not.toHaveBeenCalled();
+  });
+
+  it("exposes skipped rows behind a toggle button", () => {
+    enableAssistant();
+    assistantState.attention = {
+      data: [
+        rankedItem({ key: "mail:acct1:keep", context: "Boss", title: "Urgent note", priority: "today" }),
+        rankedItem({ key: "mail:acct1:skip-1", context: "Newsletter", title: "Weekly digest", priority: "ignore", rank: 4 }),
+      ],
+      isLoading: false,
+      isError: false,
+    };
+    render(<DashboardPage />);
+    expect(screen.queryByText("Weekly digest")).toBeNull();
+    const toggle = screen.getByRole("button", { name: "1 the assistant would skip" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const skippedList = screen.getByRole("list", { name: "Skipped by the assistant" });
+    expect(within(skippedList).getByText("Weekly digest")).toBeTruthy();
+  });
+
+  it("renders empty brief state, persists collapse, and confirms before replacing another model", async () => {
+    enableAssistant();
+    assistantState.attention = { data: [], isLoading: false, isError: false };
+    assistantState.brief = { data: null, isLoading: false, isError: false };
+    render(<DashboardPage />);
+    expect(screen.getByText("No brief yet.")).toBeTruthy();
+
+    let rejectFirst!: (err: unknown) => void;
+    runAssistantBriefMock.mockImplementationOnce(
+      () => new Promise((_, reject) => {
+        rejectFirst = reject;
+      }),
+    );
+    const updateBtn = screen.getByRole("button", { name: "Update" });
+    fireEvent.click(updateBtn);
+    expect(runAssistantBriefMock).toHaveBeenCalledTimes(1);
+    expect(runAssistantBriefMock).toHaveBeenCalledWith(false);
+    expect(screen.getByRole("button", { name: "Working…" })).toHaveProperty("disabled", true);
+
+    await act(async () => {
+      rejectFirst("Another model is loaded: Mistral-7B");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText("Mistral-7B is loaded. Replace it?")).toBeTruthy();
+    expect(runAssistantBriefMock).toHaveBeenCalledTimes(1);
+
+    runAssistantBriefMock.mockResolvedValueOnce({
+      day: "2026-12-30",
+      content: "Updated brief",
+      byModel: true,
+      createdAt: "2026-12-30T03:05:00Z",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    expect(runAssistantBriefMock).toHaveBeenCalledTimes(2);
+    expect(runAssistantBriefMock).toHaveBeenLastCalledWith(true);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["assistant", "brief"] });
+
+    const collapseBtn = screen.getByRole("button", { name: "Collapse brief" });
+    fireEvent.click(collapseBtn);
+    expect(localStorage.getItem("astryn.briefCollapsed")).toBe("true");
+    expect(screen.queryByText("No brief yet.")).toBeNull();
+  });
+
+  it("renders HTML in brief content and row reason as plain text", () => {
+    enableAssistant();
+    const htmlBrief = "<img src=x onerror=alert(1)><b>bold</b>\nline two";
+    const htmlReason = "<script>alert(1)</script> urgent";
+    assistantState.brief = {
+      data: {
+        day: "2026-12-30",
+        content: htmlBrief,
+        byModel: true,
+        createdAt: "2026-12-30T03:02:00Z",
+      },
+      isLoading: false,
+      isError: false,
+    };
+    assistantState.attention = {
+      data: [rankedItem({ reason: htmlReason, action: "<i>Check</i>" })],
+      isLoading: false,
+      isError: false,
+    };
+
+    const { container } = render(<DashboardPage />);
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText(/<img src=x onerror=alert\(1\)><b>bold<\/b>/)).toBeTruthy();
+    expect(screen.getByText("<script>alert(1)</script> urgent · <i>Check</i>")).toBeTruthy();
+  });
+
+  it("hides the order label when no row has a priority", () => {
+    enableAssistant();
+    assistantState.brief = {
+      data: {
+        day: "2026-12-30",
+        content: "Morning brief.",
+        byModel: true,
+        createdAt: "2026-12-30T03:02:00Z",
+      },
+      isLoading: false,
+      isError: false,
+    };
+    assistantState.attention = {
+      data: [rankedItem({ priority: null, reason: null, action: null })],
+      isLoading: false,
+      isError: false,
+    };
+    render(<DashboardPage />);
+    expect(screen.queryByText(/Ordered by Qwen/)).toBeNull();
   });
 });

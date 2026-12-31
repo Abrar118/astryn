@@ -9,6 +9,17 @@ const openViewInRightSplit = vi.hoisted(() => vi.fn());
 const activeView = vi.hoisted(() => ({ current: "dashboard" as string }));
 const moduleOn = vi.hoisted(() => ({ current: (_id: ModuleId): boolean => true }));
 const screensOff = vi.hoisted(() => ({ current: [] as ScreenId[] }));
+const assistantEnabled = vi.hoisted(() => ({ current: false }));
+const assistantApprovals = vi.hoisted(() => ({ current: [] as { status: string }[] }));
+const toggleAssistant = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/assistantQueries", () => ({
+  useAssistantStatus: () => ({ data: { enabled: assistantEnabled.current } }),
+  useApprovals: () => ({ data: assistantApprovals.current }),
+}));
+vi.mock("@/lib/assistantPanel", () => ({
+  useAssistantPanel: () => ({ open: false, setOpen: vi.fn(), toggle: toggleAssistant }),
+}));
 
 vi.mock("@/lib/tabs", () => ({
   useWorkspace: () => ({
@@ -46,6 +57,9 @@ beforeEach(() => {
   activeView.current = "dashboard";
   moduleOn.current = () => true;
   screensOff.current = [];
+  assistantEnabled.current = false;
+  assistantApprovals.current = [];
+  toggleAssistant.mockReset();
 });
 
 afterEach(() => {
@@ -97,6 +111,32 @@ describe("Sidebar", () => {
     render(<Sidebar isSyncing={false} refresh={() => {}} />);
     const labels = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
     expect(labels).toEqual(["Collapse sidebar", "Today", "Inbox", "Work", "Calendar", "Docs", "Refresh", "Settings"]);
+  });
+
+  it("shows Assistant above Refresh with pending approval count only when llm and assistant are on", () => {
+    assistantEnabled.current = true;
+    assistantApprovals.current = [{ status: "pending" }, { status: "pending" }, { status: "done" }];
+    const { unmount } = render(<Sidebar isSyncing={false} refresh={() => {}} />);
+    const labels = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+    expect(labels).toEqual([
+      "Collapse sidebar",
+      "Today",
+      "Inbox",
+      "Work",
+      "Calendar",
+      "Docs",
+      "Assistant, 2 waiting",
+      "Refresh",
+      "Settings",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Assistant, 2 waiting" }));
+    expect(toggleAssistant).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Turning off the llm module hides the button even when assistantEnabled is true.
+    moduleOn.current = (id) => id !== "llm";
+    render(<Sidebar isSyncing={false} refresh={() => {}} />);
+    expect(screen.queryByRole("button", { name: /Assistant/ })).toBeNull();
   });
 
   it("opens a place's first screen when none is remembered, then opens the last used screen", () => {

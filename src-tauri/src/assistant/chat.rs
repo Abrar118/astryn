@@ -325,9 +325,6 @@ pub(crate) async fn send_with_state(
             .map_err(|_| "Internal error.".to_string())?;
         let now = OffsetDateTime::now_utc();
         let now_str = calendar::format_instant(now);
-        store::add_message(&state.pool, "user", &text, &now_str)
-            .await
-            .map_err(|_| "Internal error.".to_string())?;
 
         let system = build_system_prompt(now, &memories);
         let messages = build_messages(&system, &history, &text);
@@ -337,6 +334,10 @@ pub(crate) async fn send_with_state(
             tools: &tool_defs,
         };
         let content = run_loop(&client, tools_runner, messages, keep_ref, on_text).await?;
+        // Saved together with its answer, so trying a failed message again does not double it.
+        store::add_message(&state.pool, "user", &text, &now_str)
+            .await
+            .map_err(|_| "Internal error.".to_string())?;
         let done_at = calendar::format_instant(OffsetDateTime::now_utc());
         let id = store::add_message(&state.pool, "assistant", &content, &done_at)
             .await

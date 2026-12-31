@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FileText,
   Link2,
+  MessageSquare,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -32,6 +33,7 @@ const HINT = {
   back: IS_MAC ? "⌘[" : "Ctrl+[",
   sync: IS_MAC ? "⌘R" : "Ctrl+R",
   fullSync: IS_MAC ? "⇧⌘R" : "Ctrl+Shift+R",
+  assistant: IS_MAC ? "⌘J" : "Ctrl+J",
 };
 
 async function copyText(text: string, label: string) {
@@ -64,10 +66,12 @@ export function PaletteDialog({
   onClose,
   onCreate,
   resync,
+  onOpenAssistant,
 }: {
   onClose: () => void;
   onCreate: () => void;
   resync: (full: boolean) => void;
+  onOpenAssistant?: () => void;
 }) {
   const { data: issues } = useTasks({});
   const navigate = useNavigate();
@@ -78,7 +82,7 @@ export function PaletteDialog({
   const tracker = hasCapability("tracker");
   const linear = isActive("linear");
   const views = visibleViews(isActive, disabledScreens);
-  const modulesKey = `${views.join()}|${tracker}|${linear}|${isSplit}|${active?.id ?? ""}`;
+  const modulesKey = `${views.join()}|${tracker}|${linear}|${isSplit}|${Boolean(onOpenAssistant)}|${active?.id ?? ""}`;
   const [target, setTarget] = useState<"drawer" | "rightSplit">("drawer");
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -106,6 +110,19 @@ export function PaletteDialog({
   const commands: Command[] = useMemo(
     () => [
       ...(linear ? [{ key: "create", section: "Create", icon: <Plus className="size-4" />, label: "Create new issue", hint: "C", onSelect: onCreate }] : []),
+      ...(onOpenAssistant
+        ? [{
+            key: "open-assistant",
+            section: "Assistant",
+            icon: <MessageSquare className="size-4" />,
+            label: "Open assistant",
+            hint: HINT.assistant,
+            onSelect: () => {
+              onClose();
+              onOpenAssistant();
+            },
+          }]
+        : []),
       ...goCommands,
       { key: "new-tab", section: "Navigation", icon: <Plus className="size-4" />, label: "Open new tab", hint: HINT.newTab, onSelect: () => { addTab(tracker ? "calendar" : "dashboard"); onClose(); } },
       ...(!isSplit

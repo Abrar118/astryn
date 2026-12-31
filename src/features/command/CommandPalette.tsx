@@ -16,6 +16,8 @@ import { gooeyToast } from "goey-toast";
 import { invalidateWorkspaceQueries, reportSyncError } from "@/lib/queries";
 import { useWorkspace } from "@/lib/tabs";
 import { useModules } from "@/lib/modules";
+import { useAssistantStatus } from "@/lib/assistantQueries";
+import { useAssistantPanel } from "@/lib/assistantPanel";
 import { syncIssues } from "@/lib/commands";
 import { shouldOpenCreateShortcut } from "./shortcuts";
 
@@ -57,6 +59,9 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { hasCapability, isActive } = useModules();
+  const { data: assistantStatus } = useAssistantStatus();
+  const assistant = isActive("llm") && Boolean(assistantStatus?.enabled);
+  const { setOpen: setAssistantOpen, toggle: toggleAssistant } = useAssistantPanel();
   const tracker = hasCapability("tracker");
   // Create and resync are Linear actions (its create modal and sync), not every tracker's.
   const linear = isActive("linear");
@@ -74,8 +79,30 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
 
   // A single stable keydown listener reads the latest handlers via this ref, so
   // the global shortcuts never re-subscribe on every render.
-  const handlers = useRef({ mode, addTab, navigate, resync, closeTab, activeId: active.id, tracker, linear });
-  handlers.current = { mode, addTab, navigate, resync, closeTab, activeId: active.id, tracker, linear };
+  const handlers = useRef({
+    mode,
+    addTab,
+    navigate,
+    resync,
+    closeTab,
+    activeId: active.id,
+    tracker,
+    linear,
+    assistant,
+    toggleAssistant,
+  });
+  handlers.current = {
+    mode,
+    addTab,
+    navigate,
+    resync,
+    closeTab,
+    activeId: active.id,
+    tracker,
+    linear,
+    assistant,
+    toggleAssistant,
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -84,6 +111,13 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
       if (mod && (e.key === "k" || e.key === "K")) {
         e.preventDefault();
         setMode((m) => (m === "palette" ? null : "palette"));
+        return;
+      }
+      // Cmd/Ctrl+J toggles the assistant drawer only while llm and the assistant are on.
+      if (mod && !e.altKey && (e.key === "j" || e.key === "J")) {
+        if (!handlers.current.assistant) return;
+        e.preventDefault();
+        handlers.current.toggleAssistant();
         return;
       }
       // Cmd/Ctrl+T opens a new tab (calendar when a tracker is on, else the dashboard).
@@ -145,7 +179,12 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
       {children}
       {mode === "palette" && (
         <Suspense fallback={null}>
-          <PaletteDialog onClose={() => setMode(null)} onCreate={() => value.openCreate()} resync={resync} />
+          <PaletteDialog
+            onClose={() => setMode(null)}
+            onCreate={() => value.openCreate()}
+            resync={resync}
+            onOpenAssistant={assistant ? () => setAssistantOpen(true) : undefined}
+          />
         </Suspense>
       )}
       {/* Clear the seed on close so it can't leak into a later plain create. */}
