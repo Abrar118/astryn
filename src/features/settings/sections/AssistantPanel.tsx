@@ -250,6 +250,7 @@ export function AssistantPanel() {
         dataDir: null,
         available: false,
         pages: 0,
+        skills: [],
       });
       gooeyToast.success("Folder removed from Astryn. Your files are still there.");
     } catch (err) {
@@ -468,9 +469,29 @@ export function AssistantPanel() {
                   {knowledge.dataDir}
                 </p>
                 {knowledge.available ? (
-                  <p className="text-[13px] tabular-nums text-muted-foreground">
-                    {knowledge.pages === 1 ? "1 page" : `${knowledge.pages} pages`}
-                  </p>
+                  <>
+                    <p className="text-[13px] tabular-nums text-muted-foreground">
+                      {knowledge.pages === 1 ? "1 page" : `${knowledge.pages} pages`}
+                    </p>
+                    {knowledge.skills.length > 0 && (
+                      <div className="flex flex-col gap-1.5 pt-1">
+                        <h3 className="text-[12px] font-medium text-foreground">Skills</h3>
+                        <ul className="flex flex-col gap-1">
+                          {knowledge.skills.map((skill) => (
+                            <li key={skill.name} className="text-[13px]">
+                              <span className="font-mono text-[12px] text-foreground">
+                                {skill.name}
+                              </span>
+                              <span className="text-muted-foreground">: {skill.description}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        <p className="text-[12px] text-muted-foreground">
+                          Each skill is a file in the Skills folder. Open it to edit it, or ask the assistant to change it.
+                        </p>
+                      </div>
+                    )}
+                  </>
                 ) : (
                   <p className="flex items-start gap-2 text-[12px] text-warning">
                     <IndicatorLamp tone="warning" className="mt-1" />

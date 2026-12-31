@@ -296,4 +296,37 @@ describe("Approvals", () => {
     expect(dialog).toHaveTextContent("+ new\uFFFDline");
     expect(dialog).toHaveTextContent("… 6 unchanged lines");
   });
+
+  it("renders readable diff in both card and confirm dialog for save_skill", () => {
+    const approval = makeApproval({
+      id: 31,
+      kind: "save_skill",
+      summary: 'Change skill "plan-my-day". The assistant will follow it as your instructions.',
+      payload: JSON.stringify({
+        path: "plan-my-day/SKILL.md",
+        before: "---\nname: plan-my-day\n---\n\nOld step.\n",
+        content: "---\nname: plan-my-day\n---\n\nNew step.\n",
+      }),
+    });
+
+    const { container } = render(
+      <Approvals
+        approvals={[approval]}
+        loading={false}
+        loadError={null}
+        onReload={vi.fn()}
+        onSignedOut={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("plan-my-day/SKILL.md")).toBeInTheDocument();
+    expect(container.querySelector(".page-diff")).toHaveTextContent("- Old step.");
+    expect(container.querySelector(".page-diff")).toHaveTextContent("+ New step.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const dialog = screen.getByRole("dialog", { name: "Approve this request?" });
+    expect(dialog).toHaveTextContent("plan-my-day/SKILL.md");
+    expect(dialog).toHaveTextContent("- Old step.");
+    expect(dialog).toHaveTextContent("+ New step.");
+  });
 });

@@ -15,7 +15,7 @@ use time::format_description::well_known::{Iso8601, Rfc3339};
 use time::{Date, Duration, OffsetDateTime, UtcOffset};
 
 use super::store::{self, ApprovalRow};
-use super::{engine, knowledge, pull_request, sessions, tools};
+use super::{engine, knowledge, pull_request, sessions, skills, tools};
 use crate::agent_tools;
 use crate::agent_tools::tools::Gate;
 use crate::commands::AppState;
@@ -548,6 +548,20 @@ pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
                 Ok(format!("Change knowledge page \"{path}\""))
             }
         }
+        "save_skill" => {
+            let path = req_str(obj, "path")?;
+            let name = skills::check_skill_path(&path)?;
+            let is_new = matches!(obj.get("before"), None | Some(Value::Null));
+            if is_new {
+                Ok(format!(
+                    "Create skill \"{name}\". The assistant will follow it as your instructions."
+                ))
+            } else {
+                Ok(format!(
+                    "Change skill \"{name}\". The assistant will follow it as your instructions."
+                ))
+            }
+        }
         _ => Err(format!("Cannot summarize action \"{kind}\".")),
     }
 }
@@ -740,6 +754,10 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
     }
     if kind == "save_knowledge_page" {
         knowledge::validate_payload(args)?;
+        return Ok(());
+    }
+    if kind == "save_skill" {
+        skills::validate_payload(args)?;
         return Ok(());
     }
     if kind == "reschedule_task" {
@@ -1264,6 +1282,7 @@ pub async fn approve(
     let pool_for_pr = state.pool.clone();
     let pool_for_reschedule = state.pool.clone();
     let pool_for_knowledge = state.pool.clone();
+    let pool_for_skills = state.pool.clone();
     let now_for_mem = calendar::format_instant(now);
     let calendar_write_on = engine::load_settings(&state.pool)
         .await
@@ -1282,6 +1301,7 @@ pub async fn approve(
             "open_pull_request" => true,
             "reschedule_task" => true,
             "save_knowledge_page" => true,
+            "save_skill" => true,
             "create_calendar_event" => cal_enabled,
             "add_jira_comment" | "move_jira_issue" => jira_ready,
             _ => agent_tools::tools::find(&state, kind).is_some(),
@@ -1492,6 +1512,9 @@ pub async fn approve(
                     crate::commands::doc_search::spawn_embedding(&app_for_index);
                 });
                 Ok(msg)
+            } else if kind == "save_skill" {
+                let payload = skills::validate_payload(&value)?;
+                skills::save_skill(&pool_for_skills, payload, now).await
             } else {
                 agent_tools::tools::execute(&app_for_run, &kind, value).await
             }
@@ -3541,5 +3564,123 @@ mod tests {
             std::fs::read_to_string(&page_file).unwrap(),
             "External edit"
         );
+    }
+
+    #[tokio::test]
+    async fn save_skill_propose_approve_keeps_frontmatter_backs_up_and_refuses_bad_paths() {
+        let (_d, pool) = temp_pool().await;
+        let data_dir = tempfile::tempdir().unwrap();
+        let now_str = "2026-12-31T15:37:22Z";
+        let now = calendar::parse_instant(now_str).unwrap();
+        knowledge::set_data_dir(&pool, data_dir.path().to_path_buf(), now_str)
+            .await
+            .unwrap();
+        let saved_data = knowledge::data_dir(&pool).await.unwrap().unwrap();
+        let skills_root = skills::skills_dir(&saved_data);
+
+        for bad in ["people/sam.md", "../x/SKILL.md"] {
+            assert!(propose(
+                &pool,
+                "save_skill",
+                &json!({ "path": bad, "before": null, "content": "Nope" }),
+                now_str,
+            )
+            .await
+            .is_err());
+        }
+
+        // Propose and approve a new skill.
+        let new_payload = skills::prepare_save(
+            &pool,
+            &json!({
+                "name": "my-skill",
+                "description": "Help with release notes.",
+                "instructions": "Collect merged PRs."
+            }),
+        )
+        .await
+        .unwrap();
+        let new_val = serde_json::to_value(&new_payload).unwrap();
+        let (id, summary) = propose(&pool, "save_skill", &new_val, now_str)
+            .await
+            .unwrap();
+        assert_eq!(
+            summary,
+            "Create skill \"my-skill\". The assistant will follow it as your instructions."
+        );
+        let skill_file = skills_root.join("my-skill/SKILL.md");
+        assert!(!skill_file.exists());
+
+        let row = store::get_approval(&pool, id).await.unwrap().unwrap();
+        let d = digest(&row.kind, &row.payload);
+        let p = pool.clone();
+        let done = approve_inner(
+            &pool,
+            id,
+            &d,
+            now,
+            |k| k == "save_skill",
+            |_, v| async move {
+                let payload = skills::validate_payload(&v)?;
+                skills::save_skill(&p, payload, now).await
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(done.status, "done");
+        assert_eq!(
+            std::fs::read_to_string(&skill_file).unwrap(),
+            new_payload.content
+        );
+
+        // Add an extra frontmatter line, then propose and approve a change.
+        let with_extra = "---\nname: my-skill\ndescription: \"Help with release notes.\"\ncustom: keep-me\n---\n\nCollect merged PRs.\n";
+        std::fs::write(&skill_file, with_extra).unwrap();
+
+        let edit_now_str = "2026-12-31T15:39:00Z";
+        let edit_now = calendar::parse_instant(edit_now_str).unwrap();
+        let edit_payload = skills::prepare_save(
+            &pool,
+            &json!({
+                "name": "my-skill",
+                "description": "Write release notes.",
+                "instructions": "Collect merged PRs and group them."
+            }),
+        )
+        .await
+        .unwrap();
+        let edit_val = serde_json::to_value(&edit_payload).unwrap();
+        let (edit_id, edit_summary) = propose(&pool, "save_skill", &edit_val, edit_now_str)
+            .await
+            .unwrap();
+        assert_eq!(
+            edit_summary,
+            "Change skill \"my-skill\". The assistant will follow it as your instructions."
+        );
+
+        let edit_row = store::get_approval(&pool, edit_id).await.unwrap().unwrap();
+        let edit_d = digest(&edit_row.kind, &edit_row.payload);
+        let p2 = pool.clone();
+        let edit_done = approve_inner(
+            &pool,
+            edit_id,
+            &edit_d,
+            edit_now,
+            |k| k == "save_skill",
+            |_, v| async move {
+                let payload = skills::validate_payload(&v)?;
+                skills::save_skill(&p2, payload, edit_now).await
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(edit_done.status, "done");
+        assert_eq!(
+            std::fs::read_to_string(&skill_file).unwrap(),
+            "---\nname: my-skill\ndescription: \"Write release notes.\"\ncustom: keep-me\n---\n\nCollect merged PRs and group them.\n"
+        );
+        let backup =
+            knowledge::backups_dir(&saved_data).join("Skills/my-skill/SKILL.20261231-153900.md");
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), with_extra);
     }
 }

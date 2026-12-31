@@ -31,18 +31,18 @@ const MISSING_DIR_MSG: &str = "That folder doesn't exist or can't be read.";
 const NOT_DIR_MSG: &str = "Data path must be a folder.";
 const ROOT_MSG: &str = "Choose a folder, not a whole drive.";
 const HOME_MSG: &str = "Your home folder can't be used as the data folder.";
-const LINK_MSG: &str = "Data folder can't be a symlink or junction.";
+pub(crate) const LINK_MSG: &str = "Data folder can't be a symlink or junction.";
 const INVALID_PATH_MSG: &str = "Data folder path isn't valid UTF-8.";
 const SUBDIR_MSG: &str = "Couldn't create the Knowledge or Backups folder.";
 const UNREADABLE_PAGE_MSG: &str = "That page can't be read.";
 const PAGE_TOO_LONG_MSG: &str = "That page is too long to change here. Edit the file yourself.";
 const TITLE_REQUIRED_MSG: &str = "A new page needs a title.";
-const NOTHING_CHANGED_MSG: &str = "Nothing would change.";
-const PAGE_CHANGED_MSG: &str = "The page changed. Ask again.";
+pub(crate) const NOTHING_CHANGED_MSG: &str = "Nothing would change.";
+pub(crate) const PAGE_CHANGED_MSG: &str = "The page changed. Ask again.";
 const BACKUP_FAILED_MSG: &str = "Couldn't keep a copy of the old page, so nothing was changed.";
 const SUBDIR_LINK_MSG: &str = "Knowledge folder contains a symlink or junction.";
 const WRITE_FAILED_MSG: &str = "Couldn't save that page.";
-const INTERNAL_MSG: &str = "Internal error.";
+pub(crate) const INTERNAL_MSG: &str = "Internal error.";
 const BAD_PATH_MSG: &str = "Invalid knowledge page path.";
 
 const SOURCE_NAME: &str = "Assistant knowledge";
@@ -53,7 +53,7 @@ const MAX_TYPE_CHARS: usize = 40;
 const MAX_DESC_CHARS: usize = 300;
 const MAX_TAGS: usize = 10;
 const MAX_TAG_CHARS: usize = 40;
-const MAX_CONTENT_EXTRA: usize = 4_000;
+pub(crate) const MAX_CONTENT_EXTRA: usize = 4_000;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -63,6 +63,7 @@ pub struct KnowledgeStatus {
     pub data_dir: Option<String>,
     pub available: bool,
     pub pages: usize,
+    pub skills: Vec<super::skills::SkillInfo>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -114,7 +115,7 @@ pub fn backups_dir(data: &Path) -> PathBuf {
     data.join("Backups")
 }
 
-fn ensure_real_dir(path: &Path) -> Result<(), String> {
+pub(crate) fn ensure_real_dir(path: &Path) -> Result<(), String> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() || projects::is_reparse_point(&meta) {
@@ -161,6 +162,7 @@ fn check_and_prepare_dir(chosen: &Path, home: Option<&Path>) -> Result<String, S
     }
     ensure_real_dir(&knowledge_dir(&canonical))?;
     ensure_real_dir(&backups_dir(&canonical))?;
+    super::skills::init_dir(&canonical)?;
     Ok(canonical_str)
 }
 
@@ -261,20 +263,23 @@ pub async fn status(pool: &SqlitePool) -> Result<KnowledgeStatus, String> {
             data_dir: None,
             available: false,
             pages: 0,
+            skills: Vec::new(),
         });
     };
     let data_str = local_docs::plain_path(&data).ok_or_else(|| INVALID_PATH_MSG.to_string())?;
     let knowledge = knowledge_dir(&data);
-    let (available, pages) = tokio::task::spawn_blocking(move || {
+    let skills_root = super::skills::skills_dir(&data);
+    let (available, pages, skills) = tokio::task::spawn_blocking(move || {
         let Ok(scan) = local_docs::scan_folder(&knowledge) else {
-            return (false, 0);
+            return (false, 0, Vec::new());
         };
         let count = scan
             .nodes
             .into_iter()
             .filter(|n| n.kind == "blob" && is_md_name(&n.name) && !is_reserved_name(&n.name))
             .count();
-        (true, count)
+        let skills = super::skills::list_at(&skills_root);
+        (true, count, skills)
     })
     .await
     .map_err(|_| INTERNAL_MSG.to_string())?;
@@ -282,10 +287,11 @@ pub async fn status(pool: &SqlitePool) -> Result<KnowledgeStatus, String> {
         data_dir: Some(data_str),
         available,
         pages,
+        skills,
     })
 }
 
-fn is_windows_device_name(stem: &str) -> bool {
+pub(crate) fn is_windows_device_name(stem: &str) -> bool {
     let upper = stem.to_ascii_uppercase();
     if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
         return true;
@@ -340,10 +346,14 @@ pub fn check_page_path(raw: &str) -> Result<String, String> {
 
 pub fn read_page_at(knowledge: &Path, rel: &str) -> Result<Option<String>, String> {
     let rel = check_page_path(rel)?;
-    std::fs::read_dir(knowledge).map_err(|_| UNAVAILABLE_MSG.to_string())?;
+    read_file_at(knowledge, &rel)
+}
+
+pub(crate) fn read_file_at(root: &Path, rel: &str) -> Result<Option<String>, String> {
+    std::fs::read_dir(root).map_err(|_| UNAVAILABLE_MSG.to_string())?;
 
     let segments: Vec<&str> = rel.split('/').collect();
-    let mut cur = knowledge.to_path_buf();
+    let mut cur = root.to_path_buf();
     for (i, seg) in segments.iter().enumerate() {
         cur.push(seg);
         let is_last = i + 1 == segments.len();
@@ -364,7 +374,7 @@ pub fn read_page_at(knowledge: &Path, rel: &str) -> Result<Option<String>, Strin
         }
     }
 
-    let Some((full, _format)) = local_docs::resolve_file(knowledge, &rel) else {
+    let Some((full, _format)) = local_docs::resolve_file(root, rel) else {
         return Err(UNREADABLE_PAGE_MSG.to_string());
     };
     local_docs::read_text(&full)
@@ -434,7 +444,7 @@ fn new_frontmatter(
 
 /// Returns the frontmatter slice from byte 0 up to and including the closing
 /// `---` line (and its line ending, if present).
-fn split_frontmatter(text: &str) -> Option<&str> {
+pub(crate) fn split_frontmatter(text: &str) -> Option<&str> {
     let bytes = text.as_bytes();
     let after_open = if bytes.starts_with(b"---\r\n") {
         5
@@ -558,7 +568,12 @@ pub fn build_page(before: Option<&str>, args: &NewPage, now: &str) -> Result<Str
     }
 }
 
-fn check_one_line(raw: &str, label: &str, min: usize, max: usize) -> Result<String, String> {
+pub(crate) fn check_one_line(
+    raw: &str,
+    label: &str,
+    min: usize,
+    max: usize,
+) -> Result<String, String> {
     if raw.chars().any(char::is_control) {
         return Err(format!(
             "{label} must be one line without control characters."
@@ -756,12 +771,17 @@ fn create_safe_parents(root: &Path, dir_segments: &[&str]) -> Result<PathBuf, St
     Ok(parent_canon)
 }
 
-fn save_page_at(data: &Path, payload: &PagePayload, now: OffsetDateTime) -> Result<String, String> {
-    let rel = check_page_path(&payload.path)?;
-    let knowledge = knowledge_dir(data);
-    std::fs::read_dir(&knowledge).map_err(|_| UNAVAILABLE_MSG.to_string())?;
+pub(crate) fn save_file_at(
+    data: &Path,
+    root: &Path,
+    backup_subdir: &str,
+    rel: &str,
+    payload: &PagePayload,
+    now: OffsetDateTime,
+) -> Result<(), String> {
+    std::fs::read_dir(root).map_err(|_| UNAVAILABLE_MSG.to_string())?;
 
-    let current = read_page_at(&knowledge, &rel)?;
+    let current = read_file_at(root, rel)?;
     if current != payload.before {
         return Err(PAGE_CHANGED_MSG.to_string());
     }
@@ -772,11 +792,11 @@ fn save_page_at(data: &Path, payload: &PagePayload, now: OffsetDateTime) -> Resu
         .ok_or_else(|| INTERNAL_MSG.to_string())?;
 
     if payload.before.is_some() {
-        let Some((src, _)) = local_docs::resolve_file(&knowledge, &rel) else {
+        let Some((src, _)) = local_docs::resolve_file(root, rel) else {
             return Err(BACKUP_FAILED_MSG.to_string());
         };
         let backups_root = backups_dir(data);
-        let backup_base = backups_root.join("Knowledge");
+        let backup_base = backups_root.join(backup_subdir);
         let stem = rel
             .strip_suffix(".md")
             .ok_or_else(|| INTERNAL_MSG.to_string())?;
@@ -793,7 +813,7 @@ fn save_page_at(data: &Path, payload: &PagePayload, now: OffsetDateTime) -> Resu
             .map_err(|_| BACKUP_FAILED_MSG.to_string())?;
     }
 
-    let parent_canon = create_safe_parents(&knowledge, parent_segments)?;
+    let parent_canon = create_safe_parents(root, parent_segments)?;
     let target = parent_canon.join(file_name);
 
     let tmp_path = parent_canon.join(temp_file_name());
@@ -818,6 +838,13 @@ fn save_page_at(data: &Path, payload: &PagePayload, now: OffsetDateTime) -> Resu
 
     std::fs::rename(&tmp_path, &target).map_err(|_| WRITE_FAILED_MSG.to_string())?;
     guard.disarm();
+    Ok(())
+}
+
+fn save_page_at(data: &Path, payload: &PagePayload, now: OffsetDateTime) -> Result<String, String> {
+    let rel = check_page_path(&payload.path)?;
+    let knowledge = knowledge_dir(data);
+    save_file_at(data, &knowledge, "Knowledge", &rel, payload, now)?;
     Ok(format!("Saved knowledge page {rel}."))
 }
 
