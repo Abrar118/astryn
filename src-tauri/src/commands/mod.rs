@@ -41,7 +41,6 @@ pub mod phone;
 pub mod reports;
 pub mod slack;
 pub mod teams;
-pub mod whatsapp;
 
 const GITHUB_TOKEN_ACCOUNT: &str = "github_token";
 pub(crate) const LLM_API_KEY_ACCOUNT: &str = "llm_api_key";

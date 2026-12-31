@@ -2,7 +2,6 @@ import type {
   ChatCatchup,
   GithubPr,
   GoogleEvent,
-  WhatsappAccount,
   IssueListItem,
   Notification,
   SlackCatchup,
@@ -19,11 +18,10 @@ export type DashboardInput = {
   /** The viewer's id in each active tracker; tasks assigned to any of them are "mine". */
   viewerIds: readonly string[];
   today: string;
-  /** GitLab merge requests, Google Chat catch-up, today's events and WhatsApp counts. */
+  /** GitLab merge requests, Google Chat catch-up and today's events. */
   mrs?: GithubPr[];
   chat?: ChatCatchup;
   events?: GoogleEvent[];
-  whatsapp?: WhatsappAccount[];
   /** The current instant, for meetings about to start. */
   now?: Date;
   /** Which sources are on (`tracker`: any task tracker, `inbox`: Linear notifications); absent counts as on. */
@@ -35,7 +33,6 @@ export type DashboardInput = {
     gitlab?: boolean;
     chat?: boolean;
     calendar?: boolean;
-    whatsapp?: boolean;
   };
 };
 
@@ -53,7 +50,6 @@ function gated(input: DashboardInput): DashboardInput {
     gitlab = true,
     chat = true,
     calendar = true,
-    whatsapp = true,
   } = input.active ?? {};
   return {
     ...input,
@@ -64,7 +60,6 @@ function gated(input: DashboardInput): DashboardInput {
     mrs: gitlab ? input.mrs : undefined,
     chat: chat ? input.chat : undefined,
     events: calendar ? input.events : undefined,
-    whatsapp: whatsapp ? input.whatsapp : undefined,
   };
 }
 
@@ -77,8 +72,8 @@ export type DashboardMetrics = {
 
 export type AttentionItem = {
   key: string;
-  source: "task" | "github" | "gitlab" | "bitbucket" | "slack" | "inbox" | "chat" | "meeting" | "mail" | "whatsapp";
-  target: "issue" | "prs" | "gitlab-mrs" | "bitbucket-prs" | "inbox" | "chat" | "calendar" | "whatsapp";
+  source: "task" | "github" | "gitlab" | "bitbucket" | "slack" | "inbox" | "chat" | "meeting" | "mail";
+  target: "issue" | "prs" | "gitlab-mrs" | "bitbucket-prs" | "inbox" | "chat" | "calendar";
   entityId: string | null;
   context: string;
   title: string;
@@ -279,21 +274,6 @@ export function attentionItems(raw: DashboardInput, limit = Infinity): Attention
 
   items.push(...meetingItems(input.events ?? [], input.now ?? new Date()));
   items.push(...chatItems(input.chat));
-  for (const account of input.whatsapp ?? []) {
-    if (account.unread === 0) continue;
-    items.push({
-      key: `whatsapp:${account.id}`,
-      source: "whatsapp",
-      target: "whatsapp",
-      entityId: account.id,
-      context: account.name,
-      title: `${account.unread} unread`,
-      detail: "WhatsApp",
-      tone: "info",
-      rank: 3,
-      sortAt: "",
-    });
-  }
 
   for (const mention of input.slack?.mentions ?? []) {
     items.push({

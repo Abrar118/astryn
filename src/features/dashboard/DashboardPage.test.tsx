@@ -278,7 +278,7 @@ vi.mock("@/lib/queries", () => ({
 }));
 
 // The later sources are off unless a test turns them on.
-const LATER = ["gitlab", "google-chat", "google-calendar", "whatsapp"];
+const LATER = ["gitlab", "google-chat", "google-calendar"];
 vi.mock("@/lib/gitlabQueries", () => ({
   useGitlabMrs: () => ({ data: undefined, isError: false, isLoading: false }),
   useGitlabStatus: () => ({ data: undefined, isError: false, isLoading: false }),
@@ -288,7 +288,6 @@ vi.mock("@/lib/googleQueries", () => ({
   useGoogleEvents: () => ({ data: undefined, isError: false }),
   useGoogleReady: () => ({ ready: false, needsReconnect: false, loaded: false }),
 }));
-vi.mock("@/lib/whatsappQueries", () => ({ useWhatsappAccounts: () => ({ data: undefined }) }));
 vi.mock("@tanstack/react-query", async (orig) => ({
   ...(await orig<typeof import("@tanstack/react-query")>()),
   useQueryClient: () => ({ invalidateQueries }),

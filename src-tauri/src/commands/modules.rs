@@ -283,14 +283,8 @@ pub async fn remove_module_data_logic(
             db::docs::wipe_clickup_cache(pool).await.map_err(db_err)?;
             keychain(&store, |s| s.delete(super::clickup::CLICKUP_TOKEN_ACCOUNT)).await?;
         }
-        // The account list; each login's folder is removed by the command.
-        ModuleId::Whatsapp => {
-            db::save_setting(pool, crate::whatsapp::ACCOUNTS_KEY, "[]")
-                .await
-                .map_err(db_err)?;
-        }
-        // Nothing persisted: in-memory state only.
-        ModuleId::Reports | ModuleId::LinkPreviews => {}
+        // Nothing persisted: in-memory state or read live only.
+        ModuleId::Reports | ModuleId::LinkPreviews | ModuleId::GoogleClassroom => {}
     }
     Ok(())
 }
@@ -407,14 +401,6 @@ pub async fn set_enabled_modules(
         crate::assistant::engine::shut_down(&state).await;
     }
     state.phone.apply(&app).await;
-    if disabled.contains(&ModuleId::Whatsapp) {
-        crate::whatsapp::close_all(&app);
-    } else if state.module_active(ModuleId::Whatsapp) {
-        let accounts = crate::whatsapp::load_accounts(&state.pool)
-            .await
-            .map_err(|_| CmdError::Internal)?;
-        crate::whatsapp::start(&app, &accounts);
-    }
     modules_view(&state)
 }
 
@@ -460,11 +446,6 @@ pub async fn remove_module_data(
         state.phone.stop().await;
     }
     remove_module_data_locked(&state.pool, state.secret_store.clone(), &state.modules, id).await?;
-    if id == ModuleId::Whatsapp {
-        if let Some(root) = crate::whatsapp::data_root(&app) {
-            let _ = std::fs::remove_dir_all(root);
-        }
-    }
     Ok(())
 }
 

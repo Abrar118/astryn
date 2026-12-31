@@ -16,9 +16,14 @@ const cmd = vi.hoisted(() => ({
 const sources = vi.hoisted(() => ({
   current: [] as { kind: string; location: string | null; accountId?: string | null }[],
 }));
+const refreshDocsSource = vi.hoisted(() => vi.fn(async () => ({ fileCount: 0, truncated: false })));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("@/lib/commands", () => cmd);
-vi.mock("@/lib/queries", () => ({ useDocsSources: () => ({ data: sources.current }) }));
-vi.mock("goey-toast", () => ({ gooeyToast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("@/lib/queries", () => ({
+  useDocsSources: () => ({ data: sources.current }),
+  refreshDocsSource,
+}));
+vi.mock("goey-toast", () => ({ gooeyToast: toast }));
 
 import { GoogleDrivePanel } from "./GoogleDrivePanel";
 
@@ -113,5 +118,28 @@ describe("GoogleDrivePanel", () => {
     cmd.listGoogleDriveFolders.mockRejectedValue("Google denied access.");
     renderIt();
     expect(await screen.findByRole("alert")).toHaveTextContent("Google denied access.");
+  });
+
+  it("syncs only the newly added folder and announces the sync", async () => {
+    cmd.listGoogleDriveFolders.mockResolvedValue([{ location: "folder/F1", name: "Specs" }]);
+    renderIt();
+    fireEvent.click(await screen.findByRole("button", { name: "Add Specs" }));
+    await waitFor(() => expect(refreshDocsSource).toHaveBeenCalledWith(expect.any(QueryClient), "gdrive:folder/F1"));
+    expect(refreshDocsSource).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledWith("Added Specs. Syncing it now.");
+  });
+
+  it("shows a sync error toast while keeping the folder added when syncing fails", async () => {
+    cmd.listGoogleDriveFolders.mockResolvedValue([{ location: "folder/F1", name: "Specs" }]);
+    refreshDocsSource.mockRejectedValueOnce("Rate limited.");
+    renderIt();
+    fireEvent.click(await screen.findByRole("button", { name: "Add Specs" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Couldn't sync Specs", {
+        description: "Rate limited. Open it in Docs to try again.",
+      }),
+    );
+    expect(cmd.addGdriveDocsSource).toHaveBeenCalledWith("a1", "folder/F1");
+    expect(toast.success).toHaveBeenCalledWith("Added Specs. Syncing it now.");
   });
 });

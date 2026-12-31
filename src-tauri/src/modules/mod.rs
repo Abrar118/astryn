@@ -31,7 +31,7 @@ pub enum ModuleId {
     GoogleDrive,
     GoogleChat,
     Gmail,
-    Whatsapp,
+    GoogleClassroom,
 }
 
 impl ModuleId {
@@ -208,16 +208,16 @@ static MANIFEST: [ModuleSpec; 19] = [
         optional: &[],
     },
     ModuleSpec {
-        id: ModuleId::LocalTasks,
+        id: ModuleId::GoogleClassroom,
         kind: K::Provider,
-        provides: &[C::Tracker],
+        provides: &[],
         requires: &[],
         optional: &[],
     },
     ModuleSpec {
-        id: ModuleId::Whatsapp,
+        id: ModuleId::LocalTasks,
         kind: K::Provider,
-        provides: &[],
+        provides: &[C::Tracker],
         requires: &[],
         optional: &[],
     },
@@ -597,10 +597,6 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "get_gmail_thread"
         | "list_unanswered_mail"
         | "gmail_open_link" => Some(ModuleId::Gmail),
-        "list_whatsapp_accounts"
-        | "add_whatsapp_account"
-        | "open_whatsapp_account"
-        | "remove_whatsapp_account" => Some(ModuleId::Whatsapp),
         _ => None,
     }
 }
@@ -666,7 +662,6 @@ mod tests {
             ),
             ("google_chat.rs", include_str!("../commands/google_chat.rs")),
             ("gmail.rs", include_str!("../commands/gmail.rs")),
-            ("whatsapp.rs", include_str!("../commands/whatsapp.rs")),
         ] {
             let src = src.replace("\r\n", "\n");
             for chunk in src.split("#[tauri::command]").skip(1) {
@@ -845,6 +840,20 @@ mod tests {
         assert!(!has_capability(Capability::Chat, &mail));
         assert!(!ModuleId::LEGACY.contains(&ModuleId::Gmail));
         assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleChat));
+    }
+
+    #[test]
+    fn google_classroom_is_a_provider_with_no_capabilities() {
+        assert_eq!(
+            serde_json::to_string(&ModuleId::GoogleClassroom).unwrap(),
+            "\"google-classroom\""
+        );
+        let s = spec(ModuleId::GoogleClassroom);
+        assert_eq!(s.kind, ModuleKind::Provider);
+        assert!(s.provides.is_empty());
+        assert!(s.requires.is_empty());
+        assert!(s.optional.is_empty());
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleClassroom));
     }
 
     #[tokio::test]

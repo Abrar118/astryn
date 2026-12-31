@@ -16,6 +16,7 @@ Astryn asks only for the permissions of the Google features you turn on:
 | Google Tasks | Read and change your tasks |
 | Google Drive | Read files, to show the documents in the folders you pick |
 | Google Chat | Read spaces, members, messages and read status. It can't send messages. |
+| Google Classroom | Read your classes, your own work and grades, announcements and materials. It can't change anything. Read when the assistant needs it, not kept in the local database. |
 
 This data is used only to show your work in Astryn, search it, notify you, and let the assistant answer, summarise and suggest actions.
 

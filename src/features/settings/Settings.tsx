@@ -47,9 +47,6 @@ const SlackSection = lazy(() =>
 const TeamsSection = lazy(() =>
   import("./sections/TeamsSection").then((m) => ({ default: m.TeamsSection })),
 );
-const WhatsappSection = lazy(() =>
-  import("./sections/WhatsappSection").then((m) => ({ default: m.WhatsappSection })),
-);
 
 function SectionFallback() {
   return (
@@ -83,8 +80,6 @@ function SectionBody({ section }: { section: SettingsSection }) {
       return <GoogleSection />;
     case "clickup":
       return <ClickupSection />;
-    case "whatsapp":
-      return <WhatsappSection />;
     case "documentation":
       return <DocsSection />;
     case "ai":

@@ -104,8 +104,8 @@ describe("MODULES", () => {
       jira: { kind: "provider", provides: ["tracker"], requires: [], optional: [] },
       "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [] },
       "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [] },
-      whatsapp: { kind: "provider", provides: [], requires: [], optional: [] },
       gmail: { kind: "provider", provides: ["mail"], requires: [], optional: [] },
+      "google-classroom": { kind: "provider", provides: [], requires: [], optional: [] },
     });
   });
 });

@@ -674,6 +674,12 @@ pub async fn set_account_service_logic(
                     .await
                     .map_err(e)?;
             }
+            // Read live: nothing is cached for Classroom.
+            ModuleId::GoogleClassroom => {
+                gdb::unassign_service(&g.pool, account_id, module)
+                    .await
+                    .map_err(e)?;
+            }
             _ => return Err(CmdError::InvalidInput),
         }
     }
@@ -1787,6 +1793,35 @@ mod tests {
                 .map(|a| a.id.as_str())
                 .collect::<Vec<_>>(),
             [a2.as_str()]
+        );
+    }
+
+    #[tokio::test]
+    async fn disabling_classroom_just_unassigns_it() {
+        let (_d, g) = google().await;
+        let a1 = finish_sign_in_logic(
+            &g,
+            grant("one@corp.example", Some("rt1"), &["openid"]),
+            &[ModuleId::GoogleClassroom],
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            gdb::accounts_for_service(&g.pool, ModuleId::GoogleClassroom)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        set_account_service_logic(&g, &a1, ModuleId::GoogleClassroom, false)
+            .await
+            .unwrap();
+        assert!(
+            gdb::accounts_for_service(&g.pool, ModuleId::GoogleClassroom)
+                .await
+                .unwrap()
+                .is_empty()
         );
     }
 

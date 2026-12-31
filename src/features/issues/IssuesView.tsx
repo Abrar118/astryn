@@ -55,7 +55,7 @@ import { useLocalTree } from "@/lib/localTaskQueries";
 import { MODULES, useModules } from "@/lib/modules";
 import { dhakaDateFromTimestamp, dhakaToday, isOverdue } from "@/lib/dates";
 import type { IssueListItem, IssueFilters, LocalSpace, LocalTask, UpdateIssuePatch, WorkflowState } from "@/lib/commands";
-import { assigneeChoices } from "@/features/calendar/FilterBar";
+import { assigneeChoices } from "@/lib/assigneeChoices";
 import { dropPosition, nestTasks } from "./rowOrder";
 import { isClosed } from "@/features/local-tasks/localTaskModel";
 import { QuickAdd } from "@/features/local-tasks/QuickAdd";

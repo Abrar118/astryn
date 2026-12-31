@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GoogleEvent } from "@/lib/commands";
-import { dhakaWallClock, eventTimeLabel, eventsOnDay, toCalendarEvent } from "./googleEvents";
+import { dhakaWallClock, eventTimeLabel, eventsOnDay, isShortEvent, toCalendarEvent } from "./googleEvents";
 
 const ev = (over: Partial<GoogleEvent>): GoogleEvent => ({
   accountId: "a1", accountEmail: "work@corp.example", id: "a", calendarId: "me", calendarName: "Work",
@@ -29,6 +29,13 @@ describe("Google event helpers", () => {
     expect(eventTimeLabel(ev({}))).toBe("02:30–03:00");
     expect(eventTimeLabel(ev({ allDay: true, startDay: "2026-12-10", endDay: "2026-12-10" }))).toBe("All day");
     expect(eventTimeLabel(ev({ allDay: true, startDay: "2026-12-10", endDay: "2026-12-11" }))).toBe("Dec 10 – Dec 11");
+  });
+
+  it("treats timed events of 45 minutes or less as short", () => {
+    expect(isShortEvent(ev({}))).toBe(true);
+    expect(isShortEvent(ev({ startAt: "2026-12-06T20:00:00Z", endAt: "2026-12-06T20:45:00Z" }))).toBe(true);
+    expect(isShortEvent(ev({ startAt: "2026-12-06T20:00:00Z", endAt: "2026-12-06T20:46:00Z" }))).toBe(false);
+    expect(isShortEvent(ev({ allDay: true, startAt: "2026-12-10", endAt: "2026-12-11" }))).toBe(false);
   });
 
   it("puts all-day events first and includes multi-day events on each day they touch", () => {

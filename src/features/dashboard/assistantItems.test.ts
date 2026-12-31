@@ -119,21 +119,19 @@ describe("fromAssistant", () => {
     ]);
   });
 
-  it("keeps only whatsapp and inbox from fixed and appends them after assistant items", () => {
+  it("keeps only inbox from fixed and appends it after assistant items", () => {
     const rows: RankedItem[] = [
       ranked({ key: "mail:a:t1", source: "mail", rank: 3 }),
     ];
     const fixed: AttentionItem[] = [
       fixedItem({ key: "task:1", source: "task", target: "issue" }),
       fixedItem({ key: "github:1", source: "github", target: "prs" }),
-      fixedItem({ key: "whatsapp:w1", source: "whatsapp", target: "whatsapp" }),
       fixedItem({ key: "inbox:n1", source: "inbox", target: "inbox" }),
     ];
 
     const { items } = fromAssistant(rows, fixed);
-    expect(items.map((i) => i.key)).toEqual(["mail:a:t1", "whatsapp:w1", "inbox:n1"]);
+    expect(items.map((i) => i.key)).toEqual(["mail:a:t1", "inbox:n1"]);
     expect(items[1].assistantKey).toBeUndefined();
-    expect(items[2].assistantKey).toBeUndefined();
   });
 
   it("keeps itemVersion stable when only reason or action changes", () => {

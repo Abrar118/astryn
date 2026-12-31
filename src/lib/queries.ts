@@ -714,6 +714,19 @@ export function useDocPdf(sourceId: string | null, path: string | null, enabled:
  * Disabled when the caller says the source can't sync (GitHub source without a
  * token, unavailable provider) or no source is selected.
  */
+/** Sync one docs source and invalidate every docs query that reflects it. */
+export async function refreshDocsSource(qc: QueryClient, sourceId: string) {
+  const result = await syncDocs(sourceId);
+  await qc.invalidateQueries({ queryKey: ["docs-tree", sourceId] });
+  await qc.invalidateQueries({ queryKey: ["doc-content", sourceId] });
+  await qc.invalidateQueries({ queryKey: ["docs-search"] });
+  await qc.invalidateQueries({ queryKey: ["docs-index-status"] });
+  // File counts live on the source rows, so the picker/Settings refresh too.
+  await qc.invalidateQueries({ queryKey: ["docs-sources"] });
+  await qc.invalidateQueries({ queryKey: ["docs-status"] });
+  return result;
+}
+
 export function useDocsSync(sourceId: string | null, enabled: boolean) {
   const qc = useQueryClient();
   const on = useOwnerActive("docs");
@@ -723,15 +736,7 @@ export function useDocsSync(sourceId: string | null, enabled: boolean) {
     refetchOnWindowFocus: false,
     queryFn: async () => {
       try {
-        const result = await syncDocs(sourceId as string);
-        await qc.invalidateQueries({ queryKey: ["docs-tree", sourceId] });
-        await qc.invalidateQueries({ queryKey: ["doc-content", sourceId] });
-        await qc.invalidateQueries({ queryKey: ["docs-search"] });
-        await qc.invalidateQueries({ queryKey: ["docs-index-status"] });
-        // File counts live on the source rows, so the picker/Settings refresh too.
-        await qc.invalidateQueries({ queryKey: ["docs-sources"] });
-        await qc.invalidateQueries({ queryKey: ["docs-status"] });
-        return result;
+        return await refreshDocsSource(qc, sourceId as string);
       } catch (err) {
         if (!isModuleOff(err)) gooeyToast.error("Couldn't refresh docs", { description: errorText(err) });
         throw err;

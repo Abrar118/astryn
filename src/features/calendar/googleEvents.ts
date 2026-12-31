@@ -23,7 +23,7 @@ export function dhakaWallClock(iso: string): string {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`;
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const shortDay = (day: string) => `${MONTHS[Number(day.slice(5, 7)) - 1]} ${Number(day.slice(8, 10))}`;
 
 /** "10:00–10:30", "All day", or "Dec 10 – Dec 11" for a multi-day all-day event (Dhaka time). */
@@ -38,6 +38,14 @@ export function eventTimeLabel(e: GoogleEvent): string {
 /** The start time alone, for compact chips ("10:00"); empty for all-day events. */
 export function eventStartLabel(e: GoogleEvent): string {
   return e.allDay ? "" : clock.format(new Date(e.startAt));
+}
+
+const SHORT_EVENT_MS = 45 * 60_000;
+
+/** True when a timed event lasts 45 minutes or less. */
+export function isShortEvent(e: GoogleEvent): boolean {
+  if (e.allDay) return false;
+  return Date.parse(e.endAt) - Date.parse(e.startAt) <= SHORT_EVENT_MS;
 }
 
 /** FullCalendar input for an event: read-only, tagged so the page can tell it from a task. */

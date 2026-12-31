@@ -18,7 +18,7 @@ export type AlertSources = Record<string, Alert[] | undefined>;
 export type Seen = Record<string, string[]>;
 
 /** Sources that notify even the first time: nothing about them is backlog. */
-const NOTIFY_FROM_THE_START = new Set(["meetings", "whatsapp"]);
+const NOTIFY_FROM_THE_START = new Set(["meetings"]);
 
 /** More than this at once becomes one summary. */
 const MAX_SEPARATE = 3;

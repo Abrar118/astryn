@@ -19,10 +19,10 @@ import {
   BookText,
   BrainCircuit,
   Calendar,
+  GraduationCap,
   Inbox,
   LayoutDashboard,
   Link2,
-  MessageCircle,
   List,
   ListTodo,
   NotebookPen,
@@ -219,10 +219,10 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   teams: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Microsoft Teams", icon: TeamsIcon, description: "Unread chats and mentions from Teams.", removes: ["Teams sign-in", "app registration settings", "cached Teams messages"] },
   "google-tasks": { kind: "provider", provides: ["tracker"], requires: [], optional: [], name: "Google Tasks", icon: GoogleTasksIcon, description: "Your Google Tasks lists as an editable tracker: Issues and Calendar.", removes: ["cached task lists and tasks (they stay in Google; your Google sign-in is kept, sign out in Settings, Google)"] },
   "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [], name: "Google Calendar", icon: GoogleCalendarIcon, description: "Your Google Calendar events beside tasks on Calendar.", removes: ["cached events", "which calendars are shown (your Google sign-in is kept; sign out in Settings, Google)"] },
-  "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "Google Drive", icon: GoogleDriveIcon, description: "Google Docs in the Drive folders you pick, as a documentation source.", removes: ["cached Google Docs and their search index (the folders you picked stay; your Google sign-in is kept)"] },
+  "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "Google Drive", icon: GoogleDriveIcon, description: "Google Docs, Slides, Markdown and text files in the Drive folders you pick, as a documentation source. Slides give their text only, no pictures.", removes: ["cached Google Docs and their search index (the folders you picked stay; your Google sign-in is kept)"] },
   "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Google Chat", icon: GoogleChatIcon, description: "Unread spaces, DMs, mentions and threads from Google Chat.", removes: ["cached Google Chat messages (your Google sign-in is kept; sign out in Settings, Google)"] },
   gmail: { kind: "provider", provides: ["mail"], requires: [], optional: [], name: "Gmail", icon: GmailIcon, description: "Your unread inbox, grouped by category. Keeps the text of the last 30 days of inbox and sent mail on this computer.", removes: ["cached mail, including the message text of the last 30 days (your Google sign-in is kept; sign out in Settings, Google)"] },
-  whatsapp: { kind: "provider", provides: [], requires: [], optional: [], name: "WhatsApp", icon: MessageCircle, description: "WhatsApp Web in its own window for each account, with unread counts.", removes: ["your WhatsApp account list and their logins on this computer"] },
+  "google-classroom": { kind: "provider", provides: [], requires: [], optional: [], name: "Google Classroom", icon: GraduationCap, description: "Lets the assistant read your classes, work, due dates, grades and announcements. Read-only, fetched when you ask.", removes: [] },
 };
 
 export const MODULE_IDS = Object.keys(MODULES) as ModuleId[];
@@ -292,7 +292,7 @@ const CAPABILITY_NOUN: Record<Capability, string> = {
 };
 
 /** Modules that share the one Google account (Settings, Google). Add a module here when it joins it. */
-export const GOOGLE_MODULES: ModuleId[] = ["google-calendar", "google-drive", "google-chat", "gmail", "google-tasks"];
+export const GOOGLE_MODULES: ModuleId[] = ["google-calendar", "google-drive", "google-chat", "gmail", "google-tasks", "google-classroom"];
 
 /** "A or B", "A, B or C". */
 const orList = (names: string[]) => (names.length > 2 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names.join(" or "));

@@ -642,6 +642,10 @@
   -webkit-backdrop-filter: blur(24px) saturate(150%);
   backdrop-filter: blur(24px) saturate(150%);
 }
+/* Beat FullCalendar's runtime-injected .fc-more-popover z-index: 9999 so event details (z-index: 60) open above it. */
+.fc .fc-popover.fc-more-popover {
+  z-index: 50;
+}
 .fc .fc-popover-header {
   background: transparent;
   color: var(--foreground);
@@ -1162,6 +1166,195 @@
   outline-offset: -2px;
 }
 
+/* Calendar page layout and calm chip variants (scoped so Issues CalendarView keeps .cal-chip). */
+.calendar-surface .fc {
+  --fc-today-bg-color: transparent;
+}
+
+.calendar-surface .fc .fc-col-header-cell-cushion {
+  padding: 0.5rem 0.5rem;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: none;
+  color: var(--muted-foreground);
+}
+
+.calendar-surface .fc .fc-col-header-cell.fc-day-today .fc-col-header-cell-cushion {
+  margin: 0;
+  padding: 0.5rem 0.5rem;
+  border-radius: 0;
+  background: transparent;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.calendar-surface .cal-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.calendar-surface .cal-head-day {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.calendar-surface .cal-head-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+.calendar-surface .cal-head-num[data-today="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 500;
+}
+
+.calendar-surface .fc .fc-daygrid-day-top {
+  justify-content: center;
+}
+
+.calendar-surface .fc .fc-daygrid-event,
+.calendar-surface .fc .fc-daygrid-event.fc-event-start,
+.calendar-surface .fc .fc-daygrid-event.fc-event-end {
+  margin: 1px 6px 0 2px;
+  padding: 0;
+}
+
+.calendar-surface .fc .fc-daygrid-event .fc-event-main {
+  min-width: 0;
+}
+
+.calendar-surface .fc .fc-daygrid-dot-event {
+  padding: 0;
+}
+
+.calendar-surface .fc .fc-daygrid-dot-event:hover {
+  background: transparent;
+}
+
+.calendar-surface .fc .fc-daygrid-more-link {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 1px 6px;
+  margin: 0 2px;
+}
+
+.calendar-surface .fc .fc-timegrid-slot {
+  height: 24px;
+}
+
+.calendar-surface .fc .fc-timegrid-slot-minor {
+  border-top-style: none;
+}
+
+.calendar-surface .fc .fc-timegrid-event {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
+
+.calendar-surface .cal-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--chip) 34%, var(--background));
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: box-shadow 150ms ease;
+}
+
+.calendar-surface .cal-task-ring {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  border: 2px solid var(--chip);
+}
+
+.calendar-surface .cal-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background-color 150ms ease;
+}
+
+.calendar-surface .fc-event:hover .cal-line {
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+
+.calendar-surface .cal-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--chip);
+}
+
+.calendar-surface .cal-block {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--chip) 34%, var(--background));
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 14px;
+  overflow: hidden;
+  outline: 1px solid var(--background);
+  transition: box-shadow 150ms ease;
+}
+
+.calendar-surface .fc-event:hover .cal-bar,
+.calendar-surface .fc-event:hover .cal-block {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 35%, transparent);
+}
+
+.calendar-surface .fc-scrollgrid .cal-past {
+  color: var(--muted-foreground);
+}
+
+.calendar-surface .fc-scrollgrid .cal-past:not(.cal-line) {
+  background: color-mix(in oklab, var(--chip) 18%, var(--background));
+}
+
+.calendar-surface .fc-scrollgrid .cal-past .cal-dot {
+  opacity: 0.55;
+}
+
 /* Unscheduled rail rows */
 .cal-rail-list > li + li {
   margin-top: 4px;
@@ -1188,6 +1381,11 @@
 .calendar-surface .fc-scroller {
   scrollbar-color: color-mix(in oklab, var(--muted-foreground) 72%, transparent) var(--background);
   scrollbar-width: thin;
+}
+
+/* Only the time grid scrolls; the header and all-day rows just reserve the same gutter. */
+.calendar-surface .fc-timeGridWeek-view .fc-scrollgrid-section:not(.fc-scrollgrid-section-liquid) .fc-scroller {
+  scrollbar-color: transparent transparent;
 }
 
 /* The rail gives the grid room in a narrow split pane. */
