@@ -55,6 +55,25 @@ On first run, a picker lets you choose which modules and screens to turn on.
 - **Agent access** — a coding agent such as Claude Code can also read Jira tickets, merge requests and pipelines, and, behind its own switch, Google Chat mentions.
 - **Coding sessions and pull requests** — after your explicit approval, the local assistant can start an interactive Claude Code or Antigravity session in an allowlisted project folder, or push a non-protected branch by its exact HEAD commit and open a GitHub pull request or GitLab merge request. The MCP server never exposes these tools.
 
+### Phone companion
+
+Reach your local assistant's brief, chat, approvals, and reminders from your iPhone over your private Tailscale network (requires the AI module and the assistant to be turned on). Your PC must be on and awake with Astryn running.
+
+**On your PC:**
+
+1. Install [Tailscale](https://tailscale.com/download) and sign in.
+2. In the Tailscale admin console under **DNS**, turn on **MagicDNS** and **HTTPS certificates**.
+3. Copy your PC's Tailscale name (for example `my-pc.tail1234.ts.net`).
+4. In Astryn, open **Settings → AI**, turn on the assistant, enter your PC's Tailscale name under **Phone**, click **Save**, and turn on **Allow my phone**.
+5. Run `tailscale serve --bg 47822` in a terminal on your PC. **Never use `tailscale funnel`** — your assistant must stay on your private tailnet, and Astryn rejects Funnel requests.
+
+**On your iPhone:**
+
+1. Install Tailscale from the App Store and sign in with the **same Tailscale account**.
+2. Keep Tailscale connected and open `https://<your-pc-name>` in Safari.
+3. In Safari, tap **Share → Add to Home Screen**, then open Astryn from the Home Screen. It has its own sign-in, and notifications only work there.
+4. On your PC, click **Pair a phone** in **Settings → AI → Phone**, then enter the 8-digit code on your iPhone (the code expires after 5 minutes).
+
 ### WhatsApp
 
 - **WhatsApp Web in its own window**, up to five accounts, each with a separate login (macOS 14 or newer for separate logins on a Mac). Astryn reads only the unread count from the window title, injects nothing and stores no messages.

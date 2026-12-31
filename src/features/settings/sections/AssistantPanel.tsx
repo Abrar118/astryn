@@ -122,10 +122,12 @@ export function AssistantPanel() {
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+      void qc.invalidateQueries({ queryKey: ["assistant", "phone"] });
     } catch (err) {
       gooeyToast.error("Couldn't update the assistant", { description: errorText(err) });
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.settings });
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+      void qc.invalidateQueries({ queryKey: ["assistant", "phone"] });
     } finally {
       setBusy(false);
     }

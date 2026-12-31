@@ -18,6 +18,7 @@ import { ASSISTANT_KEYS } from "@/lib/assistantQueries";
 import { SectionHeader } from "../SectionHeader";
 import { AssistantPanel } from "./AssistantPanel";
 import { LocalModelPanel } from "./LocalModelPanel";
+import { PhonePanel } from "./PhonePanel";
 import { ProjectsPanel } from "./ProjectsPanel";
 
 const DEFAULT_PROVIDER = "ollama";
@@ -219,6 +220,7 @@ export function AiSection() {
         </form>
       </SettingsPanel>
       <AssistantPanel />
+      <PhonePanel />
       <ProjectsPanel />
     </>
   );

@@ -210,7 +210,6 @@ impl Events {
             })
     }
 
-    #[cfg(test)]
     pub fn is_chat_busy(&self) -> bool {
         self.chat_busy.load(Ordering::SeqCst)
     }
