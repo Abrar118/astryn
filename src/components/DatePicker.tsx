@@ -44,7 +44,7 @@ export function DatePicker({
         triggerClassName ??
         "flex items-center gap-2 rounded-md px-1.5 py-1.5 text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-70"
       }
-      panelClassName="rounded-xl border border-border bg-popover p-2 shadow-[0_4px_16px_var(--overlay-shadow)]"
+      panelClassName="glass rounded-xl p-2"
       align="end"
       button={
         <span className="flex items-center gap-2">
@@ -72,7 +72,7 @@ export function DatePicker({
                 onChange(null);
                 close();
               }}
-              className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-md border-0 bg-muted px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X className="size-3.5" /> Clear due date
             </button>

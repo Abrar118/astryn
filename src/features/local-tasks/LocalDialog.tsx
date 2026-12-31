@@ -40,9 +40,9 @@ export function LocalDialog({
         aria-modal="true"
         aria-labelledby={headingId}
         onMouseDown={(e) => e.stopPropagation()}
-        className="lt-lifted flex max-h-[76vh] w-[min(560px,92vw)] flex-col overflow-hidden rounded-lg border border-border bg-popover"
+        className="glass flex max-h-[76vh] w-[min(560px,92vw)] flex-col overflow-hidden rounded-xl"
       >
-        <header className="flex items-center justify-between border-b border-border px-5 py-3">
+        <header className="flex items-center justify-between px-5 py-3">
           <h2 id={headingId} className="text-[15px] font-semibold tracking-tight text-foreground">
             {title}
           </h2>
@@ -57,7 +57,7 @@ export function LocalDialog({
           </button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <footer className="flex justify-end gap-2 border-t border-border px-5 py-3">{footer}</footer>}
+        {footer && <footer className="flex justify-end gap-2 px-5 py-3">{footer}</footer>}
       </div>
     </div>
   );

@@ -34,8 +34,8 @@ export function CalendarSection() {
                   aria-pressed={active}
                   onClick={() => toggleWorkday(day)}
                   className={cn(
-                    "dash-control flex flex-col items-start gap-2 rounded-md px-2.5 py-2 text-[12px] transition-colors hover:bg-accent",
-                    active ? "font-medium text-foreground" : "text-muted-foreground",
+                    "dash-control flex flex-col items-start gap-2 rounded-lg px-2.5 py-2 text-[12px] transition-colors hover:bg-accent",
+                    active ? "bg-muted font-medium text-foreground" : "text-muted-foreground",
                   )}
                 >
                   <IndicatorLamp tone={active ? "neutral" : "off"} />

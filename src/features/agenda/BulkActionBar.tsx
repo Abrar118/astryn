@@ -75,7 +75,7 @@ export function BulkActionBar({
   );
   if (editableIds.length === 0) {
     return (
-      <div className="flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 text-xs shadow-[0_4px_16px_var(--overlay-shadow)]">
+      <div className="glass flex items-center gap-1 rounded-xl px-2 py-1 text-xs">
         <span className="px-1 font-medium text-foreground">{selectedIds.length} selected</span>
         <span className="px-1 text-muted-foreground">read-only</span>
         {clear}
@@ -84,9 +84,9 @@ export function BulkActionBar({
   }
 
   return (
-    <div className="flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 text-xs shadow-[0_4px_16px_var(--overlay-shadow)]">
+    <div className="glass flex items-center gap-1 rounded-xl px-2 py-1 text-xs">
       <span className="px-1 font-medium text-foreground">{selectedIds.length} selected</span>
-      <span className="mx-0.5 h-4 w-px bg-border" />
+      <span className="mx-0.5" />
 
       <BarButton icon={<Check className="size-3.5" />} label="Status" disabled={!teamId} title={teamId ? undefined : "Select issues from one team to set status"} onClick={() => toggle("status")} open={open === "status"}>
         {teamStates.length === 0 ? (
@@ -131,7 +131,7 @@ export function BulkActionBar({
         ))}
       </BarButton>
 
-      <span className="mx-0.5 h-4 w-px bg-border" />
+      <span className="mx-0.5" />
       {clear}
     </div>
   );
@@ -171,7 +171,7 @@ function BarButton({
         {label}
       </button>
       {open && !disabled && (
-        <div className="absolute bottom-full left-0 mb-1 max-h-64 w-44 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-[0_8px_24px_var(--overlay-shadow)]">
+        <div className="glass absolute bottom-full left-0 mb-1 max-h-64 w-44 overflow-y-auto rounded-xl p-1">
           {children}
         </div>
       )}

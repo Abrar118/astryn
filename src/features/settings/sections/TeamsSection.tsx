@@ -172,7 +172,7 @@ export function TeamsSection() {
               <IndicatorLamp tone="neutral" />
               Open the Microsoft sign-in page and enter this code:
             </p>
-            <code className="w-fit rounded-md border border-border bg-muted px-3 py-1.5 font-mono text-lg tracking-widest text-foreground select-all">
+            <code className="w-fit rounded-lg bg-muted px-3 py-1.5 font-mono text-lg tracking-widest text-foreground select-all">
               {pending.userCode}
             </code>
             <div className="flex flex-wrap gap-2">

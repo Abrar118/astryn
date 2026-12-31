@@ -22,8 +22,8 @@ export function ReactionBar({
           title={agg.names.join(", ")}
           onClick={() => onToggle(agg)}
           aria-pressed={agg.reactedByMe}
-          className={`dash-control flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] transition-colors ${
-            agg.reactedByMe ? "border-primary/60 bg-primary/15 text-foreground" : "border-border text-muted-foreground hover:bg-accent"
+          className={`dash-control flex items-center gap-1 rounded-full px-2 py-0.5 text-[12px] transition-colors ${
+            agg.reactedByMe ? "bg-primary/15 text-foreground" : "bg-muted text-muted-foreground hover:bg-accent"
           }`}
         >
           <span>{emojiGlyph(agg.emoji)}</span>
@@ -35,7 +35,7 @@ export function ReactionBar({
         buttonTitle="Add reaction"
         buttonClassName="dash-control flex size-6 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
         button={<SmilePlus className="size-3.5" />}
-        panelClassName="issues-overlay flex gap-1 rounded-lg border border-border bg-popover p-1"
+        panelClassName="glass flex gap-1 rounded-xl p-1"
       >
         {(close) => (
           <>

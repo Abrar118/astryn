@@ -66,9 +66,9 @@ import { createUserMentionRemarkPlugin } from "./remarkUserMentions";
 export const FIELD_ROW =
   "dash-control flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-foreground transition-colors hover:bg-accent disabled:cursor-default disabled:hover:bg-transparent";
 /** A transient menu panel: the only surfaces in the panel that lift. */
-const MENU_PANEL = "issues-overlay rounded-lg border border-border bg-popover p-1";
+const MENU_PANEL = "glass rounded-xl p-1";
 const INPUT =
-  "w-full rounded-md border border-input bg-transparent px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-ring dark:bg-input/30";
+  "w-full rounded-md border-0 bg-muted px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring";
 /** Square icon button for headers and row actions. */
 export const ICON_BUTTON =
   "dash-control flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
@@ -701,7 +701,7 @@ export function TaskDetailView({
                   buttonTitle="Display options"
                   buttonClassName={ICON_BUTTON}
                   button={<SlidersHorizontal className="size-3.5" />}
-                  panelClassName="issues-overlay w-72 rounded-lg border border-border bg-popover p-3"
+                  panelClassName="glass w-72 rounded-xl p-3"
                 >
                   {() => (
                     <div className="space-y-3">
@@ -960,7 +960,7 @@ export function TaskDetailView({
           <RailSection title="Labels">
             <div className="flex flex-wrap items-center gap-1.5 px-2 pb-1">
               {m.labels.map((l) => (
-                <span key={l.id} className="flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-[12px] text-foreground">
+                <span key={l.id} className="flex items-center gap-1.5 rounded-full bg-muted px-2 py-0.5 text-[12px] text-foreground">
                   <span className="size-2 rounded-full" style={{ backgroundColor: l.color ?? "var(--muted-foreground)" }} />
                   {l.name}
                 </span>
@@ -1109,8 +1109,8 @@ function ResourceModal({
         }
       }}
     >
-      <section role="dialog" aria-modal="true" aria-labelledby="resource-modal-title" className="issues-overlay drawer-scrollbar flex max-h-[84vh] w-[min(760px,92vw)] flex-col overflow-hidden rounded-lg border border-border bg-popover">
-        <header className="flex items-start gap-3 border-b border-border px-5 py-3.5">
+      <section role="dialog" aria-modal="true" aria-labelledby="resource-modal-title" className="glass drawer-scrollbar flex max-h-[84vh] w-[min(760px,92vw)] flex-col overflow-hidden rounded-xl">
+        <header className="flex items-start gap-3 px-5 py-3.5">
           <div className="min-w-0 flex-1">
             <h2 id="resource-modal-title" className="truncate text-[15px] font-semibold tracking-tight text-foreground">{attachment.title}</h2>
             <p className="mt-0.5 truncate text-[13px] text-muted-foreground">{attachment.subtitle ?? attachment.sourceType ?? "Resource"}</p>

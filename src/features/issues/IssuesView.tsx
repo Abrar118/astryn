@@ -117,7 +117,7 @@ function isTyping(target: EventTarget | null): boolean {
 
 /** Toolbar filter controls: a quiet outline control on the faceplate. */
 const TOOL_CONTROL =
-  "dash-control flex h-7 items-center gap-1.5 rounded-md border border-input bg-transparent px-2 text-[12px] text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60 dark:bg-input/30";
+  "dash-control flex h-7 items-center gap-1.5 rounded-md border-0 bg-muted px-2 text-[12px] text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60";
 
 function loadConfig(key: string): ViewConfig {
   return parseViewConfig(localStorage.getItem(key));
@@ -282,7 +282,7 @@ function BoardCardView({
 const jiraSprintKey = (t: IssueListItem): string | null =>
   trackerOf(t.id) === "jira" && t.cycleNumber != null ? `jr_sprint_${t.cycleNumber}` : null;
 
-const CARD_CLASS = "rounded-lg border border-border bg-card p-3 transition-colors hover:bg-accent";
+const CARD_CLASS = "rounded-xl bg-card p-3 transition-colors hover:bg-accent";
 
 /** A draggable board card (@dnd-kit). Disabled groupings render it click-only. */
 function BoardCard({
@@ -385,7 +385,7 @@ function BoardColumn({ group, children }: { group: Group; children: ReactNode })
   return (
     <div
       ref={setNodeRef}
-      className={`flex w-80 shrink-0 flex-col border-r border-border transition-colors last:border-r-0 ${
+      className={`flex w-80 shrink-0 flex-col rounded-xl transition-colors ${
         isOver ? "bg-accent/40" : ""
       }`}
     >
@@ -443,7 +443,7 @@ function Popover({
         {trigger(open)}
       </button>
       {open && (
-        <div className="issues-overlay absolute right-0 z-30 mt-1 w-72 rounded-lg border border-border bg-popover p-3">
+        <div className="glass absolute right-0 z-30 mt-1 w-72 rounded-xl p-3">
           {children(() => setOpen(false))}
         </div>
       )}
@@ -745,7 +745,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
       )}
       <div className="flex h-full min-w-0 flex-1 flex-col bg-background">
         {/* Header: the page heading with its count as a reading, then the filters */}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-border px-4 pt-4 pb-3">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 px-4 pt-4 pb-3">
           <h1 className="mr-3 flex items-baseline gap-2 text-[20px] font-semibold tracking-tight text-foreground">
             {lockedSource ? MODULES[lockedSource].name : "Tickets"}
             <span className="dash-numeral text-[20px] text-muted-foreground" aria-label={`${visible.length} shown`}>
@@ -840,7 +840,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
                     ))}
                   </div>
 
-                  <div className="flex flex-col gap-2 border-t border-border pt-3">
+                  <div className="flex flex-col gap-2 pt-2">
                     {(viewMode === "list" || viewMode === "board") && (
                     <OptionRow label={viewMode === "board" ? "columns" : "grouping"}>
                       <select
@@ -872,7 +872,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
                     <LampToggle className="-mx-1.5" label="show sub-issues" on={showSubIssues} onClick={() => setShowSubIssues((v) => !v)} />
                   </div>
 
-                  <div className="flex justify-end border-t border-border pt-2.5">
+                  <div className="flex justify-end pt-2">
                     <button
                       type="button"
                       onClick={reset}
@@ -888,7 +888,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
         </div>
 
         {addTarget && (
-          <div className="border-b border-border px-1">
+          <div className="px-1 pb-1">
             <QuickAdd
               base={{ listId: addTarget }}
               label={canAdd ? "Add local task (N)" : "Add task (N)"}
@@ -970,7 +970,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
               ) : (
                 // Cards sit one lightness step above the faceplate; columns are
                 // separated by a single hairline rather than a gap.
-                <div className="drawer-scrollbar flex h-full overflow-x-auto bg-background">
+                <div className="drawer-scrollbar flex h-full gap-2 overflow-x-auto bg-background px-2">
                   {groups.map((g) => {
                     const statusId = addStatusId(g);
                     return (

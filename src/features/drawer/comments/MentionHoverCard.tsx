@@ -66,7 +66,7 @@ export function MentionHoverCard({ user, children }: { user: User; children: Rea
             style={style}
             onMouseEnter={open}
             onMouseLeave={scheduleClose}
-            className="issues-overlay w-72 rounded-lg border border-border bg-popover p-3"
+            className="glass w-72 rounded-xl p-3"
           >
             <div className="flex items-center gap-3">
               <Avatar name={user.name} src={user.avatarUrl} size={44} />
@@ -78,7 +78,7 @@ export function MentionHoverCard({ user, children }: { user: User; children: Rea
               </div>
             </div>
             {(time || user.teamName) && (
-              <div className="mt-3 space-y-1.5 border-t border-border/60 pt-3 text-[13px] text-foreground">
+              <div className="mt-3 space-y-1.5 pt-1 text-[13px] text-foreground">
                 {time && (
                   <div className="flex items-center gap-2">
                     <Clock className="size-3.5 shrink-0 text-muted-foreground" />

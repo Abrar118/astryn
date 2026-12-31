@@ -119,7 +119,7 @@ function Checklist({ d }: { d: Detail }) {
           onChange={(e) => setBody(e.target.value)}
           aria-label="New checklist item"
           placeholder="Add an item"
-          className="h-7 flex-1 rounded-md border border-transparent bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground focus:border-input"
+          className="h-7 flex-1 rounded-md border-0 bg-muted px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
         />
       </form>
     </DrawerSection>
@@ -147,7 +147,7 @@ function AddDependency({ d }: { d: Detail }) {
       buttonTitle="Add dependency"
       buttonClassName={`${ICON_BUTTON} size-6`}
       button={<Plus className="size-3.5" />}
-      panelClassName="w-80 rounded-md border border-border bg-popover p-2 lt-overlay"
+      panelClassName="glass w-80 rounded-xl p-2"
     >
       {(close) => (
         <>
@@ -172,7 +172,7 @@ function AddDependency({ d }: { d: Detail }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Find a task…"
-            className="mb-1 w-full rounded-md border border-input bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus:border-ring"
+            className="mb-1 w-full rounded-md border-0 bg-muted px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
           />
           {candidates.map((t) => (
             <PopoverItem
@@ -212,7 +212,7 @@ function AddLink({ taskId }: { taskId: string }) {
         onChange={(e) => setUrl(e.target.value)}
         aria-label="Link URL"
         placeholder="Paste a link and press Enter"
-        className="h-7 flex-1 rounded-md border border-transparent bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground focus:border-input"
+        className="h-7 flex-1 rounded-md border-0 bg-muted px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
       />
     </form>
   );
@@ -224,7 +224,7 @@ function LocalComment({ c }: { c: LocalCommentRow }) {
   const remove = useDeleteLocalComment();
   const [editing, setEditing] = useState(false);
   return (
-    <div className="group rounded-lg border border-border bg-card px-3.5 py-3">
+    <div className="group rounded-xl bg-card px-3.5 py-3">
       <div className="flex items-center gap-2">
         <Avatar name="You" size={22} />
         <span className="text-[13px] font-medium text-foreground">You</span>
@@ -239,7 +239,7 @@ function LocalComment({ c }: { c: LocalCommentRow }) {
               buttonTitle="Comment actions"
               buttonClassName="dash-control flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               button={<MoreHorizontal className="size-4" />}
-              panelClassName="issues-overlay w-40 rounded-lg border border-border bg-popover p-1"
+              panelClassName="glass w-40 rounded-xl p-1"
             >
               {(close) => <AuthorActionsMenu close={close} onEdit={() => setEditing(true)} onDelete={() => remove.mutate(c.id)} />}
             </Popover>

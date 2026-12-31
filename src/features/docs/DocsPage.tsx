@@ -103,7 +103,7 @@ function SourcePicker({
       align="start"
       buttonTitle="Switch documentation source"
       buttonClassName="dash-control flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-[15px] font-semibold tracking-tight text-foreground transition-colors hover:bg-accent"
-      panelClassName="max-h-[22rem] w-72 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-[0_4px_16px_var(--overlay-shadow)]"
+      panelClassName="glass max-h-[22rem] w-72 overflow-y-auto rounded-xl p-1"
       button={
         <>
           <span className="max-w-56 truncate">{active.name}</span>
@@ -124,7 +124,7 @@ function SourcePicker({
               }}
               className="flex w-full cursor-pointer items-start gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
             >
-              <span className="flex size-4 shrink-0 items-center justify-center pt-0.5 text-primary">
+              <span className="flex size-4 shrink-0 items-center justify-center pt-0.5 text-primary-text">
                 {s.id === active.id && <Check className="size-3.5" />}
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
@@ -138,7 +138,7 @@ function SourcePicker({
               </span>
             </button>
           ))}
-          <div className="my-1 h-px bg-border" />
+          <div className="my-1 h-px" />
           <button
             type="button"
             onClick={() => {
@@ -371,7 +371,7 @@ export function DocsPage({
 
   return (
     <main className="flex h-full min-h-0 flex-col">
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-3 py-2">
+      <header className="flex shrink-0 items-center justify-between gap-3 bg-background px-3 py-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <Button
             variant="ghost"

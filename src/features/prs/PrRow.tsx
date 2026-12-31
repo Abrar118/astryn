@@ -73,7 +73,7 @@ export function PrRow({
             event.currentTarget,
           );
         }}
-        className="dash-control absolute inset-0 z-0 transition-colors hover:bg-accent"
+        className="dash-control absolute inset-0 z-0 rounded-lg transition-colors hover:bg-accent"
       />
 
       <PrHealthLamp pr={pr} className="pointer-events-none relative z-10 flex h-5 items-center" />
@@ -94,7 +94,7 @@ export function PrRow({
                   openIssueTab(pr.linearIssueId!);
                 }}
                 onKeyDown={(event) => event.stopPropagation()}
-                className="dash-control pointer-events-auto relative z-20 rounded-md border border-input px-1.5 font-mono text-[12px] leading-5 text-foreground transition-colors hover:bg-background"
+                className="dash-control pointer-events-auto relative z-20 rounded-md border-0 bg-muted px-1.5 font-mono text-[12px] leading-5 text-foreground transition-colors hover:bg-background"
               >
                 {pr.linearIdentifier}
               </button>
@@ -110,7 +110,7 @@ export function PrRow({
                   openIssueTab(ticket.id);
                 }}
                 onKeyDown={(event) => event.stopPropagation()}
-                className="dash-control pointer-events-auto relative z-20 flex items-center gap-1.5 rounded-md border border-input px-1.5 font-mono text-[12px] leading-5 text-foreground transition-colors hover:bg-background"
+                className="dash-control pointer-events-auto relative z-20 flex items-center gap-1.5 rounded-md border-0 bg-muted px-1.5 font-mono text-[12px] leading-5 text-foreground transition-colors hover:bg-background"
               >
                 <StatusIcon type={ticket.stateType} color={ticket.stateColor} />
                 {ticket.identifier}

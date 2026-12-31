@@ -104,17 +104,17 @@ export function RemindersTab() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="drawer-scrollbar flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-3">
+      <div className="drawer-scrollbar flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pt-1 pb-3">
         {isLoading && sorted.length === 0 && (
-          <p className="text-[13px] text-muted-foreground">Loading reminders…</p>
+          <p className="px-1 text-[13px] text-muted-foreground">Loading reminders…</p>
         )}
         {isError && sorted.length === 0 && (
-          <p role="alert" className="text-[13px] text-destructive">
+          <p role="alert" className="px-1 text-[13px] text-destructive">
             Couldn&apos;t load reminders.
           </p>
         )}
         {!isLoading && !isError && sorted.length === 0 && (
-          <p className="text-[13px] text-muted-foreground">No reminders set.</p>
+          <p className="px-1.5 py-2 text-[13px] text-muted-foreground">No reminders set.</p>
         )}
 
         {sorted.length > 0 && (
@@ -126,14 +126,15 @@ export function RemindersTab() {
               return (
                 <li
                   key={r.id}
-                  className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3"
+                  className="flex flex-col gap-2 rounded-xl bg-card p-3.5 shadow-[0_1px_2px_var(--overlay-shadow)] dark:bg-muted dark:shadow-none"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <p className="min-w-0 flex-1 break-words text-[13px] text-foreground">
+                    <p className="min-w-0 flex-1 break-words text-[13px] font-medium text-foreground">
                       {r.text}
                     </p>
                     {overdue && (
-                      <span className="shrink-0 rounded border border-destructive/40 px-1.5 py-0.5 text-[11px] font-medium text-destructive">
+                      <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-destructive">
+                        <span aria-hidden className="size-1.5 rounded-full bg-destructive" />
                         Overdue
                       </span>
                     )}
@@ -141,7 +142,7 @@ export function RemindersTab() {
                   <div className="flex items-center justify-between gap-2">
                     <span
                       className={`text-[12px] tabular-nums ${
-                        overdue ? "text-destructive" : "text-muted-foreground"
+                        overdue ? "text-foreground" : "text-muted-foreground"
                       }`}
                     >
                       {formatDhakaDateTime(r.dueAt)}
@@ -149,10 +150,11 @@ export function RemindersTab() {
                     <div className="flex items-center gap-1.5">
                       <Button
                         type="button"
-                        variant="outline"
+                        variant="ghost"
                         size="xs"
                         disabled={busy}
                         aria-label={`Mark done: ${r.text}`}
+                        className="bg-foreground/[0.08] text-foreground hover:bg-foreground/[0.14]"
                         onClick={() =>
                           void runRowAction(
                             r.id,
@@ -191,7 +193,7 @@ export function RemindersTab() {
       <form
         noValidate
         onSubmit={(e) => void handleAdd(e)}
-        className="flex shrink-0 flex-col gap-2.5 border-t border-border bg-background px-4 py-3"
+        className="flex shrink-0 flex-col gap-2.5 px-3.5 pt-2 pb-3.5"
       >
         <div className="flex flex-col gap-1">
           <Label htmlFor="assistant-reminder-text" className="text-[12px]">

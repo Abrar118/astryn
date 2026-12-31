@@ -14,7 +14,7 @@ function LinearChip({ msg }: { msg: ChatMessage }) {
       type="button"
       aria-label={`Open ${msg.linearIdentifier}`}
       onClick={() => openIssueTab(msg.linearIssueId!)}
-      className="dash-control rounded-md border border-input px-1.5 font-mono text-[12px] leading-5 text-foreground transition-colors hover:bg-accent"
+      className="dash-control rounded-md border-0 bg-muted px-1.5 font-mono text-[12px] leading-5 text-foreground transition-colors hover:bg-accent"
     >
       {msg.linearIdentifier}
     </button>
@@ -66,7 +66,7 @@ function ExpandableRow({
   const [open, setOpen] = useState(false);
   return (
     <div>
-      <div className="flex items-center gap-1 pr-3 transition-colors hover:bg-accent">
+      <div className="flex items-center gap-1 rounded-lg pr-3 transition-colors hover:bg-accent">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
@@ -110,7 +110,7 @@ export function ChatConversationRow({ conv, provider }: { conv: ChatConversation
 
 export function ChatMentionRow({ msg, convName, provider }: { msg: ChatMessage; convName: string; provider: ChatProvider }) {
   return (
-    <div className="grid grid-cols-[8px_minmax(0,1fr)_auto] items-start gap-x-3 py-3 pl-4 pr-3 transition-colors hover:bg-accent">
+    <div className="grid grid-cols-[8px_minmax(0,1fr)_auto] items-start gap-x-3 rounded-lg py-3 pl-4 pr-3 transition-colors hover:bg-accent">
       <IndicatorLamp tone="warning" className="mt-1.5" />
       <div className="min-w-0">
         <p className="flex min-w-0 items-baseline gap-2 text-[12px] text-muted-foreground">

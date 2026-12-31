@@ -5,7 +5,7 @@ import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
 /** One faceplate panel. Its direct `SettingsZone` children are divided by hairlines. */
 export function SettingsPanel({ label, children, className }: { label?: string; children: ReactNode; className?: string }) {
   return (
-    <section aria-label={label} className={cn("dash-panel dash-face", className)}>
+    <section aria-label={label} className={cn("dash-panel dash-face p-1.5", className)}>
       {children}
     </section>
   );

@@ -277,7 +277,6 @@ export function DependencyGraph(props: Props) {
         tone="off"
         title="Nothing to graph this week"
         body="Issues due this week appear here with their blockers, sub-issues and related issues."
-        className="border-t border-border"
       />
     );
   }
@@ -509,7 +508,7 @@ function DependencyGraphInner({ rootIds, issues, relations, onOpen }: Props) {
   return (
     <div className="flex h-full min-h-72 w-full flex-col">
       {/* Toolbar: search, grouping and layout above the canvas, then the legend. */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 pb-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pb-3">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input

@@ -21,7 +21,6 @@ const PILL_CSS = [
   "align-items:center",
   "gap:4px",
   "border-radius:6px",
-  "border:1px solid var(--border)",
   "background:var(--secondary)",
   "padding:1px 6px",
   "font-size:0.85em",

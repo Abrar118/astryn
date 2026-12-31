@@ -467,11 +467,11 @@ export function PhonePanel() {
         {phones.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">No paired phones yet.</p>
         ) : (
-          <ul className="flex flex-col gap-1">
+          <ul className="flex flex-col gap-1.5">
             {phones.map((phone) => {
               const confirming = confirmRemoveId === phone.id;
               return (
-                <li key={phone.id} className="flex items-center gap-3 py-1">
+                <li key={phone.id} className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-foreground/[0.04]">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13px] font-medium text-foreground">{phone.name}</p>
                     <p className="text-[12px] text-muted-foreground">

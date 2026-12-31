@@ -88,7 +88,7 @@ export function CommentCard({
               buttonTitle="Comment actions"
               buttonClassName="dash-control flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               button={<MoreHorizontal className="size-4" />}
-              panelClassName="issues-overlay w-40 rounded-lg border border-border bg-popover p-1"
+              panelClassName="glass w-40 rounded-xl p-1"
             >
               {(close) => (
                 <AuthorActionsMenu

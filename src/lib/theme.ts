@@ -5,6 +5,8 @@ export const THEME_KEY = "astryn.theme";
 
 /** Palettes live in src/styles/themes.css, one `[data-theme="<id>"]` block each. */
 export const THEMES = [
+  { id: "astryn-dark", label: "Astryn Dark", scheme: "dark" },
+  { id: "astryn-light", label: "Astryn Light", scheme: "light" },
   { id: "graphite", label: "Graphite", scheme: "dark" },
   { id: "charcoal", label: "Charcoal", scheme: "dark" },
   { id: "paper", label: "Paper", scheme: "light" },
@@ -32,7 +34,7 @@ export type ThemePreference = {
   light: ThemeId;
 };
 
-export const DEFAULT_THEME: ThemePreference = { mode: "graphite", dark: "graphite", light: "paper" };
+export const DEFAULT_THEME: ThemePreference = { mode: "astryn-dark", dark: "astryn-dark", light: "astryn-light" };
 
 const byId = new Map<string, (typeof THEMES)[number]>(THEMES.map((t) => [t.id, t]));
 

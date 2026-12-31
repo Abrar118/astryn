@@ -72,7 +72,7 @@ function DocPicker({
         aria-label="Docs source"
         value={sourceId ?? ""}
         onChange={(e) => (setQuery(""), setActive(0), onChange(e.target.value, null))}
-        className="h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+        className="h-8 w-full rounded-lg border-0 bg-muted px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {sourceId && !source && <option value={sourceId}>Removed source</option>}
         {sources.map((s) => (
@@ -110,7 +110,7 @@ function DocPicker({
                 c === activeChoice ? "bg-accent text-foreground" : "text-foreground hover:bg-accent/50",
               )}
             >
-              <span className="flex size-3.5 shrink-0 items-center justify-center text-primary">{chosen && <Check className="size-3.5" />}</span>
+              <span className="flex size-3.5 shrink-0 items-center justify-center text-primary-text">{chosen && <Check className="size-3.5" />}</span>
               <span className="min-w-0 truncate">{c.label}</span>
               {c.trail && <span className="ml-auto min-w-0 shrink truncate text-[12px] text-muted-foreground">{c.trail}</span>}
             </li>
@@ -167,7 +167,7 @@ function DocLinkForm({
   return (
     <form
       aria-label={link ? "Edit link" : "Add a link"}
-      className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3"
+      className="flex flex-col gap-2 rounded-xl bg-card p-3"
       onSubmit={(e) => (e.preventDefault(), submit())}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -237,7 +237,7 @@ function DocLinkForm({
         rows={2}
         value={note}
         onChange={(e) => setNote(e.target.value)}
-        className="w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+        className="w-full resize-y rounded-lg border-0 bg-muted px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
       />
       <Input aria-label="Tags" placeholder="Tags, comma-separated" maxLength={900} value={tags} onChange={(e) => setTags(e.target.value)} className={FIELD} />
       {problem && (
@@ -303,7 +303,7 @@ function DocLinkRow({
         {link.tags.length > 0 && (
           <ul aria-label="Tags" className="mt-1.5 flex flex-wrap gap-1">
             {link.tags.map((t) => (
-              <li key={t} className="rounded-full border border-border px-2 py-px text-[12px] text-muted-foreground">
+              <li key={t} className="rounded-full bg-muted px-2 py-px text-[12px] text-muted-foreground">
                 {t}
               </li>
             ))}

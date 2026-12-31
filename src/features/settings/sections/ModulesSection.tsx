@@ -110,7 +110,7 @@ export function ModulesSection() {
               align="end"
               button={`Remove ${copy.name} data`}
               buttonClassName="dash-control shrink-0 rounded-md px-2 py-1 text-[12px] text-destructive hover:bg-destructive/10"
-              panelClassName="w-64 rounded-lg border border-border bg-popover p-3 shadow-[0_4px_16px_var(--overlay-shadow)]"
+              panelClassName="glass w-64 rounded-xl p-3"
             >
               {(close) => (
                 <div className="flex flex-col gap-3">

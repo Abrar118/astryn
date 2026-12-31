@@ -8,6 +8,7 @@
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: 'Geist Variable', sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -36,6 +37,7 @@
     --color-secondary-foreground: var(--secondary-foreground);
     --color-secondary: var(--secondary);
     --color-primary-foreground: var(--primary-foreground);
+    --color-primary-text: var(--primary-text);
     --color-primary: var(--primary);
     --color-popover-foreground: var(--popover-foreground);
     --color-popover: var(--popover);
@@ -46,7 +48,7 @@
     --radius-sm: calc(var(--radius) * 0.6);
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-xl: 0.75rem;
     --radius-2xl: calc(var(--radius) * 1.8);
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
@@ -68,6 +70,18 @@
   html {
     @apply font-sans;
     }
+  h1 {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .mono,
+  time {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+    letter-spacing: 0;
+    font-variant-numeric: tabular-nums;
+  }
   ::selection {
     background: color-mix(in oklab, var(--primary) 32%, transparent);
     color: var(--foreground);
@@ -120,6 +134,35 @@
   .drawer-scrollbar::-webkit-scrollbar-thumb:hover {
     background: var(--muted-foreground);
   }
+
+  /* Frosted floating layer for menus, popovers and tooltips. */
+  .glass {
+    background: var(--glass);
+    border: 1px solid var(--border);
+    box-shadow: 0 12px 36px var(--overlay-shadow);
+    -webkit-backdrop-filter: blur(24px) saturate(150%);
+    backdrop-filter: blur(24px) saturate(150%);
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass,
+  .fc .fc-popover,
+  .md-slash-menu,
+  .md-tooltip {
+    background: var(--popover);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .fc .fc-popover,
+  .md-slash-menu,
+  .md-tooltip {
+    background: var(--popover);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* ── Dashboard: an instrument face ─────────────────────────────────────────
@@ -135,8 +178,8 @@
 
 .dash-panel {
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border: 0;
+  border-radius: var(--radius-xl);
   background: var(--card);
 }
 
@@ -160,9 +203,10 @@
   outline-offset: -2px;
 }
 
-/* The faceplate's zones are divided by hairline rules, not separate cards. */
+/* The faceplate's zones are divided by spacing instead of hard lines. */
 .dash-face > .dash-zone + .dash-zone {
-  border-top: 1px solid var(--border);
+  margin-top: 6px;
+  padding-top: 4px;
 }
 
 .dash-lower {
@@ -234,7 +278,7 @@
 
 .dash-dial-past:hover,
 .dash-day:hover {
-  background: var(--accent);
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
 
 .dash-ticks line {
@@ -281,14 +325,11 @@
 .dash-readouts {
   display: flex;
   flex-wrap: wrap;
+  gap: 4px;
 }
 
 .dash-readouts > li {
   flex: 1 1 132px;
-}
-
-.dash-readouts > li + li {
-  border-left: 1px solid var(--border);
 }
 
 .dash-readout {
@@ -299,17 +340,18 @@
   min-width: 132px;
   height: 100%;
   padding: 14px 20px 12px;
+  border-radius: var(--radius-md);
   text-align: left;
 }
 
 .dash-readout:hover {
-  background: var(--accent);
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
 
 /* Attention queue and week rows */
 .dash-queue > li + li,
 .dash-week-row-list > li + li {
-  border-top: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  margin-top: 4px;
 }
 
 .dash-queue-row,
@@ -321,6 +363,7 @@
   column-gap: 12px;
   width: 100%;
   padding: 10px 16px;
+  border-radius: var(--radius-md);
   text-align: left;
 }
 
@@ -369,11 +412,7 @@
 .dash-week-row:hover,
 .dash-ticket-row:hover,
 .dash-source-row:hover {
-  background: var(--accent);
-}
-
-.dash-queue > li:last-child .dash-queue-row {
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
 
 @container dashboard-pane (max-width: 640px) {
@@ -455,11 +494,11 @@
   color: var(--foreground);
 }
 
-/* Buttons: ghost keys with an input-tone stroke, like the shared outline button */
+/* Buttons: quiet filled surface without an outline */
 .fc .fc-button {
   height: 28px;
-  background: transparent;
-  border: 1px solid var(--input);
+  background: var(--muted);
+  border: 0;
   color: var(--foreground);
   border-radius: var(--radius-md);
   padding: 0 0.6rem;
@@ -469,7 +508,7 @@
   transition: background-color 150ms ease;
 }
 .fc .fc-button:hover {
-  background: var(--muted);
+  background: var(--accent);
   color: var(--foreground);
 }
 .fc .fc-button:focus,
@@ -479,18 +518,16 @@
   outline-offset: 1px;
 }
 .fc .fc-button:disabled {
-  background: transparent;
-  border-color: var(--input);
+  background: var(--muted);
   color: var(--foreground);
   opacity: 0.5;
 }
 .fc .fc-button-primary:not(:disabled).fc-button-active {
   background: var(--accent);
-  border-color: var(--input);
   color: var(--foreground);
 }
 .fc .fc-button-group > .fc-button:not(:first-child) {
-  margin-left: -1px;
+  margin-left: 2px;
 }
 
 /* The grid meets the header and rail hairlines edge to edge. */
@@ -598,14 +635,15 @@
   color: var(--foreground);
 }
 .fc .fc-popover {
-  background: var(--popover);
+  background: var(--glass);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px var(--overlay-shadow);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 12px 36px var(--overlay-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  backdrop-filter: blur(24px) saturate(150%);
 }
 .fc .fc-popover-header {
   background: transparent;
-  border-bottom: 1px solid var(--border);
   color: var(--foreground);
   font-size: 12px;
   font-weight: 600;
@@ -615,14 +653,15 @@
 .fc .fc-timegrid-slot-label-cushion,
 .fc .fc-timegrid-axis-cushion {
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 /* ── react-day-picker (DatePicker) — dark Linear-style theme ───────────────── */
 .rdp-root {
   --rdp-accent-color: var(--primary);
   --rdp-accent-background-color: color-mix(in oklab, var(--primary) 22%, transparent);
-  --rdp-today-color: var(--primary);
+  --rdp-today-color: var(--primary-text);
   --rdp-day-width: 2rem;
   --rdp-day-height: 2rem;
   --rdp-day_button-width: 2rem;
@@ -660,7 +699,7 @@
   font-weight: 600;
 }
 .rdp-today:not(.rdp-selected) .rdp-day_button {
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 600;
 }
 .rdp-chevron {
@@ -700,7 +739,7 @@
 .astryn-description-editor li[data-type="taskItem"] { display: flex; align-items: flex-start; gap: 0.5rem; }
 .astryn-description-editor li[data-type="taskItem"] > label { margin-top: 0.2rem; }
 .astryn-description-editor blockquote { border-left: 2px solid var(--border); padding-left: 0.875rem; color: var(--muted-foreground); }
-.astryn-description-editor pre { overflow-x: auto; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--card); padding: 0.75rem; }
+.astryn-description-editor pre { overflow-x: auto; border-radius: 0.5rem; background: var(--card); padding: 0.75rem; }
 .astryn-description-editor code:not(pre code) { border-radius: 0.25rem; background: var(--secondary); padding: 0.1rem 0.3rem; }
 .astryn-description-editor table { width: 100%; border-collapse: collapse; }
 .astryn-description-editor th, .astryn-description-editor td { border: 1px solid var(--border); padding: 0.4rem 0.55rem; text-align: left; }
@@ -711,11 +750,13 @@
   min-width: 180px;
   max-height: 280px;
   overflow-y: auto;
-  background: var(--popover);
+  background: var(--glass);
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  padding: 0.25rem 0;
-  box-shadow: 0 4px 16px var(--overlay-shadow);
+  border-radius: var(--radius-xl);
+  padding: 0.25rem;
+  box-shadow: 0 12px 36px var(--overlay-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  backdrop-filter: blur(24px) saturate(150%);
 }
 .md-slash-menu li {
   list-style: none;
@@ -735,11 +776,13 @@
 .md-tooltip {
   position: absolute;
   z-index: 9999;
-  background: var(--popover);
+  background: var(--glass);
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.2rem 0.3rem;
-  box-shadow: 0 2px 10px var(--overlay-shadow);
+  box-shadow: 0 12px 36px var(--overlay-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  backdrop-filter: blur(24px) saturate(150%);
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -761,11 +804,10 @@
 /* Link URL input shown when "Link" is clicked in the tooltip */
 .md-tooltip input[type="text"] {
   width: 14rem;
-  background: transparent;
+  background: var(--muted);
   border: none;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  padding: 0.25rem 0.375rem;
+  border-radius: var(--radius-sm);
+  padding: 0.25rem 0.5rem;
   font-size: 0.8125rem;
   color: var(--foreground);
   outline: none;
@@ -856,7 +898,7 @@
   pointer-events: none;
 }
 .milkdown .ProseMirror blockquote { border-left: 2px solid var(--border); padding-left: 0.875rem; color: var(--muted-foreground); margin: 0.75rem 0; }
-.milkdown .ProseMirror pre { overflow-x: auto; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--card); padding: 0.75rem; }
+.milkdown .ProseMirror pre { overflow-x: auto; border-radius: 0.5rem; background: var(--card); padding: 0.75rem; }
 .milkdown .ProseMirror code:not(pre code) { border-radius: 0.25rem; background: var(--secondary); padding: 0.1rem 0.3rem; font-size: 0.875em; }
 .milkdown .ProseMirror table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; }
 .milkdown .ProseMirror th,
@@ -882,7 +924,6 @@
   align-items: center;
   gap: 4px;
   border-radius: 6px;
-  border: 1px solid var(--border);
   background: color-mix(in oklab, var(--secondary) 70%, transparent);
   padding: 0 0.35rem;
   font-size: 0.85em;
@@ -912,7 +953,7 @@
 .astryn-prose ol { list-style: decimal; padding-left: 1.4rem; margin: 0.5rem 0; }
 .astryn-prose li { margin: 0.15rem 0; }
 .astryn-prose blockquote { border-left: 2px solid var(--border); padding-left: 0.875rem; color: var(--muted-foreground); margin: 0.75rem 0; }
-.astryn-prose pre { overflow-x: auto; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--card); padding: 0.75rem; margin: 0.75rem 0; }
+.astryn-prose pre { overflow-x: auto; border-radius: 0.5rem; background: var(--card); padding: 0.75rem; margin: 0.75rem 0; }
 .astryn-prose code:not(pre code) { border-radius: 0.25rem; background: var(--secondary); padding: 0.1rem 0.3rem; font-size: 0.875em; }
 /* Read-only tables can be wider than the column (long inline code, slash-strings).
    A `display: table` element can't scroll its own overflow, so it spills out of the
@@ -960,7 +1001,6 @@
   display: inline-flex;
   align-items: center;
   border-radius: 0.375rem;
-  border: 1px solid var(--border);
   background: color-mix(in oklab, var(--secondary) 70%, transparent);
   padding: 0 0.35rem;
   font-size: 0.85em;
@@ -990,16 +1030,27 @@
   outline: none;
 }
 
-.md-codeblock { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+/* Text fields: mouse focus is a quiet tint. The ring appears only after Tab was
+   used (data-kbd, set in main.tsx). Invalid fields always keep their red ring. */
+:root:not([data-kbd]) :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea).bg-muted:focus-visible,
+:root:not([data-kbd]) .focus-within\:ring-2.bg-muted:has(:is(input, textarea, [contenteditable="true"]):focus) {
+  background-color: color-mix(in oklab, var(--muted), var(--foreground) 7%);
+}
+:root:not([data-kbd]) :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea).bg-muted:focus-visible:not([aria-invalid="true"]),
+:root:not([data-kbd]) .focus-within\:ring-2.bg-muted:has(:is(input, textarea, [contenteditable="true"]):focus):not(:has([aria-invalid="true"])) {
+  --tw-ring-shadow: 0 0 #0000;
+}
+
+.md-codeblock { border-radius: var(--radius-lg); background: var(--card); overflow: hidden; }
 .md-codeblock-header {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 8px; padding: 4px 8px; background: color-mix(in oklab, var(--card) 90%, transparent);
-  border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted-foreground);
+  gap: 8px; padding: 4px 8px; background: var(--muted);
+  font-size: 12px; color: var(--muted-foreground);
 }
 .md-codeblock-lang { text-transform: lowercase; }
 .md-codeblock-copy, .md-codeblock-select {
-  font-size: 12px; color: var(--foreground); background: transparent;
-  border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; cursor: pointer;
+  font-size: 12px; color: var(--foreground); background: color-mix(in oklab, var(--foreground) 6%, transparent);
+  border: 0; border-radius: 6px; padding: 1px 6px; cursor: pointer;
 }
 .md-codeblock pre { margin: 0; padding: 8px; overflow-x: auto; }
 
@@ -1035,10 +1086,10 @@
 .md-codeblock .hljs-strong { font-weight: 600; }
 
 .md-preview-card { display:flex; gap:8px; max-height:96px; overflow:hidden; width:100%;
-  text-align:left; border:1px solid var(--border); border-radius:6px; padding:8px;
-  background: color-mix(in oklab, var(--card) 92%, transparent); cursor:pointer; }
+  text-align:left; border:0; border-radius:var(--radius-lg); padding:8px;
+  background: var(--card); cursor:pointer; }
 .md-preview-row, .md-preview-edit { display:flex; align-items:center; gap:8px;
-  border:1px solid var(--border); border-radius:6px; padding:4px 8px; }
+  background: var(--muted); border-radius:var(--radius-md); padding:4px 8px; }
 .md-preview-title { font-weight:500; color:var(--foreground); }
 .md-preview-desc { color:var(--muted-foreground); font-size:12px;
   display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
@@ -1052,13 +1103,13 @@
 /* React Flow — theme the zoom controls and attribution to match the dark UI */
 .react-flow__controls {
   box-shadow: none;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 0.5rem;
   overflow: hidden;
 }
 .react-flow__controls-button {
   background: var(--card);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
   color: var(--foreground);
 }
 .react-flow__controls-button:hover {
@@ -1085,13 +1136,14 @@
    Calendar, This Week and Dependencies on the instrument face: full-bleed
    faceplates divided by hairlines, matte plates, lamps for state. */
 
-/* Segmented control: a row of keys in one input-tone bezel. */
+/* Segmented control: a row of keys on a quiet muted track. */
 .face-segment {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--input);
+  border: 0;
+  background: var(--muted);
   border-radius: var(--radius-lg);
 }
 
@@ -1141,7 +1193,7 @@
 
 /* Unscheduled rail rows */
 .cal-rail-list > li + li {
-  border-top: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  margin-top: 4px;
 }
 
 .cal-rail-row {
@@ -1150,11 +1202,12 @@
   align-items: start;
   column-gap: 10px;
   padding: 9px 16px;
+  border-radius: var(--radius-md);
   cursor: grab;
 }
 
 .cal-rail-row:hover {
-  background: var(--accent);
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
 
 .cal-rail-row:active {
@@ -1182,15 +1235,13 @@
   }
 }
 
-/* This Week: readouts across the overview, as on the Dashboard face. */
+/* This Week: readouts across the overview, separated by spacing. */
 .week-readouts {
   display: flex;
   flex-wrap: wrap;
-  overflow: hidden; /* clips the hairlines that fall on the outer edge */
+  gap: 4px;
 }
 
-/* Each readout draws its left and top hairline; on a wrapped row the ones
-   at the edge are clipped, so rows and columns stay divided cleanly. */
 .week-readout {
   display: flex;
   flex: 1 1 100px;
@@ -1198,7 +1249,7 @@
   align-items: flex-start;
   gap: 8px;
   padding: 14px 16px 12px;
-  box-shadow: -1px 0 0 var(--border), 0 -1px 0 var(--border);
+  border-radius: var(--radius-md);
 }
 
 /* Activity map: the selected week carries a pointer in the key beneath it. */
@@ -1385,15 +1436,16 @@
 
 .lt-card {
   position: relative;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border: 0;
+  border-radius: var(--radius-xl);
   background: var(--card);
   padding: 10px 12px;
   text-align: left;
+  transition: background-color 150ms ease;
 }
 
 .lt-card:hover {
-  border-color: var(--input);
+  background: color-mix(in oklab, var(--card) 94%, var(--foreground));
 }
 
 /* Where a dragged card will land: a key rule along the target's top edge. */
@@ -1435,7 +1487,7 @@
 }
 
 .lt-bar {
-  border: 1px solid var(--input);
+  border: 0;
   border-radius: var(--radius-sm);
   background: var(--muted);
 }
@@ -1505,9 +1557,9 @@
   .g5-switch:checked::before { background: Canvas; }
 }
 
-/* Rows inside a zone, divided by the faceplate's softer hairline. */
+/* Rows inside a zone, separated by spacing. */
 .g5-rule-list > li + li {
-  border-top: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  margin-top: 6px;
 }
 
 /* Theme picker: each finish as a miniature appliance (body, faceplate, lamps, key). */
@@ -1516,18 +1568,20 @@
   flex-direction: column;
   gap: 8px;
   padding: 6px 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border: 0;
+  background: var(--muted);
+  border-radius: var(--radius-xl);
   cursor: pointer;
-  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+  transition: outline-color 150ms ease-out, background-color 150ms ease-out;
 }
 
 .g5-finish-option:hover {
-  background: var(--accent);
+  background: color-mix(in oklab, var(--foreground) 6%, var(--muted));
 }
 
 .g5-finish-option-on {
-  border-color: var(--primary);
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .g5-finish-option:has(:focus-visible) {
@@ -1539,7 +1593,6 @@
   display: flex;
   height: 64px;
   padding: 7px 7px 9px;
-  border: 1px solid var(--sidebar-border);
   border-radius: var(--radius-md);
   background: var(--sidebar);
 }
@@ -1549,7 +1602,6 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
-  border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--card);
 }
@@ -1561,10 +1613,6 @@
   justify-content: center;
   gap: 4px;
   padding: 0 7px;
-}
-
-.g5-finish-zone + .g5-finish-zone {
-  border-top: 1px solid var(--border);
 }
 
 .g5-finish-scale {
@@ -1806,11 +1854,11 @@
   }
 
   .week-card.lt-card + .week-card.lt-card {
-    border-top: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+    margin-top: 4px;
   }
 
   .week-card.lt-card:hover {
-    background: var(--accent);
+    background: color-mix(in oklab, var(--foreground) 5%, transparent);
   }
 
   /* Empty days sit side by side, legends only; the last of a run fills the line. */

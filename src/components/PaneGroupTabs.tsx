@@ -102,7 +102,7 @@ export function PaneGroupTabs({
       <div
         role="tablist"
         aria-label={`${place.label} views`}
-        className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-background px-3 py-1.5"
+        className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto bg-background px-3 py-1.5"
       >
         {views.map((view, index) => {
           const { label, icon: Icon } = VIEW_META[view];
@@ -143,7 +143,7 @@ export function PaneGroupTabs({
         <div
           role="menu"
           data-command-shortcut-blocker
-          className="fixed z-40 min-w-48 rounded-lg border border-border bg-popover p-1 shadow-[0_4px_16px_var(--overlay-shadow)]"
+          className="glass fixed z-40 min-w-48 rounded-xl p-1"
           style={{
             left: Math.min(menu.x, window.innerWidth - 210),
             top: Math.min(menu.y, window.innerHeight - 92),

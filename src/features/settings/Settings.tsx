@@ -116,7 +116,7 @@ export function Settings() {
     <main className="flex h-full min-h-0">
       <SettingsNav active={section} onSelect={setSection} />
       <div className="drawer-scrollbar min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-6 pt-8 pb-8">
+        <div className="mx-auto flex max-w-[720px] flex-col gap-5 px-7 pt-8 pb-10">
           <Suspense fallback={<SectionFallback />}>
             <SectionBody section={section} />
           </Suspense>

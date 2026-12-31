@@ -78,7 +78,7 @@ export function QuickAdd({
         onBlur={() => {
           if (!title.trim()) setOpen(false);
         }}
-        className="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-ring focus:ring-[3px] focus:ring-ring/50 dark:bg-input/30"
+        className="h-7 min-w-0 flex-1 rounded-md border-0 bg-muted px-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
       />
     </div>
   );

@@ -78,8 +78,8 @@ function FilePanel({ file }: { file: GithubPrDiffFile }) {
   const rows = file.patch ? parseUnifiedPatch(file.patch) : [];
 
   return (
-    <section className="overflow-hidden rounded-lg border border-border bg-card">
-      <header className="flex h-10 items-center gap-2.5 border-b border-border px-3">
+    <section className="overflow-hidden rounded-xl bg-card">
+      <header className="flex h-10 items-center gap-2.5 px-3">
         <IndicatorLamp tone={kind.tone} />
         <h3 className="min-w-0 flex-1 truncate font-mono text-[12px] font-medium text-foreground">
           {file.path}
@@ -143,7 +143,7 @@ function FilePanel({ file }: { file: GithubPrDiffFile }) {
 /** A one-line state message in the diff: lamp, sentence, optional action. */
 function DiffMessage({ tone, children }: { tone: Lamp; children: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3.5 text-[13px] text-muted-foreground">
+    <div className="flex items-center gap-3 rounded-xl bg-card px-4 py-3.5 text-[13px] text-muted-foreground">
       <IndicatorLamp tone={tone} />
       {children}
     </div>

@@ -1,89 +1,47 @@
 ---
 name: Astryn
-description: A local-first desktop workspace for one engineer's issues, PRs, chat and docs, built as one well-made appliance in four matte finishes.
+description: A local-first desktop workspace for one engineer's issues, PRs, chat and docs, with stepped matte surfaces, borderless cards, one purple accent and frosted floating menus.
 colors:
-  graphite-background: "oklch(0.228 0.004 260)"
-  graphite-sidebar: "oklch(0.172 0.004 260)"
-  graphite-card: "oklch(0.252 0.004 260)"
-  graphite-popover: "oklch(0.272 0.005 260)"
-  graphite-muted: "oklch(0.29 0.005 260)"
-  graphite-accent: "oklch(0.31 0.006 260)"
-  graphite-sidebar-accent: "oklch(0.255 0.005 260)"
-  graphite-border: "oklch(0.33 0.005 260)"
-  graphite-sidebar-border: "oklch(0.27 0.005 260)"
-  graphite-input: "oklch(0.57 0.006 260)"
-  graphite-foreground: "oklch(0.94 0.003 260)"
-  graphite-muted-foreground: "oklch(0.77 0.006 260)"
-  graphite-primary: "oklch(0.86 0.14 95)"
-  graphite-primary-foreground: "oklch(0.21 0.02 95)"
-  graphite-destructive: "oklch(0.74 0.14 27)"
-  graphite-success: "oklch(0.79 0.11 150)"
-  graphite-warning: "oklch(0.79 0.12 60)"
-  graphite-info: "oklch(0.79 0.07 235)"
-  graphite-merged: "oklch(0.78 0.09 300)"
-  charcoal-background: "oklch(0.225 0.017 55)"
-  charcoal-sidebar: "oklch(0.17 0.015 55)"
-  charcoal-card: "oklch(0.25 0.017 55)"
-  charcoal-popover: "oklch(0.27 0.018 55)"
-  charcoal-muted: "oklch(0.29 0.018 55)"
-  charcoal-accent: "oklch(0.31 0.019 55)"
-  charcoal-sidebar-accent: "oklch(0.255 0.017 55)"
-  charcoal-border: "oklch(0.335 0.018 55)"
-  charcoal-sidebar-border: "oklch(0.275 0.017 55)"
-  charcoal-input: "oklch(0.57 0.02 60)"
-  charcoal-foreground: "oklch(0.93 0.014 75)"
-  charcoal-muted-foreground: "oklch(0.78 0.022 70)"
-  charcoal-primary: "oklch(0.85 0.135 92)"
-  charcoal-primary-foreground: "oklch(0.21 0.02 92)"
-  charcoal-destructive: "oklch(0.74 0.13 28)"
-  charcoal-success: "oklch(0.79 0.11 148)"
-  charcoal-warning: "oklch(0.79 0.12 60)"
-  charcoal-info: "oklch(0.79 0.065 235)"
-  charcoal-merged: "oklch(0.78 0.085 305)"
-  paper-background: "oklch(0.972 0.008 80)"
-  paper-sidebar: "oklch(0.9 0.016 75)"
-  paper-card: "oklch(0.991 0.005 80)"
-  paper-popover: "oklch(0.997 0.003 80)"
-  paper-muted: "oklch(0.94 0.011 80)"
-  paper-accent: "oklch(0.925 0.013 80)"
-  paper-sidebar-accent: "oklch(0.87 0.018 75)"
-  paper-border: "oklch(0.865 0.013 80)"
-  paper-sidebar-border: "oklch(0.845 0.018 75)"
-  paper-input: "oklch(0.6 0.008 85)"
-  paper-foreground: "oklch(0.22 0.008 70)"
-  paper-muted-foreground: "oklch(0.45 0.01 70)"
-  paper-primary: "oklch(0.5 0.105 78)"
-  paper-primary-foreground: "oklch(0.99 0.004 85)"
-  paper-destructive: "oklch(0.5 0.16 27)"
-  paper-success: "oklch(0.48 0.1 150)"
-  paper-warning: "oklch(0.5 0.12 52)"
-  paper-info: "oklch(0.48 0.09 240)"
-  paper-merged: "oklch(0.48 0.11 305)"
-  stone-background: "oklch(0.967 0.008 250)"
-  stone-sidebar: "oklch(0.9 0.009 250)"
-  stone-card: "oklch(0.99 0.004 250)"
-  stone-popover: "oklch(0.996 0.002 250)"
-  stone-muted: "oklch(0.932 0.012 250)"
-  stone-accent: "oklch(0.915 0.014 250)"
-  stone-sidebar-accent: "oklch(0.87 0.01 250)"
-  stone-border: "oklch(0.86 0.014 250)"
-  stone-sidebar-border: "oklch(0.845 0.01 250)"
-  stone-input: "oklch(0.6 0.009 250)"
-  stone-foreground: "oklch(0.21 0.01 255)"
-  stone-muted-foreground: "oklch(0.45 0.012 255)"
-  stone-primary: "oklch(0.5 0.105 80)"
-  stone-primary-foreground: "oklch(0.99 0.004 85)"
-  stone-destructive: "oklch(0.5 0.16 25)"
-  stone-success: "oklch(0.48 0.1 150)"
-  stone-warning: "oklch(0.5 0.12 52)"
-  stone-info: "oklch(0.48 0.09 245)"
-  stone-merged: "oklch(0.48 0.11 305)"
+  astryn-dark-sidebar: "#08090a"
+  astryn-dark-background: "#0d0e0f"
+  astryn-dark-card: "#1c1d20"
+  astryn-dark-popover: "#222327"
+  astryn-dark-muted: "#27282c"
+  astryn-dark-accent: "#313237"
+  astryn-dark-border: "rgb(255 255 255 / 0.055)"
+  astryn-dark-foreground: "#f7f8f8"
+  astryn-dark-muted-foreground: "#8e939c"
+  astryn-dark-primary: "#5e61d2"
+  astryn-dark-primary-text: "#a8acf9"
+  astryn-dark-primary-foreground: "#ffffff"
+  astryn-dark-destructive: "#f06a6a"
+  astryn-dark-success: "#4cb782"
+  astryn-dark-warning: "#f2994a"
+  astryn-dark-info: "#4ea7fc"
+  astryn-dark-merged: "#c58af9"
+  astryn-light-sidebar: "#e4e6ea"
+  astryn-light-background: "#eef0f2"
+  astryn-light-card: "#ffffff"
+  astryn-light-popover: "#ffffff"
+  astryn-light-muted: "#e7e9ed"
+  astryn-light-accent: "#e6e8ec"
+  astryn-light-border: "rgb(16 18 27 / 0.06)"
+  astryn-light-foreground: "#101113"
+  astryn-light-muted-foreground: "#555a63"
+  astryn-light-primary: "#5e61d2"
+  astryn-light-primary-text: "#4a4dbe"
+  astryn-light-primary-foreground: "#ffffff"
+  astryn-light-destructive: "#c52430"
+  astryn-light-success: "#137342"
+  astryn-light-warning: "#9b4e08"
+  astryn-light-info: "#1760b8"
+  astryn-light-merged: "#8e44c7"
 typography:
   headline:
     fontFamily: "Geist Variable, sans-serif"
-    fontSize: "20px"
+    fontSize: "22px"
     fontWeight: 600
-    letterSpacing: "-0.025em"
+    letterSpacing: "-0.02em"
   title:
     fontFamily: "Geist Variable, sans-serif"
     fontSize: "15px"
@@ -145,7 +103,7 @@ rounded:
   sm: "6px"
   md: "8px"
   lg: "10px"
-  xl: "14px"
+  xl: "12px"
   2xl: "18px"
   full: "9999px"
 spacing:
@@ -292,11 +250,9 @@ components:
 
 **Creative North Star: "The Instrument Face"**
 
-Astryn is built like one well-made appliance from the Rams-era Braun lineage: a darker matte body holding a lighter faceplate, and on that faceplate only what the owner needs to read. The body (left sidebar, workspace tab strip, side columns such as Settings and the Tasks spaces) and the faceplate (content, panels) differ by lightness alone, in the same hue. Hairlines divide the faceplate into zones and lists; nothing at rest casts a shadow.
+Astryn uses calm, stepped matte surfaces with borderless cards and one purple accent. The sidebar stays solid on the page tone (`--sidebar`). Content sits on a distinct panel (`--background`). Cards (`--card`) rise above the panel by color step alone, without outlines or shadows. Floating menus, tooltips and popovers use `.glass` for frosted blur over `--overlay-shadow`.
 
-Color is a signal channel. One functional key, a signal yellow on the dark finishes and a deep ochre on the light ones, marks "now", selection and focus, and it is the same key in all four finishes. Every other hue reports state (success, warning, destructive, info, merged) or is data passed through from Linear or chosen by the owner for a local-task status. State is shown on round indicator lamps: a lit lamp reports something, an unlit ring means there is nothing to report. A screen with nothing wrong is almost colorless.
-
-The system ships as four finishes of the same appliance sharing one token contract: Graphite (black finish, cool body, the default), Charcoal (brown-black, warm body), Paper (white lacquer faceplate in a warm grey body) and Stone (cool white faceplate in a brushed-aluminium body). Every screen is now composed in this world: Dashboard, Calendar, This Week, Dependencies, Issues and the issue panel, PRs and Bitbucket, chat boards, Inbox, local Tasks, Docs, Reports, Settings, the module picker, the command palette and the create modal. They share one page header, one not-connected row, hairline lists with sticky group bands, readout strips, the lamp vocabulary and the needle at "today". Surfaces that show Linear data keep Linear-familiar structure (list grouping, priority bars, workflow-state glyphs, the issue panel's properties rail) dressed in this world's tokens. Gradients, glows, glass, backdrop blur and neon or purple-to-blue washes are confirmed rejections (PRODUCT.md brand commitments).
+Astryn Dark (`astryn-dark`) and Astryn Light (`astryn-light`) are the defaults and sit first in the theme list. All 13 older themes remain available using the same token contract. Gradients, glows and neon accents are not used.
 
 **Key Characteristics:**
 - Two-tone matte shell: darker body for chrome, lighter faceplate for content, stepped by lightness only.
@@ -309,41 +265,34 @@ The system ships as four finishes of the same appliance sharing one token contra
 
 ## Colors
 
-Tinted near-neutrals in two tones, one shared yellow/ochre key and a five-token state vocabulary; all values are OKLCH in `src/styles/themes.css`, selected by `data-theme` on `<html>` (dark finishes also carry `.dark`).
+All themes share the exact same token contract in `src/styles/themes.css`, selected by `data-theme` on `<html>`. Dark themes also carry `.dark`.
 
-### Primary
-- **Signal Yellow** (graphite-primary, charcoal-primary): the key on the dark finishes. The needle at "now" (Dashboard dial, Calendar, Tasks timeline), the active sidebar icon and group-tab underline, the selected band key, the selected heat week, the selected finish, a drop target's edge, selection tint, text caret, the focus ring.
-- **Deep Ochre** (paper-primary, stone-primary): the same key darkened for the light finishes so it holds contrast on near-white; same roles.
-- **Primary Foreground** (`*-primary-foreground`): text drawn on a filled key (near-black on yellow, near-white on ochre).
+### Default Themes
+- **Astryn Dark** (`astryn-dark`, default) and **Astryn Light** (`astryn-light`, light default) sit first in the theme list.
+- Each uses neutral stepped surfaces and one purple accent.
+- `--primary` (`#5e61d2`) fills primary buttons and indicators with white text (`--primary-foreground`).
+- `--primary-text` is the higher-contrast purple for text and icons (`#a8acf9` on dark, `#4a4dbe` on light). Every other theme sets `--primary-text` equal to `--primary`.
+- `--ring` matches `--primary-text` so keyboard focus stays easy to see.
 
-### Secondary
-- **State tokens** (`*-success`, `*-warning`, `*-destructive`, `*-info`, `*-merged`): the only other hues. Success = connected, approved, passing, healthy. Warning = degraded, unverified, sync failed, changes requested; it is an orange (hue 52 to 60) so it never reads as the yellow key. Destructive = overdue, failing, urgent, conflict. Info = in progress or informational: review requested, CI pending, a report streaming, "commented", Medium priority. Merged = merged PR state. Diff rows tint additions and deletions with 12% success or destructive; hunk headers stay muted.
+### Surfaces
+- `--sidebar` is the solid page tone behind the left sidebar and tab strip.
+- `--background` is the main content panel.
+- `--card` steps clearly above `--background` with no border or shadow. On dark themes, `--card` is at least 0.045 OKLCH lightness above `--background`. On light themes, `--background` is a soft grey (about 0.965) and cards are pure white.
+- `--popover` is the floating surface for menus and dialogs. On dark themes, it is at least 0.07 OKLCH lightness above `--background`.
+- `--muted` and `--secondary` are quiet filled surfaces for inputs, secondary buttons and subtle controls. They sit above `--card` on dark themes and below white cards on light themes.
+- `--accent` is the selected or highlighted surface.
+- `--glass` is `--popover` at 82% alpha. Floating menus, tooltips and popovers use `.glass` for frosted blur (`blur(24px) saturate(150%)`) with a 1px `--border` edge and `--overlay-shadow`. They fall back to solid `--popover` when backdrop blur is unavailable or reduced transparency is requested. The sidebar stays solid.
 
-### Neutral
-- **Body** (`*-sidebar`): the darker tone of the shell (lighter-grey body on Paper and Stone), carrying the left sidebar, the workspace tab strip and side columns. Its own hover (`*-sidebar-accent`) and hairline (`*-sidebar-border`) keep chrome states on the body tone.
-- **Faceplate canvas** (`*-background`): the content area; most screens set their lists straight on it.
-- **Faceplate panel** (`*-card`): bounded panels (Dashboard face, Settings module groups, Reports, Docs reader), the active tab and the current item in a body-tone column (so it reads as part of the faceplate), task cards, code blocks; one lightness step above background.
-- **Popover** (`*-popover`): menus, hover cards, the palette, modals; one step above card.
-- **Muted / Accent** (`*-muted`, `*-accent`): quiet fills (calendar chips, timeline bars, empty heat cells, diff hunks) and the hover fill for rows, readouts and dial days. Accent is not a hue despite the shadcn name.
-- **Border** (`*-border`): faceplate hairlines between zones and panels; list rows use it at 70%.
-- **Input** (`*-input`): form-field, segment-bezel, switch and outline-control stroke, deliberately stronger than border so controls read as interactive.
-- **Foreground / Muted Foreground** (`*-foreground`, `*-muted-foreground`): primary text and the neutral "on" fill (primary button, switches that are on, done checkboxes, the heat ramp's top); secondary text, icons, unlit lamp rings, ticks, neutral lamps.
-- **Chart ramp** (`--chart-1..5`, not in frontmatter): a monotone ramp from the key down into the neutrals. Charts stay single-hue.
+### Borders and Spacing
+- `--border` is a barely visible hairline: the foreground color at 6% alpha (5.5% white on Astryn Dark, 6% ink on Astryn Light).
+- Separate cards, panels and list rows with surface steps, 4–8px spacing and a subtle hover fill instead of hard outlines or divider lines.
+- Keep borders only where lines carry meaning: time grids, dependency graphs, resize handles and markdown table cells in `.astryn-prose`.
 
-### Named Rules
-**The One Key Rule.** The yellow/ochre key appears only for "now", selection and focus. It is the same key in every finish; never add a second accent hue or a per-finish accent. A switch or toggle that is merely on fills with foreground, not the key.
-
-**The Color Means State Rule.** A hue may appear only to report state (the five state tokens), to mark now/selection/focus (the key), or to render a status color the data supplies. Never color an icon, tab or section by category.
-
-**The Status Hue Rule.** Linear workflow-state and label colors render exactly as the API supplies them. Local-task status colors come from an AA-safe palette that holds 3:1 against every finish (`STATUS_COLORS`); values stored from the older palette map to their safe replacement at render time through `statusHue()`, never by rewriting the owner's data.
-
-**The Orange Warning Rule.** Warning stays orange (hue 52 to 60), clear of the key's hue (78 to 95), so a warning is never mistaken for "now". Amber status colors move toward orange for the same reason.
-
-**The Priority Mapping Rule.** Urgent = destructive, High = warning, Medium = info, Low = muted-foreground, No priority = an unlit ring. Linear's bar glyph fills in muted-foreground and turns destructive only for Urgent.
-
-**The One Contract Rule.** Every finish defines the identical token set. Components reference roles (`bg-card`, `bg-sidebar`, `text-success`), never literal colors; a new finish is a new `[data-theme]` block and nothing else.
-
-**The Contrast Floor Rule.** Text and state tokens hold at least 4.5:1 against background, card, body and muted in every finish; primary-foreground holds 4.5:1 on primary; status hues and strokes hold 3:1. A new or edited token must pass before it ships.
+### State and Contrast
+- State colors (`--success`, `--warning`, `--destructive`, `--info`, `--merged`) report status only.
+- All text and state colors hold at least 4.5:1 contrast against `--background`, `--card`, `--popover` and `--muted`.
+- `--ring` and `--input` hold at least 3:1 contrast.
+- All 13 older themes remain available with updated surface steps, 6% hairline borders, `--primary-text` and `--glass`. No gradients or glows are used anywhere.
 
 ## Typography
 
@@ -396,7 +345,7 @@ Flat. Depth comes from the two-tone shell (body darker than faceplate in the dar
 
 **The Overlay Shadow Rule.** Every lift uses the finish's `--overlay-shadow`, never a literal black or a Tailwind shadow preset.
 
-**The No Glass Rule.** No backdrop blur, translucency-as-material, gradients or glows on any surface, in any finish.
+**The Floating Glass Rule.** Only floating menus, popovers and tooltips use `.glass`. They fall back to solid `--popover` when backdrop blur is unsupported or reduced transparency is on. The sidebar, main content and cards stay solid.
 
 ## Shapes
 
@@ -441,27 +390,25 @@ This Week's activity map and the PR contribution year share one convention: 2px-
 Settings and the module picker draw on/off as a 30×18px slide switch on a native checkbox (role, focus and Space kept): off is an input-stroke ring with a muted-foreground knob; on fills foreground with a background-colored knob that slides 12px in 180ms (`cubic-bezier(0.16, 1, 0.3, 1)`). Forced-colors mode maps to system colors. On is never the key.
 
 ### Cards / Containers
-- **Corner Style:** 10px.
-- **Background:** card on the background canvas.
-- **Shadow Strategy:** none at rest (see Elevation); a dragged card lifts as a detached layer.
-- **Border:** 1px border token; a task card's border strengthens to input on hover, and a drop target shows a 2px inset key rule along its top edge.
+- **Corner Style:** 12px (`rounded-xl`).
+- **Background:** `--card` on top of `--background`.
+- **Border and Shadow:** none at rest. Cards stand out by surface step, not outlines.
+- **Spacing:** separate sibling rows and cards with 4–8px gaps and a soft hover fill instead of divider lines.
 - **Internal Padding:** rows carry their own padding (12px/16px); task cards 10px/12px.
 
 ### Buttons
-- **Shape:** 10px radius; 32px default height (24/28/36px for xs/sm/lg; small sizes cap at 8px radius).
-- **Primary:** a neutral key: foreground fill with background-colored text; hover drops the fill to 85%. Primary actions never take the signal key.
-- **Link:** foreground text with a muted underline that brightens on hover; links in prose and Docs use the same treatment.
-- **Ghost / Outline:** transparent or input-tinted; hover fills with muted or accent.
-- **Destructive:** destructive text on a 10% (20% on dark) destructive fill, never a solid red block.
-- **Focus:** shared buttons switch the border to ring with a 3px ring at 50%; faceplate controls use a 2px solid outline in the ring color.
+- **Shape:** 8px radius (`rounded-md`); 32px default height.
+- **Primary:** purple fill (`bg-primary`) with `text-primary-foreground`.
+- **Outline / Secondary:** quiet filled surface (`bg-muted` or `bg-secondary`) with no border; hover shifts to `bg-accent`.
+- **Ghost / Destructive / Link:** transparent hover fill for ghost, soft destructive tint for destructive, muted underline for link.
+- **Focus:** `focus-visible:ring-2 focus-visible:ring-ring`; invalid state rings in `destructive`.
 
 ### Inputs / Fields
-- **Style:** 32px tall, 10px radius, 1px input-token stroke, transparent fill (30% input tint on dark finishes), 14px text, caret in the key.
-- **Focus:** stroke switches to ring color with a 3px 50% ring.
-- **Error / Disabled:** destructive stroke and 20% destructive ring; disabled at 50% opacity.
+- **Style:** 32px tall, 8px radius (`rounded-md`), `border-0`, filled with `bg-muted`.
+- **Focus / Error:** `focus-visible:ring-2 focus-visible:ring-ring`; `aria-invalid` rings in `destructive`.
 
 ### Overlays
-Menus, pickers and hover cards are popover panels with a 10px corner, a hairline border, 4px inner padding, 13px items on an 8px corner hovering to accent, and the overlay lift; the active option carries a small key dot. The command palette and create modal are popover panels at 640/680px max width with the detached-layer lift; the create modal's title is a borderless 20px headline field.
+Menus, tooltips and popovers use `.glass` (82% popover color, `blur(24px) saturate(150%)`, 1px `--border` hairline, soft `--overlay-shadow`). They fall back to solid `--popover` when blur is unavailable or reduced transparency is enabled. The sidebar is always solid.
 
 ### Navigation and Focus
 - **Sidebar:** on the body tone, slim (`176px` expanded, `48px` collapsed to icons with hover/focus tooltips; auto-collapses below `960px`), no shadow. Six places (Today, Inbox, Work, Calendar, Docs, plus Refresh and Settings in the footer separated by a body-tone hairline); places with no active screens are absent. Active place sits on card with foreground text and its icon in the key; inactive places hover to the body accent.
@@ -492,7 +439,7 @@ Menus, pickers and hover cards are popover panels with a 10px corner, a hairline
 - **Do** check any new or edited token for 4.5:1 text contrast on background, card, body and muted, and 3:1 for input strokes, status hues and the focus ring, in every finish.
 
 ### Don't:
-- **Don't** use gradients, glows, glass, backdrop blur, neon accents or purple-to-blue washes.
+- **Don't** use gradients, glows or neon accents.
 - **Don't** add a second accent hue or a per-finish accent; reach for a state token or for neutrals.
 - **Don't** let warning or an amber status drift toward yellow; it stays orange.
 - **Don't** put shadows on resting panels, rows, the sidebar, group tabs or the tab strip.

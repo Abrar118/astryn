@@ -124,7 +124,7 @@ function InboxMessage({
           <button
             type="button"
             onClick={onRetry}
-            className="dash-control mt-3 flex items-center gap-1.5 rounded-md border border-input px-2.5 py-1 text-[12px] text-foreground transition-colors hover:bg-accent"
+            className="dash-control mt-3 flex items-center gap-1.5 rounded-md border-0 bg-muted px-2.5 py-1 text-[12px] text-foreground transition-colors hover:bg-accent"
           >
             <RotateCw aria-hidden className="size-3.5" />
             Retry
@@ -195,7 +195,7 @@ export function InboxView({ sourceTabs }: { sourceTabs?: ReactNode } = {}) {
   if (linearStatus.data?.state === "not_configured") {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        {sourceTabs && <div className="shrink-0 border-b border-border px-4 py-2">{sourceTabs}</div>}
+        {sourceTabs && <div className="shrink-0 px-4 py-2">{sourceTabs}</div>}
         <div className="min-h-0 flex-1">
           <SetupState
             title="Inbox"
@@ -278,7 +278,7 @@ export function InboxView({ sourceTabs }: { sourceTabs?: ReactNode } = {}) {
       {/* Right pane: raised surface holding the selected issue in the shared task detail */}
       <section
         aria-label="Notification detail"
-        className="my-2 mr-2 min-w-0 flex-1 overflow-hidden rounded-xl border border-border bg-background"
+        className="my-2 mr-2 min-w-0 flex-1 overflow-hidden rounded-xl bg-background"
       >
         {selected ? (
           <NotificationDetail key={selected.issueId} issueId={selected.issueId} onClose={() => setSelectedId(null)} />

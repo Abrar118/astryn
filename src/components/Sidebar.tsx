@@ -39,7 +39,7 @@ function SidebarTooltip({ children }: { children: ReactNode }) {
   return (
     <span
       aria-hidden="true"
-      className="pointer-events-none absolute left-full top-1/2 z-40 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-[11px] font-medium text-foreground opacity-0 shadow-[0_4px_16px_var(--overlay-shadow)] transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-100 group-focus-visible:opacity-100"
+      className="glass pointer-events-none absolute left-full top-1/2 z-40 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium text-foreground opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-100 group-focus-visible:opacity-100"
     >
       {children}
     </span>
@@ -85,7 +85,7 @@ function SidebarButton({
           : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
       )}
     >
-      <span className={cn("flex size-4 shrink-0 items-center justify-center", active && "text-primary")}>
+      <span className={cn("flex size-4 shrink-0 items-center justify-center", active && "text-primary-text")}>
         {icon}
       </span>
       {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
@@ -225,7 +225,7 @@ export function Sidebar({ isSyncing, refresh }: { isSyncing: boolean; refresh: (
           {mainEntries.map(renderPlace)}
         </nav>
 
-        <div className="mt-auto flex flex-col gap-0.5 border-t border-sidebar-border pt-2">
+        <div className="mt-auto flex flex-col gap-0.5 pt-2">
           {assistantOn && (
             <SidebarButton
               label="Assistant"
@@ -251,7 +251,7 @@ export function Sidebar({ isSyncing, refresh }: { isSyncing: boolean; refresh: (
         <div
           role="menu"
           data-command-shortcut-blocker
-          className="fixed z-40 min-w-48 rounded-lg border border-border bg-popover p-1 shadow-[0_4px_16px_var(--overlay-shadow)]"
+          className="glass fixed z-40 min-w-48 rounded-xl p-1"
           style={{
             left: Math.min(menu.x, window.innerWidth - 210),
             top: Math.min(menu.y, window.innerHeight - 92),

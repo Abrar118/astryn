@@ -65,74 +65,87 @@ export function BriefPanel() {
     }
   };
 
+  const paragraphs = brief ? brief.content.trim().split(/\n\s*\n+/).filter(Boolean) : [];
+
   return (
-    <section aria-labelledby={headingId} className="dash-zone px-4 py-3">
-      <header className="flex min-w-0 items-center justify-between gap-3">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <h2 id={headingId} className="text-[15px] font-semibold tracking-tight text-foreground">
-            Brief
-          </h2>
-          {timeLabel && (
-            <span className="text-[12px] tabular-nums text-muted-foreground">{timeLabel}</span>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            disabled={running}
-            onClick={() => void run(false)}
-            className="dash-control rounded-md border border-border px-2 py-0.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {running ? "Working…" : "Update"}
-          </button>
-          <button
-            type="button"
-            aria-expanded={!collapsed}
-            aria-controls={bodyId}
-            aria-label={collapsed ? "Expand brief" : "Collapse brief"}
-            onClick={toggleCollapsed}
-            className="dash-control flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-          </button>
-        </div>
-      </header>
-      {otherModel && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-foreground">
-          <span>{otherModel} is loaded. Replace it?</span>
-          <button
-            type="button"
-            disabled={running}
-            onClick={() => void run(true)}
-            className="dash-control rounded-md border border-border px-2 py-0.5 font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Replace
-          </button>
-          <button
-            type="button"
-            onClick={() => setOtherModel(null)}
-            className="dash-control rounded-md px-2 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            Keep it
-          </button>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="mt-2 text-[12px] text-destructive">
-          {error}
-        </p>
-      )}
-      {!collapsed && (
-        <div id={bodyId} className="mt-2">
-          {brief ? (
-            <p className="whitespace-pre-line text-[13px] leading-relaxed text-foreground">
-              {brief.content}
-            </p>
-          ) : (
-            <p className="text-[13px] text-muted-foreground">No brief yet.</p>
-          )}
-        </div>
-      )}
+    <section aria-labelledby={headingId} className="dash-panel p-1">
+      <div className="px-4 py-3">
+        <header className="flex min-w-0 items-center justify-between gap-3">
+          <div className="flex min-w-0 items-baseline gap-2.5">
+            <h2 id={headingId} className="text-[15px] font-semibold tracking-tight text-foreground">
+              Brief
+            </h2>
+            {timeLabel && (
+              <span className="font-mono text-[12px] tabular-nums text-muted-foreground">{timeLabel}</span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => void run(false)}
+              className="dash-control rounded-lg bg-muted px-2.5 py-1 text-[12px] font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {running ? "Working…" : "Update"}
+            </button>
+            <button
+              type="button"
+              aria-expanded={!collapsed}
+              aria-controls={bodyId}
+              aria-label={collapsed ? "Expand brief" : "Collapse brief"}
+              onClick={toggleCollapsed}
+              className="dash-control flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+            </button>
+          </div>
+        </header>
+        {otherModel && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-foreground">
+            <span>{otherModel} is loaded. Replace it?</span>
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => void run(true)}
+              className="dash-control rounded-lg bg-muted px-2.5 py-1 font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Replace
+            </button>
+            <button
+              type="button"
+              onClick={() => setOtherModel(null)}
+              className="dash-control rounded-lg px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              Keep it
+            </button>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="mt-2 text-[12px] text-destructive">
+            {error}
+          </p>
+        )}
+        {!collapsed && (
+          <div id={bodyId} className="mt-2 max-w-[70ch]">
+            {paragraphs.length > 0 ? (
+              paragraphs.map((paragraph, index) => (
+                <p
+                  key={index}
+                  className={
+                    index === 0
+                      ? "whitespace-pre-line text-[14px] leading-[1.6] text-foreground"
+                      : "mt-2 whitespace-pre-line text-[14px] leading-[1.6] text-muted-foreground"
+                  }
+                >
+                  {paragraph}
+                </p>
+              ))
+            ) : (
+              <p className="text-[13px] text-muted-foreground">No brief yet.</p>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

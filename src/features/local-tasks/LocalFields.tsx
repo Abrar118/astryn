@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 
 const TRIGGER =
   "lt-focus flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60";
-export const PANEL = "lt-overlay max-h-72 w-56 overflow-y-auto rounded-lg border border-border bg-popover p-1";
+export const PANEL = "glass max-h-72 w-56 overflow-y-auto rounded-xl p-1";
 
 /** Priority Mapping Rule: Urgent = destructive, High = warning, Medium = info, Low = muted; none is an unlit ring. */
 const PRIORITY_LAMP: Record<number, Lamp> = { 1: "danger", 2: "warning", 3: "info", 4: "neutral", 0: "off" };

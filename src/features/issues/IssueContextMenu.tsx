@@ -168,7 +168,7 @@ function Row({
     >
       <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">{icon}</span>
       <span className="flex-1 truncate">{label}</span>
-      {active && <Check className="size-3.5 shrink-0 text-primary" />}
+      {active && <Check className="size-3.5 shrink-0 text-primary-text" />}
       {hasSub && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
     </button>
   );
@@ -177,7 +177,7 @@ function Row({
 function SubMenu({ flip, children }: { flip: boolean; children: ReactNode }) {
   return (
     <div
-      className={`absolute -top-1 z-10 max-h-80 w-56 overflow-y-auto issues-overlay rounded-lg border border-border bg-popover p-1 ${
+      className={`glass absolute -top-1 z-10 max-h-80 w-56 overflow-y-auto rounded-xl p-1 ${
         flip ? "right-full mr-1" : "left-full ml-1"
       }`}
     >
@@ -259,7 +259,7 @@ function MarkAsSubmenu({
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Search issues…"
-        className="mb-1 w-full rounded-md border border-border bg-secondary/40 px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-foreground/25"
+        className="mb-1 w-full rounded-md border-0 bg-muted px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
       />
       {candidates.length === 0 && <div className="px-2.5 py-1.5 text-[12px] text-muted-foreground">No issues</div>}
       {candidates.map((c) => (
@@ -302,7 +302,7 @@ function AddLinkSubmenu({ issueId, flip, onClose }: { issueId: string; flip: boo
           onChange={(e) => setUrl(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && submit()}
           placeholder="https://…"
-          className="mb-2 w-full rounded-md border border-border bg-secondary/40 px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-foreground/25"
+          className="mb-2 w-full rounded-md border-0 bg-muted px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
         />
         <label className="mb-1 block text-[11px] font-medium text-muted-foreground">Title (optional)</label>
         <input
@@ -310,7 +310,7 @@ function AddLinkSubmenu({ issueId, flip, onClose }: { issueId: string; flip: boo
           onChange={(e) => setTitle(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && submit()}
           placeholder="Title"
-          className="mb-2 w-full rounded-md border border-border bg-secondary/40 px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-foreground/25"
+          className="mb-2 w-full rounded-md border-0 bg-muted px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
         />
         <button
           type="button"
@@ -362,7 +362,7 @@ function AddPrSubmenu({ issueId, flip, onClose }: { issueId: string; flip: boole
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Search for pull request…"
-        className="mb-1 w-full rounded-md border border-border bg-secondary/40 px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-foreground/25"
+        className="mb-1 w-full rounded-md border-0 bg-muted px-2 py-1.5 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
       />
       {candidates.length === 0 && (
         <div className="px-2.5 py-1.5 text-[12px] text-muted-foreground">
@@ -493,7 +493,7 @@ function Menu({
     <div
       ref={ref}
       data-command-shortcut-blocker
-      className="fixed z-50 w-56 issues-overlay rounded-lg border border-border bg-popover p-1 text-foreground"
+      className="glass fixed z-50 w-56 rounded-xl p-1 text-foreground"
       style={{ left, top }}
     >
       {/* Caller-injected contextual action (e.g. graph collapse) */}
@@ -508,7 +508,7 @@ function Menu({
               onClose();
             }}
           />
-          <div className="my-1 border-t border-border/60" />
+          <div className="my-1" />
         </>
       )}
 
@@ -713,7 +713,7 @@ function Menu({
         )}
       </div>
 
-      <div className="my-1 border-t border-border/60" />
+      <div className="my-1" />
 
       {/* Add link (Linear attachment) */}
       <div className="relative" onMouseEnter={() => setSub("addlink")}>
@@ -738,7 +738,7 @@ function Menu({
         }}
       />
 
-      <div className="my-1 border-t border-border/60" />
+      <div className="my-1" />
 
       {/* Copy */}
       <div className="relative" onMouseEnter={() => setSub("copy")}>
@@ -763,7 +763,7 @@ function Menu({
         }}
       />
 
-      <div className="my-1 border-t border-border/60" />
+      <div className="my-1" />
 
       {/* Open details (drawer) */}
       <Row
@@ -798,7 +798,7 @@ function Menu({
         }}
       />
 
-      <div className="my-1 border-t border-border/60" />
+      <div className="my-1" />
 
       {/* Delete (confirm via submenu) */}
       <div className="relative" onMouseEnter={() => setSub("delete")}>

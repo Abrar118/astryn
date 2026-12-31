@@ -76,13 +76,13 @@ export function AssistantDrawer() {
       inert={!open ? true : undefined}
       onKeyDown={onAsideKeyDown}
       className={cn(
-        "flex h-full w-[420px] max-w-full flex-col border-l border-border bg-background transition-transform duration-200 ease-out motion-reduce:transition-none",
+        "glass flex h-full w-[420px] max-w-full flex-col overflow-hidden rounded-[14px] transition-transform duration-200 ease-out motion-reduce:transition-none",
         open
-          ? "fixed top-0 right-0 bottom-0 z-30 translate-x-0 shadow-[0_8px_24px_var(--overlay-shadow)] min-[1100px]:relative min-[1100px]:inset-auto min-[1100px]:z-auto min-[1100px]:shrink-0 min-[1100px]:shadow-none"
-          : "pointer-events-none invisible fixed top-0 right-0 bottom-0 z-30 translate-x-full",
+          ? "fixed top-2 right-2 bottom-2 z-30 h-[calc(100%-1rem)] translate-x-0 min-[1100px]:relative min-[1100px]:inset-auto min-[1100px]:z-auto min-[1100px]:my-2 min-[1100px]:mr-2 min-[1100px]:h-[calc(100%-1rem)] min-[1100px]:shrink-0"
+          : "pointer-events-none invisible fixed top-2 right-2 bottom-2 z-30 h-[calc(100%-1rem)] translate-x-[calc(100%+1rem)]",
       )}
     >
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+      <header className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3 pb-2">
         <h2 className="text-[15px] font-semibold tracking-tight text-foreground">Assistant</h2>
         <Button
           type="button"
@@ -95,50 +95,54 @@ export function AssistantDrawer() {
         </Button>
       </header>
 
-      <div
-        role="tablist"
-        aria-label="Assistant sections"
-        onKeyDown={onTabKeyDown}
-        className="flex shrink-0 gap-1 border-b border-border bg-sidebar px-3 py-1.5"
-      >
-        {TAB_ORDER.map((id) => {
-          const selected = tab === id;
-          return (
-            <button
-              key={id}
-              ref={(el) => {
-                tabRefs.current[id] = el;
-              }}
-              id={tabId(id)}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              aria-controls={panelId(id)}
-              tabIndex={selected ? 0 : -1}
-              onClick={() => setTab(id)}
-              className={cn(
-                "dash-control flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[13px] transition-colors motion-reduce:transition-none",
-                selected
-                  ? "bg-card font-medium text-foreground"
-                  : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
-              )}
-            >
-              {id === "chat" && "Chat"}
-              {id === "approvals" && (
-                <>
-                  <span>Approvals</span>
-                  {pendingCount > 0 && (
-                    <span className="tabular-nums text-[12px] text-muted-foreground">
-                      ({pendingCount})
-                    </span>
-                  )}
-                </>
-              )}
-              {id === "reminders" && "Reminders"}
-              {id === "sessions" && "Sessions"}
-            </button>
-          );
-        })}
+      <div className="shrink-0 px-3 pb-2">
+        <div
+          role="tablist"
+          aria-label="Assistant sections"
+          onKeyDown={onTabKeyDown}
+          className="flex gap-0.5 rounded-full bg-muted p-0.5"
+        >
+          {TAB_ORDER.map((id) => {
+            const selected = tab === id;
+            return (
+              <button
+                key={id}
+                ref={(el) => {
+                  tabRefs.current[id] = el;
+                }}
+                id={tabId(id)}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-controls={panelId(id)}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => setTab(id)}
+                className={cn(
+                  "dash-control flex min-h-7 flex-1 items-center justify-center gap-1.5 rounded-full px-1.5 py-1 text-[12px] font-medium whitespace-nowrap transition-all motion-reduce:transition-none",
+                  selected
+                    ? "bg-card text-foreground shadow-[0_1px_3px_var(--overlay-shadow)]"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {id === "chat" && "Chat"}
+                {id === "approvals" && (
+                  <>
+                    <span>Approvals</span>
+                    {pendingCount > 0 && (
+                      <span className="inline-grid h-[18px] min-w-[18px] place-items-center rounded-full bg-primary px-1 text-[11px] font-semibold tabular-nums text-primary-foreground">
+                        <span className="sr-only">(</span>
+                        {pendingCount}
+                        <span className="sr-only">)</span>
+                      </span>
+                    )}
+                  </>
+                )}
+                {id === "reminders" && "Reminders"}
+                {id === "sessions" && "Sessions"}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Keep ChatTab mounted so streaming text and drafts survive tab switches. */}

@@ -95,7 +95,7 @@ function DrawerShell({ id, open, onClose }: { id: string; open: boolean; onClose
       />
       <aside
         style={{ width }}
-        className={`issues-overlay absolute right-0 top-0 flex h-full max-w-[96vw] flex-col border-l border-border bg-background transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+        className={`issues-overlay absolute right-0 top-0 flex h-full max-w-[96vw] flex-col bg-background transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
           open ? "translate-x-0" : "translate-x-full"
         }`}
       >

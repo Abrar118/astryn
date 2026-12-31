@@ -119,7 +119,7 @@ export function TimelineView(props: ViewProps) {
         </div>
       </div>
       {undated.length > 0 && (
-        <details className="shrink-0 border-t border-border px-3 py-2">
+        <details className="shrink-0 px-3 py-2">
           <summary className="lt-focus cursor-pointer rounded-sm text-[13px] text-muted-foreground hover:text-foreground">
             {undated.length} task{undated.length === 1 ? "" : "s"} without dates
           </summary>

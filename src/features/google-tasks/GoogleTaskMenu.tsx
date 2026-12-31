@@ -63,7 +63,7 @@ export function GoogleTaskMenu({ task, x, y, onClose }: { task: IssueListItem; x
       ref={ref}
       role="menu"
       aria-label={`${task.identifier} actions`}
-      className="lt-overlay fixed z-50 w-60 rounded-lg border border-border bg-popover p-1"
+      className="glass fixed z-50 w-60 rounded-xl p-1"
       style={{ left, top }}
     >
       <button type="button" className={ITEM} onClick={() => (setParams({ issue: task.id }), onClose())}>
@@ -75,7 +75,7 @@ export function GoogleTaskMenu({ task, x, y, onClose }: { task: IssueListItem; x
       <button type="button" className={ITEM} onClick={() => (openIssueInRightSplit(task.id), onClose())}>
         <SquareSplitHorizontal className="size-4 text-muted-foreground" /> Open to the side
       </button>
-      <div className="my-1 h-px bg-border" />
+      <div className="my-1 h-px" />
       <button type="button" className={ITEM} onClick={() => patch({ stateId: done ? "gt_todo" : "gt_done" })}>
         {done ? <CircleDashed className="size-4 text-muted-foreground" /> : <CircleCheck className="size-4 text-muted-foreground" />}
         {done ? "Mark as to do" : "Mark as done"}
@@ -91,7 +91,7 @@ export function GoogleTaskMenu({ task, x, y, onClose }: { task: IssueListItem; x
             {p.label}
           </button>
         ))}
-      <div className="my-1 h-px bg-border" />
+      <div className="my-1 h-px" />
       {confirm ? (
         <button
           type="button"

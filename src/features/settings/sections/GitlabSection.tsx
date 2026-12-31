@@ -8,7 +8,7 @@ import { clearGitlabQueries, useGitlabStatus } from "@/lib/gitlabQueries";
 import { SectionHeader } from "../SectionHeader";
 
 const SELECT =
-  "h-8 min-w-0 cursor-pointer rounded-lg border border-input bg-transparent px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
+  "h-8 min-w-0 cursor-pointer rounded-lg border-0 bg-muted px-2.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
 
 /** What the readout says and what to do next, per what glab reports. */
 function describe(status: GitlabStatus | undefined): { text: string; detail?: string } {

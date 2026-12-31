@@ -19,7 +19,7 @@ export function FileAttachmentCard({
       type="button"
       onClick={onOpen}
       title={title}
-      className="my-1.5 flex w-full items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5 text-left transition-colors hover:border-foreground/20 hover:bg-accent"
+      className="my-1.5 flex w-full items-center gap-3 rounded-xl bg-card px-3 py-2.5 text-left transition-colors hover:bg-accent"
     >
       <FileText className="size-5 shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-col">

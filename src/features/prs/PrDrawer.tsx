@@ -215,7 +215,7 @@ export function PrDrawer({
         aria-modal="true"
         aria-label={`${pr.repo} pull request ${pr.number}`}
         style={{ width }}
-        className="absolute right-0 top-0 flex h-full max-w-[96vw] flex-col border-l border-border bg-background shadow-[0_8px_24px_var(--overlay-shadow)] transition-transform duration-200 ease-out motion-reduce:transition-none"
+        className="absolute right-0 top-0 flex h-full max-w-[96vw] flex-col bg-background shadow-[0_8px_24px_var(--overlay-shadow)] transition-transform duration-200 ease-out motion-reduce:transition-none"
       >
         <div
           role="separator"
@@ -229,7 +229,7 @@ export function PrDrawer({
 
         <header
           aria-label="Pull request header"
-          className="flex h-11 shrink-0 items-center gap-2.5 border-b border-border px-4 text-[12px]"
+          className="flex h-11 shrink-0 items-center gap-2.5 px-4 text-[12px]"
         >
           <PrHealthLamp pr={pr} className="flex shrink-0 items-center" />
           <span className="shrink-0 font-mono text-muted-foreground">
@@ -297,7 +297,7 @@ export function PrDrawer({
         <div
           role="tablist"
           aria-label="Pull request detail"
-          className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-4"
+          className="flex h-10 shrink-0 items-center gap-1 px-4"
         >
           {(["overview", "diff"] as const).map((value) => (
             <button
@@ -323,7 +323,7 @@ export function PrDrawer({
           <div
             role="status"
             aria-label="Loading pull request details"
-            className="flex shrink-0 items-center gap-2 border-b border-border px-5 py-2 text-[12px] text-muted-foreground"
+            className="flex shrink-0 items-center gap-2 px-5 py-2 text-[12px] text-muted-foreground"
           >
             <IndicatorLamp tone="off" />
             Loading live details…
@@ -332,7 +332,7 @@ export function PrDrawer({
         {detailQuery.isError && (
           <div
             role="alert"
-            className="flex shrink-0 items-center gap-2 border-b border-border px-5 py-2 text-[12px] text-foreground"
+            className="flex shrink-0 items-center gap-2 px-5 py-2 text-[12px] text-foreground"
           >
             <IndicatorLamp tone="warning" />
             <span className="min-w-0 flex-1">

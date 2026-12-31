@@ -20,19 +20,19 @@ export function CommentThread({
   const parentId = thread.comment.id;
 
   return (
-    // One faceplate panel per thread; the reply and the reply action sit below hairlines inside it.
-    <div className="rounded-lg border border-border bg-card">
+    // One faceplate panel per thread; spacing separates replies and the reply action inside it.
+    <div className="flex flex-col gap-1 rounded-xl bg-card">
       <div className="px-3.5 pt-3 pb-2">
         <CommentCard comment={thread.comment} issueId={issueId} onOpenLink={onOpenLink} resolveMention={resolveMention} />
       </div>
 
       {thread.replies.map((reply) => (
-        <div key={reply.id} className="border-t border-border px-3.5 pt-3 pb-2">
+        <div key={reply.id} className="px-3.5 pt-2 pb-2">
           <CommentCard comment={reply} issueId={issueId} onOpenLink={onOpenLink} resolveMention={resolveMention} />
         </div>
       ))}
 
-      <div className={replying ? "border-t border-border p-2" : "border-t border-border px-2 py-1"}>
+      <div className={replying ? "p-2 pt-1" : "px-2 pb-2"}>
         {replying ? (
           <CommentComposer
             variant="reply"

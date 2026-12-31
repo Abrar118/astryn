@@ -89,8 +89,8 @@ export function WorkflowDialog({ scope, tree, onClose }: { scope: WorkflowScope;
               <li key={row.id ?? `new-${i}`} className="flex items-center gap-2">
                 <Popover
                   buttonTitle="Color"
-                  buttonClassName="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-input hover:bg-accent lt-focus"
-                  panelClassName="lt-overlay grid w-40 grid-cols-5 gap-1.5 rounded-lg border border-border bg-popover p-2"
+                  buttonClassName="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-muted hover:bg-accent lt-focus"
+                  panelClassName="glass grid w-40 grid-cols-5 gap-1.5 rounded-xl p-2"
                   button={<StatusIcon type={row.category} color={row.color} />}
                 >
                   {(close) =>
@@ -117,7 +117,7 @@ export function WorkflowDialog({ scope, tree, onClose }: { scope: WorkflowScope;
                   aria-label="Category"
                   value={row.category}
                   onChange={(e) => set(i, { category: e.target.value as LocalStatusCategory })}
-                  className="h-8 cursor-pointer rounded-lg border border-input bg-transparent px-2 text-sm text-foreground lt-focus dark:bg-input/30"
+                  className="h-8 cursor-pointer rounded-lg border-0 bg-muted px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {CATEGORIES.map((c) => (
                     <option key={c.value} value={c.value}>

@@ -247,7 +247,7 @@ export function CalendarPage() {
 
   return (
     <div className="calendar-surface flex h-full flex-col">
-      <header className="border-b border-border px-4 pt-5 pb-3">
+      <header className="px-4 pt-5 pb-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h1 className="min-w-0 text-[20px] font-semibold tracking-tight text-foreground tabular-nums">
             {view.title}

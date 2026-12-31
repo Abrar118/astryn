@@ -57,7 +57,7 @@ export function UnscheduledRail({
       <aside
         id="astryn-unscheduled"
         aria-label="Unscheduled"
-        className="flex w-11 shrink-0 flex-col items-center border-l border-border pt-2"
+        className="flex w-11 shrink-0 flex-col items-center pt-2"
       >
         <button
           type="button"
@@ -79,7 +79,7 @@ export function UnscheduledRail({
       id="astryn-unscheduled"
       aria-labelledby={titleId}
       ref={ref}
-      className="cal-rail flex shrink-0 flex-col border-l border-border"
+      className="cal-rail flex shrink-0 flex-col"
     >
       <div className="flex items-center justify-between gap-2 py-2 pr-2 pl-4">
         <h2 id={titleId} className="text-[13px] font-semibold tracking-tight text-foreground">
@@ -103,11 +103,11 @@ export function UnscheduledRail({
           tone="off"
           title="Nothing unscheduled"
           body="Every task in this view has a due date."
-          className="border-t border-border py-4"
+          className="py-4"
         />
       ) : (
         <>
-          <p className="border-b border-border px-4 pb-2 text-[12px] text-muted-foreground">
+          <p className="px-4 pb-2 text-[12px] text-muted-foreground">
             Drag a task onto a day to schedule it.
           </p>
           <ul className="cal-rail-list drawer-scrollbar min-h-0 flex-1 overflow-y-auto pb-4">
