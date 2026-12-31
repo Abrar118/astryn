@@ -1015,6 +1015,7 @@ pub async fn filter_options(pool: &SqlitePool) -> Result<FilterOptions, LtError>
 }
 
 /// Both directions of every relation, in the neutral relation shape.
+#[cfg(test)]
 pub async fn relations(pool: &SqlitePool) -> Result<Vec<RelationItem>, LtError> {
     let mut conn = pool.acquire().await?;
     relations_where(&mut conn, None).await

@@ -11,7 +11,6 @@ const cmd = vi.hoisted(() => ({
   listIssues: vi.fn(),
   listCalendarIssues: vi.fn(),
   listUnscheduled: vi.fn(),
-  listRelations: vi.fn(),
   listFilterOptions: vi.fn(),
   listWorkflowStates: vi.fn(),
   listUsers: vi.fn(),

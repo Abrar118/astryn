@@ -31,12 +31,13 @@ afterEach(() => {
 
 describe("workspace openers", () => {
   it("remembers the last screen of a sidebar place, also when picked in the other pane", () => {
+    mods.ids = new Set(["linear", "github"]);
     const { result } = renderHook(() => useWorkspace(), { wrapper });
-    act(() => result.current.setActiveView("graph"));
-    expect(resolvePlaceView("work", ["list", "graph"])).toBe("graph");
+    act(() => result.current.setActiveView("prs"));
+    expect(resolvePlaceView("work", ["list", "prs"])).toBe("prs");
     act(() => result.current.openViewInRightSplit("dashboard"));
     act(() => result.current.setPaneView(result.current.panes[0].id, "list"));
-    expect(resolvePlaceView("work", ["list", "graph"])).toBe("list");
+    expect(resolvePlaceView("work", ["list", "prs"])).toBe("list");
   });
 
   it("cannot open a switched-off screen", () => {

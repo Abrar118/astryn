@@ -112,7 +112,7 @@ function useOwnerActive(id: ModuleId): boolean {
  * listed; other trackers' cached tasks are untouched by a Linear wipe.
  */
 const WORKSPACE_KEYS = [
-  ["calendar", "linear"], ["unscheduled", "linear"], ["issues", "linear"], ["relations", "linear"],
+  ["calendar", "linear"], ["unscheduled", "linear"], ["issues", "linear"],
   ["users", "linear"], ["filter-options", "linear"], ["workflow-states", "linear"],
   ["issue"], ["labels"], ["cycles"], ["me"], ["notifications"],
   // Cross-module joins read the Linear cache too (PR to issue links, Slack issue refs).

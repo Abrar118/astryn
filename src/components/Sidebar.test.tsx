@@ -99,7 +99,7 @@ describe("sidebarEntries & navigation coverage", () => {
     expect(githubOnly.find((e) => e.place.id === "work")?.views).toEqual(["prs"]);
 
     const linearNoWorkOrInbox = sidebarEntries(
-      visibleViews((id) => id === "linear", ["list", "graph", "inbox"]),
+      visibleViews((id) => id === "linear", ["list", "inbox"]),
     );
     expect(linearNoWorkOrInbox.map((e) => e.place.id)).toEqual(["today", "calendar", "settings"]);
     expect(linearNoWorkOrInbox.find((e) => e.place.id === "calendar")?.views).toEqual(["calendar", "this-week"]);
@@ -268,28 +268,28 @@ describe("PaneGroupTabs", () => {
       <PaneGroupTabs paneId="pane-0" activeView="list" panelId="pane-panel-pane-0" onSelect={onSelect} />,
     );
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Tickets", "Dependencies", "GitHub PRs", "GitLab MRs"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Tickets", "GitHub PRs", "GitLab MRs"]);
 
     tabs[0].focus();
     fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
-    expect(onSelect).toHaveBeenLastCalledWith("graph");
+    expect(onSelect).toHaveBeenLastCalledWith("prs");
     expect(document.activeElement).toBe(tabs[1]);
 
     fireEvent.keyDown(tabs[1], { key: "End" });
     expect(onSelect).toHaveBeenLastCalledWith("gitlab-mrs");
-    expect(document.activeElement).toBe(tabs[3]);
+    expect(document.activeElement).toBe(tabs[2]);
 
     // Wraps from last back to first
-    fireEvent.keyDown(tabs[3], { key: "ArrowRight" });
+    fireEvent.keyDown(tabs[2], { key: "ArrowRight" });
     expect(onSelect).toHaveBeenLastCalledWith("list");
     expect(document.activeElement).toBe(tabs[0]);
 
     // Wraps from first back to last
     fireEvent.keyDown(tabs[0], { key: "ArrowLeft" });
     expect(onSelect).toHaveBeenLastCalledWith("gitlab-mrs");
-    expect(document.activeElement).toBe(tabs[3]);
+    expect(document.activeElement).toBe(tabs[2]);
 
-    fireEvent.keyDown(tabs[3], { key: "Home" });
+    fireEvent.keyDown(tabs[2], { key: "Home" });
     expect(onSelect).toHaveBeenLastCalledWith("list");
     expect(document.activeElement).toBe(tabs[0]);
 

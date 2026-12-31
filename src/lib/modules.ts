@@ -26,7 +26,6 @@ import {
   MessageCircle,
   List,
   ListTodo,
-  Network,
   NotebookPen,
   Settings as SettingsIcon,
   SquareCheck,
@@ -59,7 +58,6 @@ export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; mo
   list: { label: "Tickets", icon: List, module: TRACKER },
   "google-tasks": { label: "Google Tasks", icon: GoogleTasksIcon, module: "google-tasks" },
   "this-week": { label: "This Week", icon: CalendarRange, module: PLANNER },
-  graph: { label: "Dependencies", icon: Network, module: TRACKER },
   inbox: { label: "Inbox", icon: Inbox, module: { anyOf: ["notifications", "chat", "mail"] } },
   prs: { label: "GitHub PRs", icon: GitHubIcon, module: "github" },
   "bitbucket-prs": { label: "Bitbucket PRs", icon: BitbucketIcon, module: "bitbucket" },
@@ -72,7 +70,7 @@ export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; mo
 export const NAV_VIEWS = Object.keys(VIEW_META) as NavView[];
 
 /** Screens the owner can switch off on top of their module. Calendar, Dashboard and Settings always stay on. */
-export const SWITCHABLE_SCREENS: ScreenId[] = ["list", "this-week", "graph", "inbox"];
+export const SWITCHABLE_SCREENS: ScreenId[] = ["list", "this-week", "inbox"];
 
 export type IsActive = (id: ModuleId) => boolean;
 
@@ -99,7 +97,7 @@ export type NavPlace = {
 export const NAV_PLACES: readonly NavPlace[] = [
   { id: "today", label: "Today", icon: LayoutDashboard, views: ["dashboard", "reports"], section: "main" },
   { id: "inbox", label: "Inbox", icon: Inbox, views: ["inbox"], section: "main" },
-  { id: "work", label: "Work", icon: SquareCheck, views: ["list", "google-tasks", "graph", "prs", "gitlab-mrs", "bitbucket-prs"], section: "main" },
+  { id: "work", label: "Work", icon: SquareCheck, views: ["list", "google-tasks", "prs", "gitlab-mrs", "bitbucket-prs"], section: "main" },
   { id: "calendar", label: "Calendar", icon: Calendar, views: ["calendar", "this-week"], section: "main" },
   { id: "docs", label: "Docs", icon: BookText, views: ["docs"], section: "main" },
   { id: "settings", label: "Settings", icon: SettingsIcon, views: ["settings"], section: "footer" },

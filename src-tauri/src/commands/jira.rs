@@ -1,6 +1,6 @@
 //! Jira Cloud tracker commands. Read-only: Astryn lists and shows tickets and
 //! never writes to Jira. Payload shapes are the tracker-neutral ones the
-//! Issues, Calendar and Dependencies screens already read.
+//! Issues and Calendar screens already read.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +12,7 @@ use sqlx::SqlitePool;
 use tauri::State;
 
 use super::{now_epoch, AppState, CmdError, Me};
-use crate::db::issues::{CalendarIssue, FilterOptions, IssueListItem, RelationItem};
+use crate::db::issues::{CalendarIssue, FilterOptions, IssueListItem};
 use crate::db::jira::{self as jdb, Filters, JiraDetail, StatusOption, UserOption};
 use crate::jira::issues::{
     build_jql, build_status_rows, field_list, find_sprint_field, parse_board_columns,
@@ -673,14 +673,6 @@ pub async fn list_jira_unscheduled(
     jdb::list_unscheduled(&state.pool, &args)
         .await
         .map_err(db_err)
-}
-
-#[tauri::command]
-pub async fn list_jira_relations(
-    state: State<'_, AppState>,
-) -> Result<Vec<RelationItem>, CmdError> {
-    state.require(crate::modules::ModuleId::Jira)?;
-    jdb::relations(&state.pool).await.map_err(db_err)
 }
 
 #[tauri::command]
