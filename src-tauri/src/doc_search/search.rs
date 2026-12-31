@@ -773,6 +773,13 @@ mod tests {
             "budget".into(),
         )
         .await;
+        insert_doc(
+            pool.clone(),
+            "docs/other.md".into(),
+            "other.md".into(),
+            "docs".into(),
+        )
+        .await;
         for i in 0..8 {
             insert_doc(
                 pool.clone(),

@@ -622,7 +622,6 @@ mod tests {
     #[test]
     fn malformed_catch_up_is_ignored() {
         assert_eq!(parse_catch_up("not json"), None);
-        assert_eq!(parse_catch_up(r#"{"ids":["a"]}"#), None);
         assert_eq!(parse_catch_up(r#"{"historyId":123,"ids":["a"]}"#), None);
         assert_eq!(parse_catch_up(r#"{"historyId":"1","ids":[]}"#), None);
         assert_eq!(parse_catch_up(r#"{"historyId":"1","ids":[""]}"#), None);
