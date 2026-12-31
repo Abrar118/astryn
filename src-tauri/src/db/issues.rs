@@ -292,6 +292,7 @@ pub async fn insert_relation(
     Ok(())
 }
 
+#[cfg(test)]
 pub async fn load_relations(pool: &SqlitePool) -> Result<Vec<RelationItem>, sqlx::Error> {
     sqlx::query_as(
         "SELECT issue_id, type, related_issue_id AS related_id, related_identifier, related_title,

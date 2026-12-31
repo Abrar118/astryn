@@ -14,9 +14,6 @@ const IssuesView = lazy(() =>
 const AgendaView = lazy(() =>
   import("@/features/agenda/AgendaView").then((m) => ({ default: m.AgendaView })),
 );
-const DependencyGraphPage = lazy(() =>
-  import("@/features/agenda/DependencyGraphPage").then((m) => ({ default: m.DependencyGraphPage })),
-);
 const InboxPage = lazy(() =>
   import("@/features/inbox/InboxPage").then((m) => ({ default: m.InboxPage })),
 );
@@ -74,8 +71,6 @@ function PaneView({ tab }: { tab: Tab }) {
       return <IssuesView lockedSource="google-tasks" />;
     case "this-week":
       return <AgendaView />;
-    case "graph":
-      return <DependencyGraphPage />;
     case "inbox":
       return <InboxPage />;
     case "prs":

@@ -1100,35 +1100,6 @@
   cursor:pointer; padding:0; text-align:left; text-decoration:underline;
   text-decoration-color:var(--muted-foreground); text-underline-offset:3px; }
 
-/* React Flow — theme the zoom controls and attribution to match the dark UI */
-.react-flow__controls {
-  box-shadow: none;
-  border: 0;
-  border-radius: 0.5rem;
-  overflow: hidden;
-}
-.react-flow__controls-button {
-  background: var(--card);
-  border-bottom: 0;
-  color: var(--foreground);
-}
-.react-flow__controls-button:hover {
-  background: var(--accent);
-}
-.react-flow__controls-button svg {
-  fill: var(--muted-foreground);
-}
-.react-flow__controls-button:hover svg {
-  fill: var(--foreground);
-}
-.react-flow__attribution {
-  background: color-mix(in oklab, var(--card) 80%, transparent);
-  border-radius: 0.375rem 0 0 0;
-}
-.react-flow__attribution a {
-  color: var(--muted-foreground);
-}
-
 /* goey-toast hard-codes its timestamp gray (#777, 4.0:1); use the theme token for AA. */
 [data-theme] .gooey-timestamp { color: var(--muted-foreground); }
 

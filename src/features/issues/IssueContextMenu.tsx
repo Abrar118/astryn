@@ -88,10 +88,7 @@ async function copyText(text: string, label: string) {
   gooeyToast.success(`${label} copied`);
 }
 
-/** An optional contextual action injected by the caller (e.g. graph collapse). */
-export type MenuExtraAction = { label: string; icon: ReactNode; onSelect: () => void };
-
-type Ctx = { openMenu: (e: ReactMouseEvent, id: string, extra?: MenuExtraAction | null) => void };
+type Ctx = { openMenu: (e: ReactMouseEvent, id: string) => void };
 const MenuCtx = createContext<Ctx | null>(null);
 
 export function useIssueMenu(): Ctx {
@@ -100,7 +97,7 @@ export function useIssueMenu(): Ctx {
   return ctx;
 }
 
-type MenuState = { id: string; x: number; y: number; extra: MenuExtraAction | null };
+type MenuState = { id: string; x: number; y: number };
 
 export function IssueMenuProvider({ children }: { children: ReactNode }) {
   const { data: issues } = useIssues({});
@@ -110,10 +107,10 @@ export function IssueMenuProvider({ children }: { children: ReactNode }) {
   const { data: users } = useUsers();
   const [menu, setMenu] = useState<MenuState | null>(null);
 
-  const openMenu = (e: ReactMouseEvent, id: string, extra: MenuExtraAction | null = null) => {
+  const openMenu = (e: ReactMouseEvent, id: string) => {
     e.preventDefault();
     e.stopPropagation();
-    setMenu({ id, x: e.clientX, y: e.clientY, extra });
+    setMenu({ id, x: e.clientX, y: e.clientY });
   };
 
   // Each tracker brings its own menu; local tasks get the ClickUp-style one.
@@ -134,7 +131,6 @@ export function IssueMenuProvider({ children }: { children: ReactNode }) {
           issue={issue}
           users={users ?? []}
           allIssues={issues ?? []}
-          extra={menu.extra}
           x={menu.x}
           y={menu.y}
           onClose={() => setMenu(null)}
@@ -390,7 +386,6 @@ function Menu({
   issue,
   users,
   allIssues,
-  extra,
   x,
   y,
   onClose,
@@ -398,7 +393,6 @@ function Menu({
   issue: IssueListItem;
   users: User[];
   allIssues: IssueListItem[];
-  extra: MenuExtraAction | null;
   x: number;
   y: number;
   onClose: () => void;
@@ -496,22 +490,6 @@ function Menu({
       className="glass fixed z-50 w-56 rounded-xl p-1 text-foreground"
       style={{ left, top }}
     >
-      {/* Caller-injected contextual action (e.g. graph collapse) */}
-      {extra && (
-        <>
-          <Row
-            icon={extra.icon}
-            label={extra.label}
-            onMouseEnter={() => setSub(null)}
-            onClick={() => {
-              extra.onSelect();
-              onClose();
-            }}
-          />
-          <div className="my-1" />
-        </>
-      )}
-
       {/* Team (move to another team) */}
       <div className="relative" onMouseEnter={() => setSub("team")}>
         <Row icon={<Users className="size-4" />} label="Team" hasSub />

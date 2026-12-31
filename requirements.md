@@ -17,7 +17,7 @@
 - **M2 — Activity timeline (F4).** Per-issue chronological activity in the issue drawer, built from live Linear history, with semantic, color-coded event icons. (The viewer-wide feed and `activity` cache table described in §9 F4 / §5 are not built.)
 - **M3 — This Week agenda (F5 + F6).** See §9.
 - **M4 — GitHub PR workspace (F7).** Three actionable viewer queues (needs-my-review / mine / assigned), favorite-repository views, row actions, a read-only live PR detail drawer, the real GitHub contribution heatmap, classic-PAT auth, and an offline-first per-scope cache. The involved bucket remains a backend compatibility cache but is not exposed in the page UI.
-- **M5 — Dependency graph (F8).** React Flow parent/child + relations graph with grouping and bulk actions; node click opens the issue detail.
+- **M5 — Dependency graph (F8). Removed.** Removed on 2026-12-31 at the owner's request.
 - **M6 — Doc links (F9).** A "Docs & links" section in the task drawer and tab for every tracker (Linear issues and local tasks): web links or documents from any docs source, with title, note and tags, stored locally in `doc_links` (migration 0040) and owned by the Docs module. See `docs/superpowers/specs/2026-10-29-f9-doc-links-design.md`.
 
 **Delivered beyond the original M0/M1 scope**
@@ -65,7 +65,7 @@ When the Linear or GitHub API shape in this doc disagrees with reality, **the li
 
 **Astryn** is a local-first desktop app that acts as a **power client for Linear** — covering workflows Linear's own UI and existing third-party tools (LinCal, Morgen, Reclaim) don't. It is Phase 1 of a larger personal "command center". Phase 2 iteration 1 ships a read-only Slack catch-up board (unread mentions, DMs, threads, and channels for one workspace). The data layer does not assume Linear is the only source forever.
 
-The user already lives in Linear for issue tracking at work. The point of this app is a faster, richer, single-pane view: a real calendar, inline detail editing, a due-date "This Week" agenda, GitHub PR status tied to issues, and issue-graph visualization.
+The user already lives in Linear for issue tracking at work. The point of this app is a faster, richer, single-pane view: a real calendar, inline detail editing, a due-date "This Week" agenda, and GitHub PR status tied to issues.
 
 ---
 
@@ -79,7 +79,6 @@ The user already lives in Linear for issue tracking at work. The point of this a
 4. **"My activity" timeline** — a chronological feed of the user's own actions/changes.
 5. **"This Week" agenda** — viewer's issues organized by due date for the current work week (replaces the original standup and weekly-review generators).
 6. **GitHub PR workspace** — a standalone view of My PRs, Assigned to Me, Needs My Review, and all open PRs in locally favorited repositories, with a read-only on-demand detail drawer.
-7. **Issue web / hierarchy visualization** — parent/child + relations as a graph.
 8. **Related docs & link storage** per issue (local-first).
 
 ### In scope (Phase 2, iteration 1) `[REQ]`
@@ -122,7 +121,6 @@ Assistant rules:
 - **Local DB:** SQLite via `sqlx` (Rust side) `[REQ]`. The frontend never touches SQLite directly — it goes through Tauri commands.
 - **Secret storage:** OS keychain via the `keyring` crate (or Tauri's secure store plugin) `[REQ]`. **No tokens in SQLite, env files, or the webview.**
 - **Calendar UI:** FullCalendar (React adapter) `[CHOICE]` — has drag-and-drop and day/week/month out of the box.
-- **Graph UI:** React Flow `[CHOICE]` for the hierarchy/web view (better DX than raw D3 for node/edge graphs; use D3 only if you need a force layout React Flow can't do).
 - **HTTP/GraphQL (Rust):** `reqwest` + hand-written GraphQL request bodies, or `graphql-client` if you want typed queries `[CHOICE]`.
 - **Toasts/notifications (in-app):** `goey-toast` `[REQ]` — https://goey-toast.vercel.app/ . The npm package is `goey-toast`; it exports `GooeyToaster` / `gooeyToast` and needs `goey-toast/styles.css`. React-only morphing toast library with promise tracking; use it for all in-app feedback (sync status, errors, optimistic-write rollbacks, promise toasts for in-flight mutations). Follow the install + API on that site; do not substitute another toast library.
 - **UI design skill:** `impeccable` `[CHOICE]` (installed per project in `.claude/skills/` and `.agents/skills/`) — use it for all UI/UX work: `shape` before building a screen, `critique`/`audit`/`polish`/`harden` on existing ones. It reads `PRODUCT.md` (product truth) and `DESIGN.md` (visual system) at the repo root; keep both current. `ui-ux-pro-max` remains available as a reference for palettes, UX guidelines, and stack-specific patterns. Swapped from `ui-ux-pro-max` on 2026-10-27 by the owner's decision, alongside the design-direction change below.
@@ -154,7 +152,7 @@ Use the `impeccable` skill to execute this direction; this section is the *inten
 Requirements to design for (details undecided; brainstorm a spec in `docs/superpowers/specs/` before building):
 
 - A disabled module disappears from navigation, the sidebar, the command palette, Today, and Settings sections, and stops all of its sync/polling; the rest of the app keeps working.
-- Cross-cutting surfaces (Dashboard, Calendar, This Week, dependency graph, Reports, Linear chips on PRs/messages) consume **capabilities** (tracker, code host, chat, docs source, LLM) rather than a hard-coded provider.
+- Cross-cutting surfaces (Dashboard, Calendar, This Week, Reports, Linear chips on PRs/messages) consume **capabilities** (tracker, code host, chat, docs source, LLM) rather than a hard-coded provider.
 - Each module owns its Rust client, credential provider, keychain accounts, migrations/tables, Tauri commands, and frontend feature folder. Defined behavior is needed for credentials and cached data when a module is disabled or removed.
 - The existing seams (`*CredentialProvider` traits, per-provider `commands/` and `db/` modules, `src/features/<feature>/`) are the starting point; the Rust-only network rule and keychain-only secrets still apply to every module.
 - Single-user only; modules are compiled into the app, not third-party plugins, unless the owner decides otherwise.
@@ -551,7 +549,7 @@ Each feature lists **data source → behavior → acceptance criteria (AC)**.
 
 ### F2 — Issue detail drawer `[REQ]`
 - **Data:** `issue(id)` query (live) + cached fallback.
-- **Behavior:** clicking any issue (calendar, list, graph) opens a right-side drawer (ClickUp-style, non-modal — calendar stays interactive). Shows title, description (rendered markdown), state, assignee, priority, labels, project/cycle, sub-issues, relations, comments, linked PRs (F7), doc links (F9). Inline-editable: state, assignee, priority, due date, title, description. Edits call `issueUpdate` and optimistically update cache.
+- **Behavior:** clicking any issue (calendar, list) opens a right-side drawer (ClickUp-style, non-modal — calendar stays interactive). Shows title, description (rendered markdown), state, assignee, priority, labels, project/cycle, sub-issues, relations, comments, linked PRs (F7), doc links (F9). Inline-editable: state, assignee, priority, due date, title, description. Edits call `issueUpdate` and optimistically update cache.
 - **AC:** drawer opens over cached data instantly, then hydrates from the live query; editing a field persists to Linear and the change survives a refresh; closing/reopening shows the updated value.
 
 ### F3 — Draggable calendar tasks `[REQ]`
@@ -587,10 +585,8 @@ The original F5 (daily standup: Done / In-progress / Blocked buckets) and F6 (we
 - A standalone master-detail view with My PRs, Assigned to Me, Needs My Review, and favorite-repository scopes. Each row shows title, #number, author, comments, repo, updated time, branch/diff information, status/CI/conflict/review badges, and a Linear chip when the branch/title identifier matches a cached issue. The compact header band shows the viewer's real GitHub contribution heatmap (last year) plus Open / Needs-review / Changes-requested / Conflict metrics (see §8).
 - **AC:** My PRs is the default and Involved is not visible; primary/favorite selection shows one scope; the favorite picker searches owned and organization-member repositories, merges cached fallback repositories, and closes on outside click or Escape; grouping defaults on and persists; row pointer/keyboard actions copy/open/favorite; selecting a row opens a cached-first read-only Linear-style Overview/Diff drawer; the Diff query stays disabled until selected and renders available unified patches in-app; favorite and viewer sync failures preserve the prior per-scope cache; with no token, a connect prompt shows without errors; setting/clearing the token clears GitHub favorites/cache and never disturbs the Linear cache.
 
-### F8 — Issue web / hierarchy viz `[REQ]` ✅ Done (M5)
-- **Data:** `issues.parent_id` (tree) + `relations` (cross-links).
-- **Behavior:** React Flow graph. Parent→child as the primary tree; relations (blocks/blocked-by/related/duplicate) as styled edges. Node = issue card (identifier, title, state color). Click a node → F2 drawer. Start from a focused issue and expand neighbors, or render a whole project's tree.
-- **AC:** selecting an issue renders its parent/children and relations correctly; clicking a node opens its drawer; layout is readable for at least ~50 nodes.
+### F8 — Issue web / hierarchy viz `[REQ]` Removed
+Removed on 2026-12-31 at the owner's request.
 
 ### F9 — Related docs & link storage `[REQ]` ✅ Done (M6)
 - **Data:** `doc_links` table (app-owned, local).
@@ -630,7 +626,7 @@ src-tauri/
   migrations/
 src/                 # React frontend
   features/
-    dashboard/  calendar/  issues/  drawer/  agenda/ (This Week + dependency graph)
+    dashboard/  calendar/  issues/  drawer/  agenda/ (This Week)
     prs/  slack/  docs/  reports/  inbox/  command/  settings/  home/
   lib/               # commands.ts (typed IPC), queries.ts (TanStack hooks), date/workweek helpers
   components/        # shared shell, panes, tabs; ui/ = shadcn primitives
@@ -645,7 +641,7 @@ src/                 # React frontend
 - **M2 — Activity timeline (F4). ✅ Done.**
 - **M3 — This Week agenda (replaces F5/F6 generators). ✅ Done.** Single in-app view of the viewer's issues by due date (Sunday-started week, `Asia/Dhaka`), with Overdue/weekday/Weekend groups, threaded sub-issues and related issues, and a new `relations` cache table. Markdown export and the `polish` seam are dropped. See `docs/superpowers/specs/2026-06-21-this-week-agenda-design.md`.
 - **M4 — GitHub PR workspace (F7). ✅ Done.** Three visible `@me` queues, favorite-repository scopes, default grouping, row actions, a cached-first read-only Linear-style Overview/Diff drawer with lazy in-app unified patches, status/CI/conflict/review badges, the real GitHub contribution heatmap + viewer metrics, and the optional Linear chip; classic-PAT auth; offline-first per-scope cache. See `docs/superpowers/specs/2026-07-26-github-pr-page-revamp-design.md` and `docs/superpowers/specs/2026-07-26-github-pr-linear-drawer-diff-design.md`.
-- **M5 — Dependency graph (F8). ✅ Done.** React Flow parent/child + relations graph with grouping and bulk actions; node click opens the issue detail.
+- **M5 — Dependency graph (F8). Removed.** Removed on 2026-12-31 at the owner's request.
 - **M6 — Doc links (F9). ✅ Done.** Per-task "Docs & links" for every tracker; web links and documents from GitHub, local-folder and ClickUp sources; local only (the optional Linear attachment push is not built). See `docs/superpowers/specs/2026-10-29-f9-doc-links-design.md`.
 - **Dashboard. ✅ Done.** See `docs/superpowers/specs/2026-07-26-app-dashboard-design.md`.
 - **Documentation browser. ✅ Done.** Multi-source GitHub markdown browser (`docs_sources` / `docs_files` / `docs_sync_meta`, migrations 0014 + 0016), lazy per-source sync, offline reads. See `docs/superpowers/specs/2026-06-24-docs-viewer-design.md`.

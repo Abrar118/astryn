@@ -20,7 +20,7 @@ Astryn started as a power client for Linear and has grown into a single fast des
 | --- | --- |
 | ![This Week board with a column per day and an overdue column](docs/screenshots/this-week.png) **This Week:** drag a card to another day to reschedule it | ![Month calendar with tasks on their due dates and an unscheduled rail](docs/screenshots/calendar.png) **Calendar:** month and week views with an unscheduled rail |
 | ![Local tasks board with custom status columns](docs/screenshots/tasks-board.png) **Local tasks:** spaces, lists, custom workflows and five views | ![Issues list grouped by status](docs/screenshots/issues.png) **Issues:** Linear issues grouped and filtered your way |
-| ![A document and an issue open side by side in two panes](docs/screenshots/split.png) **Split view:** two independent panes, here a doc beside an issue | ![Dependency graph of issues joined by blocks, related and sub-issue edges](docs/screenshots/dependencies.png) **Dependencies:** blockers and sub-issues as a graph |
+| ![A document and an issue open side by side in two panes](docs/screenshots/split.png) **Split view:** two independent panes, here a doc beside an issue | |
 | ![Pull request workspace with review queues and a contribution heatmap](docs/screenshots/pull-requests.png) **Pull requests:** review queues, CI and conflict status | ![Slack catch-up board listing mentions, direct messages, threads and channels](docs/screenshots/slack.png) **Chat catch-up:** unread mentions, messages and threads |
 | ![Reports screen showing a generated daily scrum](docs/screenshots/reports.png) **Reports:** daily scrum and weekly review drafts | ![The dashboard in the light Paper finish](docs/screenshots/dashboard-light.png) **Finishes:** two dark and two light |
 
@@ -114,7 +114,6 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 ### Planning & overview
 
 - **"This Week" board** — your tasks from every active tracker, laid out by due date for the Sunday-started week (`Asia/Dhaka`): an **Overdue** column plus a column per day. Drag a card to another day to reschedule it, or use **Shift + ← / →** on the keyboard. Readouts summarize the week, and a fold-out 12-month activity heatmap jumps to any week.
-- **Dependency graph** — a React Flow visualization of parent/child hierarchy and issue relations (blocks / blocked-by / related / duplicate) as styled edges, with grouping and bulk actions; click a node to open its detail.
 
 ### Pull requests
 
@@ -261,7 +260,7 @@ cargo fmt   --manifest-path src-tauri/Cargo.toml -- --check # Rust formatting
 
 ## Current scope
 
-Astryn targets a single-user workflow and currently delivers the dashboard, local tasks, calendar, issue workspace, detail editing, activity timeline, the "This Week" board, the dependency graph, the GitHub and Bitbucket pull-request workspaces, the Slack and Teams catch-up boards, the documentation browser with per-task doc links, the daily and weekly report generators, the inbox, the command palette, and the two-pane split workspace. See [`requirements.md`](requirements.md) for the full plan.
+Astryn targets a single-user workflow and currently delivers the dashboard, local tasks, calendar, issue workspace, detail editing, activity timeline, the "This Week" board, the GitHub and Bitbucket pull-request workspaces, the Slack and Teams catch-up boards, the documentation browser with per-task doc links, the daily and weekly report generators, the inbox, the command palette, and the two-pane split workspace. See [`requirements.md`](requirements.md) for the full plan.
 
 ## License
 

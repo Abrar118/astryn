@@ -279,8 +279,6 @@ export const listUnscheduled = (args: IssueFilters): Promise<CalendarIssue[]> =>
 export const listIssues = (args: IssueFilters): Promise<IssueListItem[]> =>
   invoke("list_issues", { args });
 
-export const listRelations = (): Promise<Relation[]> => invoke("list_relations");
-
 export const listFilterOptions = (): Promise<FilterOptions> =>
   invoke("list_filter_options");
 
@@ -1314,7 +1312,7 @@ export type ModuleInfo = {
 };
 
 /** Screens that can be switched off on top of their module; ids are view ids. */
-export type ScreenId = "list" | "this-week" | "graph" | "inbox";
+export type ScreenId = "list" | "this-week" | "inbox";
 
 export type ModulesView = { onboarded: boolean; modules: ModuleInfo[]; disabledScreens: ScreenId[] };
 
@@ -1435,7 +1433,6 @@ export const listLocalCalendar = (args: { start: string; end: string } & IssueFi
   invoke("list_local_calendar", { args });
 export const listLocalUnscheduled = (args: IssueFilters): Promise<LocalTask[]> =>
   invoke("list_local_unscheduled", { args });
-export const listLocalRelations = (): Promise<Relation[]> => invoke("list_local_relations");
 export const listLocalFilterOptions = (): Promise<FilterOptions> => invoke("list_local_filter_options");
 export const listLocalStatuses = (): Promise<WorkflowState[]> => invoke("list_local_statuses");
 export const getLocalTaskDetail = (id: string): Promise<LocalTaskDetail> => invoke("get_local_task_detail", { id });
@@ -1556,7 +1553,6 @@ export const listJiraCalendar = (args: { start: string; end: string } & IssueFil
   invoke("list_jira_calendar", { args });
 export const listJiraUnscheduled = (args: IssueFilters): Promise<CalendarIssue[]> =>
   invoke("list_jira_unscheduled", { args });
-export const listJiraRelations = (): Promise<Relation[]> => invoke("list_jira_relations");
 export const listJiraFilterOptions = (): Promise<FilterOptions> => invoke("list_jira_filter_options");
 export const listJiraStatuses = (): Promise<WorkflowState[]> => invoke("list_jira_statuses");
 export const listJiraUsers = (): Promise<User[]> => invoke("list_jira_users");
