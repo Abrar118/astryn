@@ -192,7 +192,7 @@ function PageChangeView({
 }
 
 function PayloadDetails({ kind, raw }: { kind: string; raw: string }) {
-  if (kind === "save_knowledge_page") {
+  if (kind === "save_knowledge_page" || kind === "save_skill") {
     const change = pageChange(raw);
     if (change) {
       return <PageChangeView change={change} />;

@@ -237,4 +237,32 @@ describe("ApprovalsTab", () => {
     expect(within(fallback).getByText("notes/bad.md")).toBeInTheDocument();
     expect(within(fallback).getByText("content")).toBeInTheDocument();
   });
+
+  it("renders readable diff for save_skill just like save_knowledge_page", async () => {
+    const skillChange: AssistantApproval = {
+      id: 3,
+      kind: "save_skill",
+      payload: JSON.stringify({
+        path: "plan-my-day/SKILL.md",
+        before: "---\nname: plan-my-day\n---\n\nOld step.\n",
+        content: "---\nname: plan-my-day\n---\n\nNew step.\n",
+      }),
+      summary: 'Change skill "plan-my-day". The assistant will follow it as your instructions.',
+      status: "pending",
+      result: null,
+      createdAt: "2026-12-30T10:02:00Z",
+      decidedAt: null,
+      digest: "d-skill-3",
+    };
+    commands.listAssistantApprovals.mockResolvedValue([skillChange]);
+
+    renderApprovals();
+
+    const card = await screen.findByRole("article", { name: skillChange.summary });
+    expect(within(card).getByText("plan-my-day/SKILL.md")).toBeInTheDocument();
+    expect(card).toHaveTextContent("- Old step.");
+    expect(card).toHaveTextContent("+ New step.");
+    expect(within(card).queryByText("before")).toBeNull();
+    expect(within(card).queryByText("content")).toBeNull();
+  });
 });

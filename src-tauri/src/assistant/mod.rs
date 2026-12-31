@@ -12,6 +12,7 @@ pub mod pull_request;
 pub mod router;
 pub mod schedule;
 pub mod sessions;
+pub mod skills;
 pub mod store;
 pub mod tools;
 pub mod triage;

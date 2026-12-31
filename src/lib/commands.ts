@@ -1673,10 +1673,16 @@ export const markAssistantChannelRead = (id: number): Promise<void> =>
 export const listAssistantMemories = (): Promise<AssistantMemory[]> => invoke("list_assistant_memories");
 export const deleteAssistantMemory = (id: number): Promise<void> => invoke("delete_assistant_memory", { id });
 
+export type SkillInfo = {
+  name: string;
+  description: string;
+};
+
 export type KnowledgeStatus = {
   dataDir: string | null;
   available: boolean;
   pages: number;
+  skills: SkillInfo[];
 };
 
 export const getKnowledgeStatus = (): Promise<KnowledgeStatus> => invoke("get_knowledge_status");

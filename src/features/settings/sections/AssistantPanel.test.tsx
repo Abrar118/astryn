@@ -79,6 +79,7 @@ beforeEach(() => {
     dataDir: null,
     available: false,
     pages: 0,
+    skills: [],
   });
   commands.chooseKnowledgeFolder.mockResolvedValue(null);
   commands.clearKnowledgeFolder.mockResolvedValue(undefined);
@@ -404,6 +405,7 @@ describe("AssistantPanel", () => {
       dataDir: "/notes/knowledge-base",
       available: true,
       pages: 1,
+      skills: [],
     });
     fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
     expect(await screen.findByText("/notes/knowledge-base")).toBeInTheDocument();
@@ -427,10 +429,12 @@ describe("AssistantPanel", () => {
       dataDir: "/notes/team",
       available: true,
       pages: 12,
+      skills: [],
     });
     renderPanel();
     expect(await screen.findByText("/notes/team")).toBeInTheDocument();
     expect(screen.getByText("12 pages")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Skills" })).toBeNull();
     cleanup();
 
     // Unavailable folder state.
@@ -438,6 +442,7 @@ describe("AssistantPanel", () => {
       dataDir: "/Volumes/OfflineDrive/notes",
       available: false,
       pages: 0,
+      skills: [],
     });
     renderPanel();
     expect(await screen.findByText("/Volumes/OfflineDrive/notes")).toBeInTheDocument();
@@ -449,11 +454,36 @@ describe("AssistantPanel", () => {
     expect(screen.getByRole("button", { name: "Stop using" })).toBeInTheDocument();
   });
 
+  it("lists skills inside Knowledge folder when available and non-empty", async () => {
+    commands.getKnowledgeStatus.mockResolvedValue({
+      dataDir: "/notes/team",
+      available: true,
+      pages: 2,
+      skills: [
+        { name: "plan-my-day", description: "Plan today with up to 3 priorities." },
+        { name: "weekly-report", description: "Draft a factual weekly report." },
+      ],
+    });
+    renderPanel();
+
+    expect(await screen.findByRole("heading", { name: "Skills" })).toBeInTheDocument();
+    expect(screen.getByText("plan-my-day")).toBeInTheDocument();
+    expect(screen.getByText(/Plan today with up to 3 priorities\./)).toBeInTheDocument();
+    expect(screen.getByText("weekly-report")).toBeInTheDocument();
+    expect(screen.getByText(/Draft a factual weekly report\./)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Each skill is a file in the Skills folder. Open it to edit it, or ask the assistant to change it.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("disables Knowledge folder buttons while busy and shows toast on errors", async () => {
     commands.getKnowledgeStatus.mockResolvedValue({
       dataDir: "/notes/team",
       available: true,
       pages: 3,
+      skills: [],
     });
     let rejectChoose: ((err: string) => void) | null = null;
     commands.chooseKnowledgeFolder.mockImplementationOnce(
