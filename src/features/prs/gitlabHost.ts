@@ -10,16 +10,16 @@ import {
 import type { CodeHostApi } from "./codeHost";
 
 /**
- * GitLab merge requests, read through the glab CLI. Unlike Bitbucket, GitLab
- * can list review requests across every project, so Needs My Review needs no
- * favorite repositories; favorites still add per-project scopes.
+ * GitLab merge requests via the REST v4 API. Unlike Bitbucket, GitLab can list
+ * review requests across every project, so Needs My Review needs no favorite
+ * repositories; favorites still add per-project scopes.
  */
 export const GITLAB_HOST: CodeHostApi = {
   id: "gitlab",
   name: "GitLab",
   title: "GitLab Merge Requests",
   settingsSection: "gitlab",
-  setupMessage: "Install the glab CLI and run glab auth login to see your merge requests.",
+  setupMessage: "Connect GitLab in Settings to see your merge requests.",
   primaryScopes: ["mine", "needs_review"],
   diffUrl: (url) => `${url.replace(/\/diffs\/?$/, "").replace(/\/$/, "")}/diffs`,
   emptyCopy: {

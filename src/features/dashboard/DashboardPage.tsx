@@ -1070,7 +1070,9 @@ export function DashboardPage() {
     });
   }
   if (active.gitlab) {
-    const state = gitlabStatusQuery.data?.state;
+    const reported = gitlabStatusQuery.data?.state;
+    const rejected = reported === "rejected";
+    const state = rejected ? "not_configured" : reported;
     sources.push({
       key: "gitlab",
       name: "GitLab",
@@ -1079,7 +1081,7 @@ export function DashboardPage() {
         gitlabStatusQuery.isError || gitlabQuery.isError,
         state,
         { status: "Connected", detail: gitlabStatusQuery.data?.state === "connected" ? `@${gitlabStatusQuery.data.login}` : "", tone: "success" },
-        "Connect GitLab in Settings",
+        rejected ? "GitLab rejected the token" : "Connect GitLab in Settings",
       ),
       onOpen: () => setActiveView(state === "not_configured" ? "settings" : "gitlab-mrs"),
     });

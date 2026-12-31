@@ -1,11 +1,10 @@
-//! GitLab merge-request code-host provider, read through the `glab` CLI.
+//! GitLab merge-request code-host provider, talking directly to GitLab REST v4.
 //!
-//! Astryn stores no GitLab credential: `glab auth login` owns auth, and every
-//! request is `glab api <path>` (REST v4). The runner, argument validation and
-//! failure classification live in `cli`; the wire-format parsers below produce
-//! the provider-neutral `code_host` shapes.
+//! The personal access token lives in the OS keychain (`gitlab_token`), and
+//! every request goes over HTTPS with redirects disabled through `client`; the
+//! wire-format parsers below produce the provider-neutral `code_host` shapes.
 
-pub mod cli;
+pub mod client;
 pub mod mr_detail;
 pub mod mr_diff;
 pub mod mrs;
@@ -15,18 +14,18 @@ use std::sync::atomic::AtomicU64;
 
 use serde_json::Value;
 
-pub use cli::GlabCli;
+pub use client::GitlabClient;
+
+/// Default GitLab host when none is saved in settings.
+pub const DEFAULT_HOST: &str = "gitlab.com";
 
 /// List pages are capped at 100 by GitLab.
 pub const PAGE_LEN: usize = 100;
 
-/// Sanitized failure kinds. Raw `glab` output (which can echo hosts, paths and
-/// response bodies) is classified in `cli` and never kept.
+/// Sanitized failure kinds. Raw GitLab response bodies are never kept or logged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum GitlabError {
-    #[error("glab is not installed")]
-    NotInstalled,
-    #[error("glab is not logged in")]
+    #[error("GitLab token missing or rejected")]
     NotLoggedIn,
     #[error("network error")]
     Network,
@@ -40,10 +39,8 @@ pub enum GitlabError {
     Api,
 }
 
-/// Percent-encode everything but RFC 3986 unreserved bytes. A project path
-/// becomes one path segment (`group%2Fsub%2Fproject`) and a `:` can never
-/// reach `glab api`, which would expand `:id`-style placeholders from the
-/// working directory's git remote.
+/// Percent-encode everything but RFC 3986 unreserved bytes so a project path
+/// or branch becomes one safe path/query segment (no raw `/` or `:`).
 pub fn percent_encode(raw: &str) -> String {
     raw.bytes()
         .map(|b| {
@@ -68,17 +65,17 @@ pub fn valid_iid(iid: i64) -> bool {
 
 /// Everything the GitLab commands need, held as one `AppState` field.
 pub struct GitlabState {
-    pub cli: GlabCli,
-    /// Serializes host changes and sync.
+    pub client: GitlabClient,
+    /// Serializes host/token changes and sync.
     pub lock: tokio::sync::Mutex<()>,
     /// Bumped by every GitLab cache wipe or module disable; guards late writes.
     pub generation: AtomicU64,
 }
 
 impl GitlabState {
-    pub fn new(cli: GlabCli) -> Self {
+    pub fn new(client: GitlabClient) -> Self {
         Self {
-            cli,
+            client,
             lock: tokio::sync::Mutex::new(()),
             generation: AtomicU64::new(0),
         }

@@ -15,7 +15,7 @@ import { isModuleOff } from "./queries";
 
 /** GitLab mirrors of the Bitbucket PR hooks, keyed `gitlab-*` and gated on the module. */
 
-/** What glab reports (installed? logged in? which hosts?). Cheap enough to re-read on focus, not on every render. */
+/** GitLab connection status (connected, rejected, unverified, or not configured). */
 export function useGitlabStatus() {
   const on = useModules().isActive("gitlab");
   return useQuery({ queryKey: ["gitlab-status"], queryFn: getGitlabStatus, enabled: on, staleTime: 30_000 });
@@ -72,7 +72,7 @@ export function useSetGitlabRepoFavorite() {
   });
 }
 
-/** Background sync on mount + every 5 minutes while glab is usable. */
+/** Background sync on mount + every 2 minutes while GitLab is connected. */
 export function useGitlabSync(enabled: boolean) {
   const qc = useQueryClient();
   const on = useModules().isActive("gitlab");
@@ -107,7 +107,7 @@ export function useGitlabSync(enabled: boolean) {
   });
 }
 
-/** Drop every GitLab query after a host change (the Rust cache was wiped). */
+/** Drop every GitLab query after a connection change (the Rust cache was wiped). */
 export function clearGitlabQueries(qc: QueryClient) {
   for (const key of [
     ["gitlab-status"],

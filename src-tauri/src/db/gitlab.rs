@@ -4,12 +4,12 @@ use sqlx::SqlitePool;
 
 use super::code_host::GITLAB;
 
-/// The `glab` hostname the user picked in Settings; absent = glab's own default.
-/// Not a secret: the CLI owns every credential.
+/// The GitLab hostname saved in Settings; absent = `gitlab.com`. Not a secret:
+/// the personal access token lives in the OS keychain (`gitlab_token`).
 pub const GITLAB_HOST_KEY: &str = "gitlab_host";
 
 /// Drop all GitLab cache state (rows, meta, chosen host, favorites). Leaves every
-/// other provider alone; glab's own login is never touched.
+/// other provider alone; callers delete the keychain token.
 pub async fn wipe_gitlab_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM gitlab_mrs")
@@ -27,7 +27,7 @@ pub async fn wipe_gitlab_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 }
 
 /// Switching host changes whose data the cache holds, so reset it, then store
-/// the new host (`None` = glab's default).
+/// the new host (`None` = `gitlab.com`).
 pub async fn switch_host(pool: &SqlitePool, host: Option<&str>) -> Result<(), sqlx::Error> {
     wipe_gitlab_cache(pool).await?;
     if let Some(host) = host {

@@ -183,7 +183,9 @@ pub fn run() {
                 )),
                 bitbucket::BitbucketClient::new().expect("failed to build Bitbucket HTTP client"),
             );
-            let gitlab = gitlab::GitlabState::new(gitlab::GlabCli::system());
+            let gitlab = gitlab::GitlabState::new(
+                gitlab::GitlabClient::new().expect("failed to build GitLab HTTP client"),
+            );
             let google = google::GoogleState::new(
                 Arc::new(google::KeychainGoogleCredentials::new(store.clone())),
                 google::client::GoogleApi::new().expect("failed to build Google HTTP client"),
@@ -483,7 +485,8 @@ pub fn run() {
             commands::bitbucket::get_bitbucket_pr_detail,
             commands::bitbucket::get_bitbucket_pr_diff,
             commands::gitlab::get_gitlab_status,
-            commands::gitlab::set_gitlab_host,
+            commands::gitlab::set_gitlab_connection,
+            commands::gitlab::clear_gitlab_connection,
             commands::gitlab::sync_gitlab_mrs,
             commands::gitlab::list_gitlab_mrs,
             commands::gitlab::set_gitlab_repo_favorite,

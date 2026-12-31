@@ -1376,7 +1376,27 @@ pub async fn approve(
                 let _ = app_for_run.emit(sessions::SESSIONS_CHANGED_EVENT, ());
                 Ok(msg)
             } else if kind == "open_pull_request" {
-                pull_request::run_open_pull_request(&pool_for_pr, &value).await
+                let gitlab = {
+                    let st = app_for_run.state::<AppState>();
+                    let is_gitlab = value.get("hostKind").and_then(Value::as_str) == Some("gitlab");
+                    let connection = if is_gitlab && st.module_active(ModuleId::Gitlab) {
+                        let _g = st.gitlab.lock.lock().await;
+                        match crate::commands::gitlab::load_connection(
+                            st.secret_store.clone(),
+                            &pool_for_pr,
+                        )
+                        .await
+                        {
+                            Ok(conn) => Some(conn),
+                            Err(crate::commands::CmdError::GitlabNotConfigured) => None,
+                            Err(e) => return Err(e.to_string()),
+                        }
+                    } else {
+                        None
+                    };
+                    pull_request::SystemGitlabMrClient::new(connection, st.gitlab.client.clone())
+                };
+                pull_request::run_open_pull_request(&pool_for_pr, &value, &gitlab).await
             } else if kind == "reschedule_task" {
                 let app_for_emit = app_for_run.clone();
                 let app_for_apply = app_for_run.clone();

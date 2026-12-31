@@ -491,15 +491,6 @@ pub(crate) fn extra_binary_dirs(
                 dirs.push(l.join("Microsoft").join("WinGet").join("Links"));
             }
         }
-        "glab" => {
-            for base in [pf86, pf].into_iter().flatten() {
-                dirs.push(base.join("glab"));
-            }
-            if let Some(l) = local {
-                dirs.push(l.join("Programs").join("glab"));
-                dirs.push(l.join("Microsoft").join("WinGet").join("Links"));
-            }
-        }
         _ => {}
     }
     dirs
@@ -518,7 +509,7 @@ pub(crate) fn extra_binary_dirs(
     ]
 }
 
-/// Resolve a binary by base name (e.g. `"git"`, `"gh"`, `"glab"`) from absolute
+/// Resolve a binary by base name (e.g. `"git"`, `"gh"`) from absolute
 /// `PATH` folders and `extra_dirs`, never from `project_dir` or `cwd` (including
 /// symlink targets).
 pub(crate) fn resolve_binary(
@@ -566,7 +557,7 @@ pub(crate) fn resolve_binary(
     None
 }
 
-/// Find a helper CLI binary (`git`, `gh`, `glab`) using the process environment
+/// Find a helper CLI binary (`git`, `gh`) using the process environment
 /// while ignoring `project_dir` and the current working directory.
 pub(crate) fn find_binary(name: &str, project_dir: &Path) -> Option<PathBuf> {
     let cwd = std::env::current_dir().ok();

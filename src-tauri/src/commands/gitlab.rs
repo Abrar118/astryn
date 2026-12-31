@@ -1,11 +1,13 @@
-//! GitLab merge-request commands, read through the `glab` CLI. Payload shapes
-//! are the provider-neutral ones the GitHub PR workspace already uses, so the
-//! same UI renders them. No credential is stored or returned: `glab` owns auth.
+//! GitLab merge-request commands, talking directly to the GitLab REST v4 API.
+//! Payload shapes are the provider-neutral ones the GitHub PR workspace already
+//! uses, so the same UI renders them. The personal access token lives in the OS
+//! keychain (`gitlab_token`) and is never returned to the webview.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use futures_util::stream::{self, StreamExt};
 use serde::Serialize;
@@ -20,7 +22,7 @@ use crate::code_host::{
 };
 use crate::db::code_host::{self as ch, GITLAB};
 use crate::db::gitlab as gdb;
-use crate::gitlab::cli::valid_host;
+use crate::gitlab::client::{normalize_host, valid_token};
 use crate::gitlab::mr_detail::{
     detail_paths, head_pipeline_id, jobs_path, parse_mr_detail, DetailPages, DetailPaths,
 };
@@ -30,14 +32,18 @@ use crate::gitlab::mrs::{
     MERGED_PATH, MR_MAX_PAGES, PER_SCOPE_CAP, VIEWER_PATH,
 };
 use crate::gitlab::repositories::{catalog_path, parse_catalog_page, CATALOG_MAX_PAGES};
-use crate::gitlab::{page_items, project_api_path, str_at, GitlabError, GlabCli, PAGE_LEN};
+use crate::gitlab::{
+    page_items, project_api_path, str_at, GitlabClient, GitlabError, DEFAULT_HOST, PAGE_LEN,
+};
 use crate::issue_ref::issue_keys;
+use crate::secrets::SecretStore;
+
+pub const GITLAB_TOKEN_ACCOUNT: &str = "gitlab_token";
 
 impl From<GitlabError> for CmdError {
     fn from(e: GitlabError) -> Self {
         match e {
-            GitlabError::NotInstalled => CmdError::GlabNotInstalled,
-            GitlabError::NotLoggedIn => CmdError::GlabNotLoggedIn,
+            GitlabError::NotLoggedIn => CmdError::GitlabRejected,
             GitlabError::Network | GitlabError::Server => CmdError::Network,
             GitlabError::RateLimited => CmdError::RateLimited,
             GitlabError::Api | GitlabError::Malformed => CmdError::GitlabApi,
@@ -48,8 +54,7 @@ impl From<GitlabError> for CmdError {
 /// Sanitized, user-facing reason a scope failed.
 fn scope_failure_reason(err: &GitlabError) -> &'static str {
     match err {
-        GitlabError::NotInstalled => "glab isn't installed",
-        GitlabError::NotLoggedIn => "glab isn't logged in",
+        GitlabError::NotLoggedIn => "token rejected",
         GitlabError::Network => "couldn't reach GitLab",
         GitlabError::RateLimited => "rate limited",
         GitlabError::Malformed => "unexpected response from GitLab",
@@ -58,70 +63,54 @@ fn scope_failure_reason(err: &GitlabError) -> &'static str {
     }
 }
 
-/// Why GitLab isn't usable yet, so Settings can say what to do.
-#[derive(Serialize, Debug, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum GitlabProblem {
-    GlabMissing,
-    NotLoggedIn,
-}
-
-/// Same `state` vocabulary as the other connections, plus what glab reports:
-/// the host Astryn uses (`None` = glab's default) and every host glab is
-/// logged in to (for the picker).
+/// Connection status returned to Settings and the dashboard. Always carries the
+/// real host name (`gitlab.com` when no custom host is saved).
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum GitlabStatus {
     NotConfigured {
-        problem: GitlabProblem,
-        host: Option<String>,
-        hosts: Vec<String>,
+        host: String,
     },
-    /// glab is there but GitLab couldn't be reached to confirm the login.
+    /// Token is saved, but GitLab couldn't be reached to confirm it.
     Unverified {
-        host: Option<String>,
-        hosts: Vec<String>,
+        host: String,
+    },
+    /// Token is saved, but GitLab rejected it (401).
+    Rejected {
+        host: String,
     },
     Connected {
         login: String,
-        host: Option<String>,
-        hosts: Vec<String>,
+        host: String,
     },
 }
 
 pub fn compute_gitlab_status(
-    host: Option<String>,
-    hosts: Vec<String>,
-    user: Result<Value, GitlabError>,
+    host: String,
+    user: Option<Result<Value, GitlabError>>,
 ) -> GitlabStatus {
-    let problem = |problem| GitlabStatus::NotConfigured {
-        problem,
-        host: host.clone(),
-        hosts: hosts.clone(),
-    };
     match user {
-        Ok(v) => match parse_viewer(&v) {
+        None => GitlabStatus::NotConfigured { host },
+        Some(Ok(v)) => match parse_viewer(&v) {
             Ok(viewer) => GitlabStatus::Connected {
                 login: viewer.username,
-                host: host.clone(),
-                hosts: hosts.clone(),
+                host,
             },
-            Err(_) => GitlabStatus::Unverified { host, hosts },
+            Err(_) => GitlabStatus::Unverified { host },
         },
-        Err(GitlabError::NotInstalled) => problem(GitlabProblem::GlabMissing),
-        Err(GitlabError::NotLoggedIn) => problem(GitlabProblem::NotLoggedIn),
-        Err(_) => GitlabStatus::Unverified { host, hosts },
+        Some(Err(GitlabError::NotLoggedIn)) => GitlabStatus::Rejected { host },
+        Some(Err(_)) => GitlabStatus::Unverified { host },
     }
 }
 
 type ApiFuture = Pin<Box<dyn Future<Output = Result<Value, GitlabError>> + Send>>;
 
-/// A fetcher bound to the chosen host: `glab api <path>` as JSON.
-fn api_fetcher(cli: &GlabCli, host: Option<String>) -> impl Fn(String) -> ApiFuture {
-    let cli = cli.clone();
+/// A fetcher bound to one `(host, token)` snapshot.
+fn api_fetcher(client: &GitlabClient, host: String, token: String) -> impl Fn(String) -> ApiFuture {
+    let client = client.clone();
     move |path| {
-        let (cli, host) = (cli.clone(), host.clone());
-        Box::pin(async move { cli.api(host.as_deref(), &path).await })
+        let (client, host, token) = (client.clone(), host.clone(), token.clone());
+        Box::pin(async move { client.get_json(&host, &token, &path).await })
     }
 }
 
@@ -532,18 +521,98 @@ where
     Ok(build_diff(&repo, number, files, truncated))
 }
 
-/// Pick the host Astryn talks to (`None`/blank = glab's own default). The cache
-/// holds one instance's data, so a change resets it first.
-pub async fn set_gitlab_host_logic(
+/// Read the saved GitLab token off the async executor; invalid/blank entries
+/// count as absent.
+pub async fn load_token(store: Arc<dyn SecretStore>) -> Result<Option<String>, CmdError> {
+    tokio::task::spawn_blocking(move || store.get(GITLAB_TOKEN_ACCOUNT))
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .map_err(|_| CmdError::SecretStore)
+        .map(|t| t.filter(|s| valid_token(s)))
+}
+
+/// Read the saved GitLab host, defaulting to `gitlab.com`.
+pub async fn chosen_host_or_default(pool: &SqlitePool) -> Result<String, CmdError> {
+    Ok(gdb::load_host(pool)
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| DEFAULT_HOST.to_string()))
+}
+
+/// Read host and token once per command. Callers that already hold `gl.lock`
+/// call this under it; others lock briefly around it so host and token always
+/// come from the same committed pair.
+pub async fn load_connection(
+    store: Arc<dyn SecretStore>,
     pool: &SqlitePool,
+) -> Result<(String, String), CmdError> {
+    let host = chosen_host_or_default(pool).await?;
+    let token = load_token(store)
+        .await?
+        .ok_or(CmdError::GitlabNotConfigured)?;
+    Ok((host, token))
+}
+
+/// Validate host + token and verify them against `GET user` on THAT host first;
+/// if verification fails, save nothing and return the error. Then under `lock`:
+/// delete the old token, wipe cache + save host (`switch_host`), bump the
+/// generation, and store the new token. A crash or keychain failure in between
+/// leaves GitLab signed out, never pairing an old token with a new host.
+pub async fn set_gitlab_connection_logic<F, Fut>(
+    store: Arc<dyn SecretStore>,
+    pool: &SqlitePool,
+    lock: &tokio::sync::Mutex<()>,
     generation: &AtomicU64,
     host: Option<String>,
-) -> Result<(), CmdError> {
-    let host = host.map(|h| h.trim().to_string()).filter(|h| !h.is_empty());
-    if host.as_deref().is_some_and(|h| !valid_host(h)) {
+    token: String,
+    verify: F,
+) -> Result<GitlabStatus, CmdError>
+where
+    F: FnOnce(String, String) -> Fut,
+    Fut: Future<Output = Result<Value, GitlabError>>,
+{
+    let host = normalize_host(host.as_deref()).map_err(|_| CmdError::InvalidInput)?;
+    let token = token.trim().to_string();
+    if !valid_token(&token) {
         return Err(CmdError::InvalidInput);
     }
-    gdb::switch_host(pool, host.as_deref())
+    let viewer = parse_viewer(&verify(host.clone(), token.clone()).await?)?;
+
+    let _g = lock.lock().await;
+    let del_store = store.clone();
+    tokio::task::spawn_blocking(move || del_store.delete(GITLAB_TOKEN_ACCOUNT))
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .map_err(|_| CmdError::SecretStore)?;
+    let saved_host = (host != DEFAULT_HOST).then_some(host.as_str());
+    gdb::switch_host(pool, saved_host)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    generation.fetch_add(1, Ordering::SeqCst);
+    let set_store = store;
+    tokio::task::spawn_blocking(move || set_store.set(GITLAB_TOKEN_ACCOUNT, &token))
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .map_err(|_| CmdError::SecretStore)?;
+    Ok(GitlabStatus::Connected {
+        login: viewer.username,
+        host,
+    })
+}
+
+/// Delete the saved token, wipe the GitLab cache, and bump the generation.
+pub async fn clear_gitlab_connection_logic(
+    store: Arc<dyn SecretStore>,
+    pool: &SqlitePool,
+    generation: &AtomicU64,
+) -> Result<(), CmdError> {
+    tokio::task::spawn_blocking(move || store.delete(GITLAB_TOKEN_ACCOUNT))
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .map_err(|_| CmdError::SecretStore)?;
+    gdb::wipe_gitlab_cache(pool)
         .await
         .map_err(|_| CmdError::Internal)?;
     generation.fetch_add(1, Ordering::SeqCst);
@@ -556,28 +625,51 @@ fn now_iso() -> String {
         .unwrap_or_default()
 }
 
-async fn chosen_host(pool: &SqlitePool) -> Result<Option<String>, CmdError> {
-    gdb::load_host(pool).await.map_err(|_| CmdError::Internal)
-}
-
 #[tauri::command]
 pub async fn get_gitlab_status(state: State<'_, AppState>) -> Result<GitlabStatus, CmdError> {
     state.require(crate::modules::ModuleId::Gitlab)?;
-    let cli = &state.gitlab.cli;
-    let host = chosen_host(&state.pool).await?;
-    let (user, hosts) = tokio::join!(cli.api(host.as_deref(), VIEWER_PATH), cli.auth_hosts());
-    Ok(compute_gitlab_status(host, hosts, user))
+    let gl = &state.gitlab;
+    let (host, token) = {
+        let _g = gl.lock.lock().await;
+        (
+            chosen_host_or_default(&state.pool).await?,
+            load_token(state.secret_store.clone()).await?,
+        )
+    };
+    let Some(token) = token else {
+        return Ok(compute_gitlab_status(host, None));
+    };
+    let user = gl.client.get_json(&host, &token, VIEWER_PATH).await;
+    Ok(compute_gitlab_status(host, Some(user)))
 }
 
 #[tauri::command]
-pub async fn set_gitlab_host(
+pub async fn set_gitlab_connection(
     state: State<'_, AppState>,
     host: Option<String>,
-) -> Result<(), CmdError> {
+    token: String,
+) -> Result<GitlabStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Gitlab)?;
+    let gl = &state.gitlab;
+    let client = gl.client.clone();
+    set_gitlab_connection_logic(
+        state.secret_store.clone(),
+        &state.pool,
+        &gl.lock,
+        &gl.generation,
+        host,
+        token,
+        move |h, t| async move { client.get_json(&h, &t, VIEWER_PATH).await },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn clear_gitlab_connection(state: State<'_, AppState>) -> Result<(), CmdError> {
     state.require(crate::modules::ModuleId::Gitlab)?;
     let gl = &state.gitlab;
     let _g = gl.lock.lock().await;
-    set_gitlab_host_logic(&state.pool, &gl.generation, host).await
+    clear_gitlab_connection_logic(state.secret_store.clone(), &state.pool, &gl.generation).await
 }
 
 #[tauri::command]
@@ -587,12 +679,12 @@ pub async fn sync_gitlab_mrs(
     state.require(crate::modules::ModuleId::Gitlab)?;
     let gl = &state.gitlab;
     let _g = gl.lock.lock().await;
-    let host = chosen_host(&state.pool).await?;
+    let (host, token) = load_connection(state.secret_store.clone(), &state.pool).await?;
     sync_gitlab_mrs_logic(
         &state.pool,
         &gl.generation,
         now_iso(),
-        api_fetcher(&gl.cli, host),
+        api_fetcher(&gl.client, host, token),
     )
     .await
 }
@@ -623,8 +715,11 @@ pub async fn list_gitlab_repositories(
 ) -> Result<RepositoryCatalog, CmdError> {
     state.require(crate::modules::ModuleId::Gitlab)?;
     let gl = &state.gitlab;
-    let host = chosen_host(&state.pool).await?;
-    list_gitlab_repositories_logic(&gl.generation, api_fetcher(&gl.cli, host)).await
+    let (host, token) = {
+        let _g = gl.lock.lock().await;
+        load_connection(state.secret_store.clone(), &state.pool).await?
+    };
+    list_gitlab_repositories_logic(&gl.generation, api_fetcher(&gl.client, host, token)).await
 }
 
 #[tauri::command]
@@ -635,8 +730,17 @@ pub async fn get_gitlab_mr_detail(
 ) -> Result<PrDetail, CmdError> {
     state.require(crate::modules::ModuleId::Gitlab)?;
     let gl = &state.gitlab;
-    let host = chosen_host(&state.pool).await?;
-    get_gitlab_mr_detail_logic(&gl.generation, repo, number, api_fetcher(&gl.cli, host)).await
+    let (host, token) = {
+        let _g = gl.lock.lock().await;
+        load_connection(state.secret_store.clone(), &state.pool).await?
+    };
+    get_gitlab_mr_detail_logic(
+        &gl.generation,
+        repo,
+        number,
+        api_fetcher(&gl.client, host, token),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -647,8 +751,17 @@ pub async fn get_gitlab_mr_diff(
 ) -> Result<PrDiff, CmdError> {
     state.require(crate::modules::ModuleId::Gitlab)?;
     let gl = &state.gitlab;
-    let host = chosen_host(&state.pool).await?;
-    get_gitlab_mr_diff_logic(&gl.generation, repo, number, api_fetcher(&gl.cli, host)).await
+    let (host, token) = {
+        let _g = gl.lock.lock().await;
+        load_connection(state.secret_store.clone(), &state.pool).await?
+    };
+    get_gitlab_mr_diff_logic(
+        &gl.generation,
+        repo,
+        number,
+        api_fetcher(&gl.client, host, token),
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -761,7 +874,7 @@ mod tests {
         .await;
         let review = results.iter().find(|r| r.bucket == "needs_review").unwrap();
         assert!(!review.ok);
-        assert_eq!(review.reason.as_deref(), Some("glab isn't logged in"));
+        assert_eq!(review.reason.as_deref(), Some("token rejected"));
         assert!(results.iter().find(|r| r.bucket == "mine").unwrap().ok);
         // The previous needs_review rows survive the failed refresh.
         let dash = list_gitlab_mrs_logic(&pool, false).await.unwrap();
@@ -773,14 +886,18 @@ mod tests {
         let (_d, pool) = pool().await;
         let generation = AtomicU64::new(0);
         let err = sync_gitlab_mrs_logic(&pool, &generation, "now".into(), |_p: String| async {
-            Err(GitlabError::NotInstalled)
+            Err(GitlabError::NotLoggedIn)
         })
         .await
         .unwrap_err();
-        assert!(matches!(err, CmdError::GlabNotInstalled));
+        assert!(matches!(err, CmdError::GitlabRejected));
+        assert_eq!(
+            CmdError::GitlabNotConfigured.to_string(),
+            "Connect GitLab in Settings first."
+        );
         assert_eq!(
             CmdError::from(GitlabError::NotLoggedIn).to_string(),
-            "glab isn't logged in. Run `glab auth login`."
+            "GitLab rejected the token. Save a new one in Settings."
         );
     }
 
@@ -921,63 +1038,101 @@ mod tests {
     }
 
     #[test]
-    fn status_distinguishes_missing_glab_logged_out_offline_and_connected() {
-        let hosts = vec!["gitlab.com".to_string(), "git.example.com".to_string()];
-        let status = |u| compute_gitlab_status(Some("git.example.com".into()), hosts.clone(), u);
+    fn status_distinguishes_missing_token_rejected_offline_and_connected() {
+        let host = "git.example.com".to_string();
         assert_eq!(
-            status(Ok(user("me"))),
+            compute_gitlab_status(host.clone(), None),
+            GitlabStatus::NotConfigured { host: host.clone() }
+        );
+        assert_eq!(
+            compute_gitlab_status(host.clone(), Some(Ok(user("me")))),
             GitlabStatus::Connected {
                 login: "me".into(),
-                host: Some("git.example.com".into()),
-                hosts: hosts.clone()
+                host: host.clone()
             }
         );
-        assert!(matches!(
-            status(Err(GitlabError::NotInstalled)),
-            GitlabStatus::NotConfigured {
-                problem: GitlabProblem::GlabMissing,
-                ..
-            }
-        ));
-        assert!(matches!(
-            status(Err(GitlabError::NotLoggedIn)),
-            GitlabStatus::NotConfigured {
-                problem: GitlabProblem::NotLoggedIn,
-                ..
-            }
-        ));
-        assert!(matches!(
-            status(Err(GitlabError::Network)),
-            GitlabStatus::Unverified { .. }
-        ));
-        assert!(matches!(
-            status(Ok(json!({}))),
-            GitlabStatus::Unverified { .. }
-        ));
+        assert_eq!(
+            compute_gitlab_status(host.clone(), Some(Err(GitlabError::NotLoggedIn))),
+            GitlabStatus::Rejected { host: host.clone() }
+        );
+        assert_eq!(
+            compute_gitlab_status(host.clone(), Some(Err(GitlabError::Network))),
+            GitlabStatus::Unverified { host: host.clone() }
+        );
+        assert_eq!(
+            compute_gitlab_status(host.clone(), Some(Ok(json!({})))),
+            GitlabStatus::Unverified { host: host.clone() }
+        );
 
-        let wire = serde_json::to_value(compute_gitlab_status(
-            None,
-            vec![],
-            Err(GitlabError::NotInstalled),
-        ))
-        .unwrap();
+        let wire = serde_json::to_value(compute_gitlab_status(DEFAULT_HOST.into(), None)).unwrap();
         assert_eq!(
             wire,
-            json!({ "state": "not_configured", "problem": "glab_missing", "host": null, "hosts": [] })
+            json!({ "state": "not_configured", "host": "gitlab.com" })
         );
     }
 
     #[tokio::test]
-    async fn choosing_a_host_validates_resets_the_cache_and_bumps_the_generation() {
+    async fn no_token_is_not_configured_without_a_request() {
         let (_d, pool) = pool().await;
+        let store: Arc<dyn SecretStore> =
+            Arc::new(crate::secrets::fake::FakeSecretStore::default());
+        assert!(matches!(
+            load_connection(store.clone(), &pool).await,
+            Err(CmdError::GitlabNotConfigured)
+        ));
+        // Upgrade with only the old host saved simply reports NotConfigured with that host.
+        crate::db::save_setting(&pool, gdb::GITLAB_HOST_KEY, "git.example.com")
+            .await
+            .unwrap();
+        assert_eq!(
+            chosen_host_or_default(&pool).await.unwrap(),
+            "git.example.com"
+        );
+        assert_eq!(
+            compute_gitlab_status(chosen_host_or_default(&pool).await.unwrap(), None),
+            GitlabStatus::NotConfigured {
+                host: "git.example.com".into()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_connection_check_saves_nothing() {
+        let (_d, pool) = pool().await;
+        let store: Arc<dyn SecretStore> =
+            Arc::new(crate::secrets::fake::FakeSecretStore::default());
+        let lock = tokio::sync::Mutex::new(());
         let generation = AtomicU64::new(0);
+        store.set(GITLAB_TOKEN_ACCOUNT, "old-tok").unwrap();
+        gdb::switch_host(&pool, Some("old.example.com"))
+            .await
+            .unwrap();
         run_sync(&pool, fake_api).await;
-        for bad in ["--hostname", "a b", "x/y"] {
-            assert!(matches!(
-                set_gitlab_host_logic(&pool, &generation, Some(bad.into())).await,
-                Err(CmdError::InvalidInput)
-            ));
-        }
+
+        let err = set_gitlab_connection_logic(
+            store.clone(),
+            &pool,
+            &lock,
+            &generation,
+            Some("https://new.example.com/".into()),
+            "bad-tok".into(),
+            |h, t| async move {
+                assert_eq!(h, "new.example.com");
+                assert_eq!(t, "bad-tok");
+                Err(GitlabError::NotLoggedIn)
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CmdError::GitlabRejected));
+        assert_eq!(
+            store.get(GITLAB_TOKEN_ACCOUNT).unwrap().as_deref(),
+            Some("old-tok")
+        );
+        assert_eq!(
+            gdb::load_host(&pool).await.unwrap().as_deref(),
+            Some("old.example.com")
+        );
         assert_eq!(generation.load(Ordering::SeqCst), 0);
         assert!(!list_gitlab_mrs_logic(&pool, false)
             .await
@@ -985,9 +1140,64 @@ mod tests {
             .prs
             .is_empty());
 
-        set_gitlab_host_logic(&pool, &generation, Some(" git.example.com ".into()))
+        // Invalid host or token never calls verify.
+        for (bad_host, bad_tok) in [
+            (Some("http://gitlab.com"), "ok-tok"),
+            (Some("a b"), "ok-tok"),
+            (None, "   "),
+            (None, "has space"),
+        ] {
+            let err = set_gitlab_connection_logic(
+                store.clone(),
+                &pool,
+                &lock,
+                &generation,
+                bad_host.map(str::to_string),
+                bad_tok.into(),
+                |_, _| async { panic!("invalid input must not call GitLab") },
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(err, CmdError::InvalidInput));
+        }
+    }
+
+    #[tokio::test]
+    async fn switching_host_verifies_new_token_resets_cache_and_never_sends_old_token() {
+        let (_d, pool) = pool().await;
+        let store: Arc<dyn SecretStore> =
+            Arc::new(crate::secrets::fake::FakeSecretStore::default());
+        let lock = tokio::sync::Mutex::new(());
+        let generation = AtomicU64::new(0);
+        store.set(GITLAB_TOKEN_ACCOUNT, "old-secret").unwrap();
+        gdb::switch_host(&pool, Some("old.example.com"))
             .await
             .unwrap();
+        run_sync(&pool, fake_api).await;
+
+        let status = set_gitlab_connection_logic(
+            store.clone(),
+            &pool,
+            &lock,
+            &generation,
+            Some("  HTTPS://Git.Example.com/ ".into()),
+            "  new-secret  ".into(),
+            |h, t| async move {
+                assert_eq!(h, "git.example.com");
+                assert_eq!(t, "new-secret");
+                assert_ne!(t, "old-secret");
+                Ok(user("alice"))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            status,
+            GitlabStatus::Connected {
+                login: "alice".into(),
+                host: "git.example.com".into()
+            }
+        );
         assert_eq!(generation.load(Ordering::SeqCst), 1);
         assert!(list_gitlab_mrs_logic(&pool, false)
             .await
@@ -995,14 +1205,154 @@ mod tests {
             .prs
             .is_empty());
         assert_eq!(
-            chosen_host(&pool).await.unwrap().as_deref(),
+            gdb::load_host(&pool).await.unwrap().as_deref(),
             Some("git.example.com")
         );
+        assert_eq!(
+            store.get(GITLAB_TOKEN_ACCOUNT).unwrap().as_deref(),
+            Some("new-secret")
+        );
 
-        set_gitlab_host_logic(&pool, &generation, Some("  ".into()))
+        // Switching back to gitlab.com leaves the setting absent.
+        set_gitlab_connection_logic(
+            store.clone(),
+            &pool,
+            &lock,
+            &generation,
+            Some("  ".into()),
+            "cloud-secret".into(),
+            |h, _| async move {
+                assert_eq!(h, DEFAULT_HOST);
+                Ok(user("alice"))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(gdb::load_host(&pool).await.unwrap(), None);
+        assert_eq!(chosen_host_or_default(&pool).await.unwrap(), DEFAULT_HOST);
+    }
+
+    struct FailingStore {
+        inner: crate::secrets::fake::FakeSecretStore,
+        ops: std::sync::Mutex<Vec<&'static str>>,
+        fail_delete: bool,
+        fail_set: bool,
+    }
+
+    impl SecretStore for FailingStore {
+        fn get(&self, account: &str) -> Result<Option<String>, crate::secrets::SecretError> {
+            self.inner.get(account)
+        }
+        fn set(&self, account: &str, secret: &str) -> Result<(), crate::secrets::SecretError> {
+            self.ops.lock().unwrap().push("set");
+            if self.fail_set {
+                return Err(crate::secrets::SecretError::Backend);
+            }
+            self.inner.set(account, secret)
+        }
+        fn delete(&self, account: &str) -> Result<(), crate::secrets::SecretError> {
+            self.ops.lock().unwrap().push("delete");
+            if self.fail_delete {
+                return Err(crate::secrets::SecretError::Backend);
+            }
+            self.inner.delete(account)
+        }
+    }
+
+    #[tokio::test]
+    async fn keychain_failure_order_never_pairs_old_token_with_new_host() {
+        let (_d, pool) = pool().await;
+        let lock = tokio::sync::Mutex::new(());
+        let generation = AtomicU64::new(0);
+
+        // 1. Delete fails: host and cache remain untouched, set is never called.
+        let del_fail = Arc::new(FailingStore {
+            inner: Default::default(),
+            ops: Default::default(),
+            fail_delete: true,
+            fail_set: false,
+        });
+        del_fail.inner.set(GITLAB_TOKEN_ACCOUNT, "old-tok").unwrap();
+        gdb::switch_host(&pool, Some("old.example.com"))
             .await
             .unwrap();
-        assert_eq!(chosen_host(&pool).await.unwrap(), None);
+        let err = set_gitlab_connection_logic(
+            del_fail.clone(),
+            &pool,
+            &lock,
+            &generation,
+            Some("new.example.com".into()),
+            "new-tok".into(),
+            |_, _| async { Ok(user("me")) },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CmdError::SecretStore));
+        assert_eq!(*del_fail.ops.lock().unwrap(), vec!["delete"]);
+        assert_eq!(
+            gdb::load_host(&pool).await.unwrap().as_deref(),
+            Some("old.example.com")
+        );
+        assert_eq!(generation.load(Ordering::SeqCst), 0);
+
+        // 2. Delete succeeds, set fails: old token is gone, host switched, signed out.
+        let set_fail = Arc::new(FailingStore {
+            inner: Default::default(),
+            ops: Default::default(),
+            fail_delete: false,
+            fail_set: true,
+        });
+        set_fail.inner.set(GITLAB_TOKEN_ACCOUNT, "old-tok").unwrap();
+        run_sync(&pool, fake_api).await;
+        let err = set_gitlab_connection_logic(
+            set_fail.clone(),
+            &pool,
+            &lock,
+            &generation,
+            Some("new.example.com".into()),
+            "new-tok".into(),
+            |_, _| async { Ok(user("me")) },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CmdError::SecretStore));
+        assert_eq!(*set_fail.ops.lock().unwrap(), vec!["delete", "set"]);
+        assert_eq!(set_fail.get(GITLAB_TOKEN_ACCOUNT).unwrap(), None);
+        assert_eq!(
+            gdb::load_host(&pool).await.unwrap().as_deref(),
+            Some("new.example.com")
+        );
+        assert_eq!(generation.load(Ordering::SeqCst), 1);
+        assert!(list_gitlab_mrs_logic(&pool, false)
+            .await
+            .unwrap()
+            .prs
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn clearing_connection_deletes_token_wipes_cache_and_bumps_generation() {
+        let (_d, pool) = pool().await;
+        let store: Arc<dyn SecretStore> =
+            Arc::new(crate::secrets::fake::FakeSecretStore::default());
+        let generation = AtomicU64::new(0);
+        store.set(GITLAB_TOKEN_ACCOUNT, "tok").unwrap();
+        gdb::switch_host(&pool, Some("git.example.com"))
+            .await
+            .unwrap();
+        run_sync(&pool, fake_api).await;
+
+        clear_gitlab_connection_logic(store.clone(), &pool, &generation)
+            .await
+            .unwrap();
+        assert_eq!(store.get(GITLAB_TOKEN_ACCOUNT).unwrap(), None);
+        assert_eq!(gdb::load_host(&pool).await.unwrap(), None);
+        assert_eq!(generation.load(Ordering::SeqCst), 1);
+        assert!(list_gitlab_mrs_logic(&pool, false)
+            .await
+            .unwrap()
+            .prs
+            .is_empty());
     }
 
     #[tokio::test]

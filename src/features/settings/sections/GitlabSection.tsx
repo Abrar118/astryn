@@ -1,89 +1,200 @@
-import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { gooeyToast } from "goey-toast";
 import { Button } from "@/components/ui/button";
-import { ConnectionReadout, SettingsPanel, SettingsZone, connectionLamp } from "../SettingsPanel";
-import { errorText, setGitlabHost, type GitlabStatus } from "@/lib/commands";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ConnectionReadout, SettingsPanel } from "../SettingsPanel";
+import {
+  clearGitlabConnection,
+  errorText,
+  setGitlabConnection,
+  type GitlabStatus,
+} from "@/lib/commands";
 import { clearGitlabQueries, useGitlabStatus } from "@/lib/gitlabQueries";
 import { SectionHeader } from "../SectionHeader";
 
-const SELECT =
-  "h-8 min-w-0 cursor-pointer rounded-lg border-0 bg-muted px-2.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
+/** Trim, lowercase, strip a leading `https://` and one trailing `/`, then check `host[:port]`. */
+export function normalizeGitlabHost(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return "gitlab.com";
+  const withoutScheme = trimmed.startsWith("https://")
+    ? trimmed.slice("https://".length)
+    : trimmed;
+  const host = withoutScheme.endsWith("/") ? withoutScheme.slice(0, -1) : withoutScheme;
+  const colon = host.lastIndexOf(":");
+  const name = colon >= 0 ? host.slice(0, colon) : host;
+  const port = colon >= 0 ? host.slice(colon + 1) : null;
+  const alnum = (c: string) => /^[a-z0-9]$/i.test(c);
+  const nameOk =
+    name.length > 0 &&
+    name.length <= 253 &&
+    alnum(name[0]!) &&
+    alnum(name[name.length - 1]!) &&
+    /^[a-z0-9.-]+$/i.test(name);
+  const portOk =
+    port === null || (port.length > 0 && port.length <= 5 && /^[0-9]+$/.test(port));
+  return nameOk && portOk ? host : null;
+}
 
-/** What the readout says and what to do next, per what glab reports. */
 function describe(status: GitlabStatus | undefined): { text: string; detail?: string } {
   if (!status) return { text: "Checking…" };
   switch (status.state) {
     case "connected":
-      return { text: `Connected as ${status.login}`, detail: status.host ?? "glab's default host" };
+      return { text: `Connected as ${status.login}`, detail: status.host };
     case "unverified":
-      return { text: "glab found — couldn't reach GitLab", detail: "Check your connection, then check again." };
+      return { text: "Token saved — couldn't reach GitLab", detail: status.host };
+    case "rejected":
+      return {
+        text: "GitLab rejected the token. Save a new one below.",
+        detail: status.host,
+      };
     case "not_configured":
-      return status.problem === "glab_missing"
-        ? { text: "glab not found", detail: "Install the GitLab CLI: brew install glab" }
-        : { text: "glab isn't logged in", detail: "Run glab auth login in a terminal, then check again." };
+      return { text: "Not connected", detail: status.host };
   }
 }
 
 export function GitlabSection() {
   const qc = useQueryClient();
   const { data: status, isFetching, refetch } = useGitlabStatus();
-  const [switching, setSwitching] = useState(false);
+  const [hostInput, setHostInput] = useState<string | null>(null);
+  const [token, setToken] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const clearMut = useMutation({
+    mutationFn: () => clearGitlabConnection(),
+    onSuccess: () => {
+      clearGitlabQueries(qc);
+      setHostInput(null);
+      qc.setQueryData<GitlabStatus>(["gitlab-status"], {
+        state: "not_configured",
+        host: "gitlab.com",
+      });
+      void qc.invalidateQueries({ queryKey: ["gitlab-status"] });
+      gooeyToast.success("GitLab token cleared");
+    },
+    onError: (err) => {
+      clearGitlabQueries(qc);
+      gooeyToast.error("Could not clear the token", { description: errorText(err) });
+    },
+  });
+
+  const busy = saving || clearMut.isPending;
+  const addressValue = hostInput ?? status?.host ?? "";
+  const normalizedHost = normalizeGitlabHost(addressValue);
+  const tokenUrl = normalizedHost
+    ? `https://${normalizedHost}/-/user_settings/personal_access_tokens`
+    : null;
   const { text, detail } = describe(status);
 
-  const chooseHost = async (value: string) => {
-    setSwitching(true);
+  // A direct async call, not a mutation: mutation `variables` would cache the token.
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    const secret = token.trim();
+    if (!secret) return;
+    const host = addressValue.trim() || null;
+    setToken(""); // clear the secret from component state immediately
+    setSaving(true);
     try {
-      await setGitlabHost(value || null);
+      const next = await setGitlabConnection(host, secret);
+      setHostInput(null);
       clearGitlabQueries(qc);
-      gooeyToast.success(value ? `Using ${value}` : "Using glab's default host");
+      qc.setQueryData<GitlabStatus>(["gitlab-status"], next);
+      gooeyToast.success(
+        next.state === "connected" ? `Connected as ${next.login}` : "GitLab token saved",
+      );
     } catch (err) {
-      clearGitlabQueries(qc);
-      gooeyToast.error("Could not change the host", { description: errorText(err) });
+      gooeyToast.error("Could not save GitLab connection", { description: errorText(err) });
     } finally {
-      setSwitching(false);
+      setSaving(false);
     }
   };
-
-  // The picker only matters when glab knows several hosts (or one is already pinned).
-  const hosts = status ? [...new Set([...status.hosts, ...(status.host ? [status.host] : [])])] : [];
-  const showHosts = !!status && (status.hosts.length > 1 || status.host !== null);
 
   return (
     <>
       <SectionHeader
         title="GitLab"
-        description="Powers GitLab merge requests through the glab CLI. Astryn stores no GitLab token; glab keeps your login."
+        description="Powers GitLab merge requests. Your access token is stored in your system keychain."
       />
       <SettingsPanel label="GitLab connection">
         <ConnectionReadout
-          lamp={connectionLamp(status?.state)}
+          state={status?.state ?? "not_configured"}
           text={text}
           detail={detail}
           actions={
-            <Button type="button" variant="outline" size="sm" disabled={isFetching || switching} onClick={() => void refetch()}>
-              Check again
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy || isFetching}
+                onClick={() => void refetch()}
+              >
+                Check again
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => clearMut.mutate()}
+              >
+                Clear token
+              </Button>
+            </>
           }
         />
-        {showHosts && (
-          <SettingsZone title="Host" hint="Which GitLab host glab should talk to. Changing it resets the cached merge requests.">
-            <select
-              aria-label="GitLab host"
-              className={SELECT}
-              value={status?.host ?? ""}
-              disabled={switching}
-              onChange={(e) => void chooseHost(e.target.value)}
+        <form
+          className="dash-zone grid gap-x-3 gap-y-3 px-4 py-4 sm:grid-cols-2"
+          onSubmit={handleSave}
+        >
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="gitlab-host">GitLab address</Label>
+            <Input
+              id="gitlab-host"
+              type="text"
+              autoComplete="off"
+              placeholder="gitlab.com"
+              value={addressValue}
+              onChange={(e) => setHostInput(e.currentTarget.value)}
+              disabled={busy}
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="gitlab-token">Access token</Label>
+            <Input
+              id="gitlab-token"
+              type="password"
+              autoComplete="off"
+              placeholder="glpat-…"
+              value={token}
+              onChange={(e) => setToken(e.currentTarget.value)}
+              disabled={busy}
+            />
+          </div>
+          <p className="text-[12px] text-muted-foreground sm:col-span-2">
+            Create a token on GitLab under Preferences, Access tokens. Choose{" "}
+            <code>read_api</code> to read merge requests, or <code>api</code> if the assistant may
+            also open them.
+          </p>
+          <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+            <Button type="submit" disabled={busy}>
+              Save
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!tokenUrl}
+              onClick={() => {
+                if (tokenUrl) void openUrl(tokenUrl);
+              }}
             >
-              <option value="">glab's default host</option>
-              {hosts.map((h) => (
-                <option key={h} value={h}>
-                  {h}
-                </option>
-              ))}
-            </select>
-          </SettingsZone>
-        )}
+              Create a token
+            </Button>
+          </div>
+        </form>
       </SettingsPanel>
     </>
   );

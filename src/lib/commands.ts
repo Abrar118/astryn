@@ -647,18 +647,22 @@ export const getBitbucketPrDetail = (repo: string, number: number): Promise<Gith
 export const getBitbucketPrDiff = (repo: string, number: number): Promise<GithubPrDiff> =>
   invoke("get_bitbucket_pr_diff", { repo, number });
 
-// ── GitLab merge requests via the glab CLI ──────────────────────────────────
-// Same payload shapes as the GitHub PR workspace. Astryn stores no GitLab
-// credential: `glab auth login` owns auth. Status says what glab reports.
+// ── GitLab merge requests (REST API v4) ─────────────────────────────────────
+// Same payload shapes as the GitHub PR workspace. The personal access token
+// lives in the OS keychain (`gitlab_token`) and never comes back.
 
 export type GitlabStatus =
-  | { state: "not_configured"; problem: "glab_missing" | "not_logged_in"; host: string | null; hosts: string[] }
-  | { state: "unverified"; host: string | null; hosts: string[] }
-  | { state: "connected"; login: string; host: string | null; hosts: string[] };
+  | { state: "not_configured"; host: string }
+  | { state: "unverified"; host: string }
+  | { state: "rejected"; host: string }
+  | { state: "connected"; login: string; host: string };
 
 export const getGitlabStatus = (): Promise<GitlabStatus> => invoke("get_gitlab_status");
-/** Pick the glab host to use (null = glab's default). Resets the GitLab cache. */
-export const setGitlabHost = (host: string | null): Promise<void> => invoke("set_gitlab_host", { host });
+/** Verify host + token against GitLab, then save the token and reset the GitLab cache. */
+export const setGitlabConnection = (host: string | null, token: string): Promise<GitlabStatus> =>
+  invoke("set_gitlab_connection", { host, token });
+/** Delete the GitLab token and wipe the cache. */
+export const clearGitlabConnection = (): Promise<void> => invoke("clear_gitlab_connection");
 export const syncGitlabMrs = (): Promise<BucketSyncResult[]> => invoke("sync_gitlab_mrs");
 export const listGitlabMrs = (): Promise<PrDashboard> => invoke("list_gitlab_mrs");
 export const listGitlabRepositories = (): Promise<GithubRepositoryCatalog> =>

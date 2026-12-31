@@ -42,11 +42,12 @@ export function SettingsZone({
 }
 
 /** The shared status vocabulary of every provider connection. */
-export type ConnectionState = "connected" | "unverified" | "not_configured";
+export type ConnectionState = "connected" | "unverified" | "rejected" | "not_configured";
 
 const STATE_LAMP: Record<ConnectionState, Lamp> = {
   connected: "success",
   unverified: "warning",
+  rejected: "danger",
   not_configured: "off",
 };
 
