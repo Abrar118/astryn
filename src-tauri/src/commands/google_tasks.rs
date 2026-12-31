@@ -408,6 +408,8 @@ pub struct CalendarArgs {
 pub async fn sync_google_tasks(state: State<'_, AppState>) -> Result<TasksSyncSummary, CmdError> {
     state.require(crate::modules::ModuleId::GoogleTasks)?;
     let _g = state.google.tasks_lock.lock().await;
+    // It may have been turned off while this waited for the lock.
+    state.require(crate::modules::ModuleId::GoogleTasks)?;
     let aid = tasks_account_id(&state.pool).await?;
     let handle = state.google.account(&aid);
     let h = handle.as_ref();
@@ -491,6 +493,8 @@ pub async fn create_google_task(
 ) -> Result<TaskRow, CmdError> {
     state.require(crate::modules::ModuleId::GoogleTasks)?;
     let _g = state.google.tasks_lock.lock().await;
+    // It may have been turned off while this waited for the lock.
+    state.require(crate::modules::ModuleId::GoogleTasks)?;
     let aid = tasks_account_id(&state.pool).await?;
     let handle = state.google.account(&aid);
     create_task_logic(
@@ -514,6 +518,8 @@ pub async fn update_google_task(
 ) -> Result<TaskRow, CmdError> {
     state.require(crate::modules::ModuleId::GoogleTasks)?;
     let _g = state.google.tasks_lock.lock().await;
+    // It may have been turned off while this waited for the lock.
+    state.require(crate::modules::ModuleId::GoogleTasks)?;
     let aid = tasks_account_id(&state.pool).await?;
     let handle = state.google.account(&aid);
     update_task_logic(
@@ -534,6 +540,8 @@ pub async fn update_google_task(
 pub async fn delete_google_task(state: State<'_, AppState>, id: String) -> Result<(), CmdError> {
     state.require(crate::modules::ModuleId::GoogleTasks)?;
     let _g = state.google.tasks_lock.lock().await;
+    // It may have been turned off while this waited for the lock.
+    state.require(crate::modules::ModuleId::GoogleTasks)?;
     let aid = tasks_account_id(&state.pool).await?;
     let handle = state.google.account(&aid);
     delete_task_logic(

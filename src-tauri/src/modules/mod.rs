@@ -557,7 +557,11 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "get_google_chat_catchup"
         | "get_google_chat_messages"
         | "google_chat_open_link" => Some(ModuleId::GoogleChat),
-        "sync_gmail" | "list_gmail_inbox" | "gmail_open_link" => Some(ModuleId::Gmail),
+        "sync_gmail"
+        | "list_gmail_inbox"
+        | "get_gmail_thread"
+        | "list_unanswered_mail"
+        | "gmail_open_link" => Some(ModuleId::Gmail),
         "list_whatsapp_accounts"
         | "add_whatsapp_account"
         | "open_whatsapp_account"

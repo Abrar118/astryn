@@ -559,6 +559,8 @@ async fn sync_source(state: &AppState, source_id: &str) -> Result<DocsSyncResult
         DocsSourceKind::Gdrive => {
             state.require(crate::modules::ModuleId::GoogleDrive)?;
             let _g = state.google.drive_lock.lock().await;
+            // It may have been turned off while this waited for the lock.
+            state.require(crate::modules::ModuleId::GoogleDrive)?;
             return super::google_drive::sync_live(&state.google, &state.pool, &source).await;
         }
         DocsSourceKind::Github => {}

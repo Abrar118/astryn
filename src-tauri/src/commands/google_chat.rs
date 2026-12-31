@@ -397,6 +397,8 @@ pub async fn catchup_logic(pool: &SqlitePool) -> Result<ChatCatchup, CmdError> {
 pub async fn sync_google_chat(state: State<'_, AppState>) -> Result<ChatSyncSummary, CmdError> {
     state.require(crate::modules::ModuleId::GoogleChat)?;
     let _g = state.google.chat_lock.lock().await;
+    // It may have been turned off while this waited for the lock.
+    state.require(crate::modules::ModuleId::GoogleChat)?;
     let acct = gdb::accounts_for_service(&state.pool, ModuleId::GoogleChat)
         .await
         .map_err(|_| CmdError::Internal)?

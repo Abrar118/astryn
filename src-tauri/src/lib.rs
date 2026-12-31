@@ -489,6 +489,8 @@ pub fn run() {
             commands::google_chat::google_chat_open_link,
             commands::gmail::sync_gmail,
             commands::gmail::list_gmail_inbox,
+            commands::gmail::get_gmail_thread,
+            commands::gmail::list_unanswered_mail,
             commands::gmail::gmail_open_link,
             commands::whatsapp::list_whatsapp_accounts,
             commands::whatsapp::add_whatsapp_account,

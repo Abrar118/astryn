@@ -1242,6 +1242,21 @@ export type GmailThread = {
 
 export type GmailInbox = { threads: GmailThread[]; lastSyncedAt: string | null };
 
+/** One cached message of a thread. `bodyText` is plain text from an untrusted sender. */
+export type GmailMessage = {
+  id: string;
+  fromName: string | null;
+  fromAddr: string | null;
+  toAddrs: string[];
+  ccAddrs: string[];
+  subject: string;
+  snippet: string;
+  dateMs: number;
+  bodyText: string | null;
+  unread: boolean;
+  sent: boolean;
+};
+
 export type GmailSyncSummary = {
   unreadThreads: number;
   incremental: boolean;
@@ -1250,6 +1265,11 @@ export type GmailSyncSummary = {
 
 export const syncGmail = (): Promise<GmailSyncSummary> => invoke("sync_gmail");
 export const listGmailInbox = (): Promise<GmailInbox> => invoke("list_gmail_inbox");
+/** The cached messages of one thread, oldest first. */
+export const getGmailThread = (accountId: string, threadId: string): Promise<GmailMessage[]> =>
+  invoke("get_gmail_thread", { accountId, threadId });
+/** Threads sent to the owner that still wait for an answer, newest first (at most 50). */
+export const listUnansweredMail = (): Promise<GmailThread[]> => invoke("list_unanswered_mail");
 /** An https://mail.google.com/ link to a thread for `accountId` (using `authuser=<email>`). */
 export const gmailOpenLink = (accountId: string, threadId: string): Promise<string> =>
   invoke("gmail_open_link", { accountId, threadId });

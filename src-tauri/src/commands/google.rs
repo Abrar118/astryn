@@ -905,6 +905,7 @@ where
     FE: Fn(String, String, SyncRequest) -> FEF,
     FEF: std::future::Future<Output = Result<Paged, GoogleError>>,
 {
+    let gen0 = generation.load(Ordering::SeqCst);
     let assigned = gdb::accounts_for_service(pool, ModuleId::GoogleCalendar)
         .await
         .map_err(|_| CmdError::Internal)?;
@@ -913,6 +914,9 @@ where
     let mut results = Vec::with_capacity(assigned.len());
 
     for acct in assigned {
+        if generation.load(Ordering::SeqCst) != gen0 {
+            return Err(CmdError::WorkspaceChanged);
+        }
         let aid = acct.id.clone();
         let aid_events = acct.id.clone();
         let res = sync_calendar_account_logic(
@@ -1084,6 +1088,8 @@ pub async fn set_google_calendars(
         return Err(CmdError::InvalidInput);
     }
     let _g = state.google.calendar_lock.lock().await;
+    // It may have been turned off while this waited for the lock.
+    state.require(crate::modules::ModuleId::GoogleCalendar)?;
     gdb::set_selected(&state.pool, &account_id, &ids)
         .await
         .map_err(|_| CmdError::Internal)
@@ -1095,6 +1101,8 @@ pub async fn sync_google_calendar(
 ) -> Result<CalendarSyncSummary, CmdError> {
     state.require(crate::modules::ModuleId::GoogleCalendar)?;
     let _g = state.google.calendar_lock.lock().await;
+    // It may have been turned off while this waited for the lock.
+    state.require(crate::modules::ModuleId::GoogleCalendar)?;
     let g = &state.google;
     sync_all_calendars_logic(
         &state.pool,
@@ -1341,7 +1349,9 @@ mod tests {
                 category: "primary".into(),
                 important: false,
                 starred: false,
-                unread_inbox: true,
+                unread: true,
+                in_inbox: true,
+                ..Default::default()
             }],
             Some("h1"),
             "now",
@@ -1480,7 +1490,9 @@ mod tests {
                     category: "primary".into(),
                     important: false,
                     starred: false,
-                    unread_inbox: true,
+                    unread: true,
+                    in_inbox: true,
+                    ..Default::default()
                 }],
                 Some("h"),
                 "n",

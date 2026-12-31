@@ -1,7 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ExternalLink, Star } from "lucide-react";
-import { gmailOpenLink, type GmailCategory, type GmailThread } from "@/lib/commands";
+import { ChevronRight, ExternalLink, Star } from "lucide-react";
+import {
+  getGmailThread,
+  gmailOpenLink,
+  type GmailCategory,
+  type GmailMessage,
+  type GmailThread,
+} from "@/lib/commands";
 import { useWorkspace } from "@/lib/tabs";
 import { cn } from "@/lib/utils";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
@@ -44,35 +50,87 @@ function sender(t: GmailThread): string {
   return t.fromName ?? t.fromAddr ?? "Unknown sender";
 }
 
-function MailRow({ thread, showAccount }: { thread: GmailThread; showAccount: boolean }) {
+/** A thread's cached messages as plain text, set into the row as a well. Read again when `version` changes (after each sync). */
+function MailReader({ accountId, threadId, version }: { accountId: string; threadId: string; version: number }) {
+  const [messages, setMessages] = useState<GmailMessage[] | "failed" | null>(null);
+  useEffect(() => {
+    let live = true;
+    getGmailThread(accountId, threadId)
+      .then((m) => { if (live) setMessages(m); })
+      .catch(() => { if (live) setMessages("failed"); });
+    return () => { live = false; };
+  }, [accountId, threadId, version]);
+
+  if (messages === null || messages === "failed" || messages.length === 0) {
+    return (
+      <div className="flex items-center gap-3 border-t border-border/70 bg-background py-3 pr-4 pl-11 text-[13px] text-muted-foreground">
+        <IndicatorLamp tone="off" />
+        {messages === null ? "Reading cached messages…" : messages === "failed" ? "Couldn't read this thread." : "No cached messages."}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-4 border-t border-border/70 bg-background py-3 pr-4 pl-11">
+      {messages.map((m) => (
+        <article key={m.id} className="flex flex-col gap-1">
+          <p className="flex items-baseline gap-2 text-[12px] text-muted-foreground">
+            <span className="truncate font-medium text-foreground">{m.sent ? "You" : (m.fromName ?? m.fromAddr ?? "Unknown sender")}</span>
+            <span className="shrink-0 tabular-nums">{mailTime(m.dateMs)}</span>
+          </p>
+          {/* Untrusted mail: a text node only, never HTML. */}
+          <p className="break-words whitespace-pre-wrap text-[14px] text-foreground">
+            {m.bodyText || m.snippet || "No text in this message."}
+          </p>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function MailRow({ thread, showAccount, version }: { thread: GmailThread; showAccount: boolean; version: number }) {
   const who = sender(thread);
+  const [open, setOpen] = useState(false);
   return (
     <li>
-      <button
-        type="button"
-        onClick={() => void openThread(thread.accountId, thread.threadId)}
-        aria-label={`Open in Gmail: ${thread.subject}, from ${who}`}
-        className="dash-control grid w-full grid-cols-[8px_minmax(0,1fr)_auto] items-start gap-x-3 py-3 pr-3 pl-4 text-left transition-colors hover:bg-accent"
-      >
-        <IndicatorLamp tone={thread.important ? "warning" : "neutral"} className="mt-1.5" />
-        <span className="min-w-0">
-          <span className="flex min-w-0 items-baseline gap-2 text-[12px] text-muted-foreground">
-            <span className="truncate font-medium text-foreground">{who}</span>
-            {thread.messageCount > 1 && <span className="shrink-0 tabular-nums">{thread.messageCount} messages</span>}
-            {thread.important && <span className="shrink-0 text-foreground">important</span>}
-            {showAccount && thread.accountEmail && (
-              <span className="truncate text-muted-foreground">{thread.accountEmail}</span>
-            )}
+      <div className="flex items-start gap-1 pr-3 transition-colors hover:bg-accent">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-label={`${open ? "Collapse" : "Expand"} ${thread.subject}, from ${who}`}
+          className="dash-control grid min-w-0 flex-1 grid-cols-[16px_8px_minmax(0,1fr)_auto] items-start gap-x-3 py-3 pl-4 text-left"
+        >
+          <ChevronRight aria-hidden className={cn("mt-0.5 size-4 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+          <IndicatorLamp tone={thread.important ? "warning" : "neutral"} className="mt-1.5" />
+          <span className="min-w-0">
+            <span className="flex min-w-0 items-baseline gap-2 text-[12px] text-muted-foreground">
+              <span className="truncate font-medium text-foreground">{who}</span>
+              {thread.messageCount > 1 && <span className="shrink-0 tabular-nums">{thread.messageCount} messages</span>}
+              {thread.important && <span className="shrink-0 text-foreground">important</span>}
+              {showAccount && thread.accountEmail && (
+                <span className="truncate text-muted-foreground">{thread.accountEmail}</span>
+              )}
+            </span>
+            <span className="mt-0.5 block truncate text-[14px] text-foreground">{thread.subject}</span>
+            {thread.snippet && <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">{thread.snippet}</span>}
           </span>
-          <span className="mt-0.5 block truncate text-[14px] text-foreground">{thread.subject}</span>
-          {thread.snippet && <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">{thread.snippet}</span>}
-        </span>
-        <span className="flex shrink-0 items-center gap-2 pt-0.5 text-[12px] text-muted-foreground">
-          {thread.starred && <Star aria-label="starred" className="size-3.5 fill-current" />}
-          <span className="tabular-nums">{mailTime(thread.dateMs)}</span>
+          <span className="flex shrink-0 items-center gap-2 pt-0.5 text-[12px] text-muted-foreground">
+            {thread.starred && <Star aria-label="starred" className="size-3.5 fill-current" />}
+            <span className="tabular-nums">{mailTime(thread.dateMs)}</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void openThread(thread.accountId, thread.threadId)}
+          aria-label={`Open in Gmail: ${thread.subject}, from ${who}`}
+          title="Open in Gmail"
+          className="dash-control mt-2 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+        >
           <ExternalLink aria-hidden className="size-3.5" />
-        </span>
-      </button>
+        </button>
+      </div>
+      {open && <MailReader accountId={thread.accountId} threadId={thread.threadId} version={version} />}
     </li>
   );
 }
@@ -85,7 +143,7 @@ function MailRow({ thread, showAccount }: { thread: GmailThread; showAccount: bo
 export function GmailPage() {
   const { setActiveView } = useWorkspace();
   const { ready, needsReconnect, loaded, accounts } = useGoogleReady("gmail");
-  const { data: inbox } = useGmailInbox();
+  const { data: inbox, dataUpdatedAt } = useGmailInbox();
   const sync = useGmailSync(ready);
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -178,7 +236,7 @@ export function GmailPage() {
               ) : (
                 <ul aria-label="Unread threads" className="divide-y divide-border/70">
                   {shown.map((t) => (
-                    <MailRow key={`${t.accountId}:${t.threadId}`} thread={t} showAccount={showAccount} />
+                    <MailRow key={`${t.accountId}:${t.threadId}`} thread={t} showAccount={showAccount} version={dataUpdatedAt} />
                   ))}
                 </ul>
               )}

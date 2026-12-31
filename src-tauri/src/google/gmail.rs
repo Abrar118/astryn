@@ -1,8 +1,10 @@
-//! Gmail: wire parsing (message metadata, history records), category grouping
-//! of unread inbox threads and URL building. No I/O here.
+//! Gmail: wire parsing (messages, history records), grouping into threads, the
+//! unanswered-mail rules and URL building. No I/O here.
 //!
-//! Only metadata is read (`format=metadata`: From, Subject, Date headers plus
-//! the snippet and labels); bodies are never fetched.
+//! Recent inbox and sent messages are read with their text (`format=full`);
+//! attachments and remote content are never fetched (see `gmail_body`).
+
+use std::collections::{HashMap, HashSet};
 
 use regex::Regex;
 use serde::Serialize;
@@ -10,14 +12,19 @@ use serde_json::Value;
 
 const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 
-/// Unread inbox messages read in a full sync.
-pub const MAX_UNREAD: usize = 200;
+/// Days of inbox and sent mail kept.
+pub const SYNC_DAYS: i64 = 30;
+/// Messages read in a full sync, per account.
+pub const MAX_MESSAGES: usize = 500;
 pub const LIST_PAGE: usize = 100;
 /// History pages (500 records each) read per incremental sync.
 pub const MAX_HISTORY_PAGES: usize = 10;
 /// More changed messages than this is cheaper to re-read in full.
 pub const MAX_CHANGED: usize = 200;
 const SNIPPET_CHARS: usize = 200;
+/// A thread is unanswered only once its newest message is this old.
+const UNANSWERED_AGE_MS: i64 = 24 * 60 * 60 * 1000;
+const MAX_UNANSWERED: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
@@ -56,8 +63,8 @@ impl Category {
     }
 }
 
-/// One message's cached metadata.
-#[derive(Debug, Clone, PartialEq)]
+/// One cached message.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ParsedMail {
     pub id: String,
     pub thread_id: String,
@@ -70,8 +77,26 @@ pub struct ParsedMail {
     pub category: String,
     pub important: bool,
     pub starred: bool,
-    /// Carries `UNREAD` and `INBOX` (what this module shows).
-    pub unread_inbox: bool,
+    pub unread: bool,
+    /// In the inbox (never for spam or trash).
+    pub in_inbox: bool,
+    /// Sent by the owner (never for spam or trash).
+    pub sent: bool,
+    /// Lowercase addresses, comma separated.
+    pub to_addrs: String,
+    pub cc_addrs: String,
+    /// Has a `List-Id` or `List-Unsubscribe` header.
+    pub list_mail: bool,
+    pub rfc_message_id: Option<String>,
+    /// Plain text. Untrusted; never log it.
+    pub body_text: Option<String>,
+}
+
+impl ParsedMail {
+    /// Belongs in the cache: in the inbox or sent, and not older than `cutoff_ms`.
+    pub fn keeps(&self, cutoff_ms: i64) -> bool {
+        (self.in_inbox || self.sent) && self.date_ms >= cutoff_ms
+    }
 }
 
 /// An id that is safe to put in a path or link (Gmail ids are hex).
@@ -117,8 +142,33 @@ pub fn decode_entities(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn header<'a>(v: &'a Value, name: &str) -> Option<&'a str> {
-    v.pointer("/payload/headers")?
+/// The lowercase addresses of a `To` or `Cc` header. Commas inside a quoted
+/// display name do not split.
+pub fn parse_addresses(raw: &str) -> Vec<String> {
+    let mut quoted = false;
+    let mut escaped = false;
+    raw.split(|c: char| {
+        if escaped {
+            escaped = false;
+            return false;
+        }
+        match c {
+            '\\' => escaped = quoted,
+            '"' => quoted = !quoted,
+            ',' => return !quoted,
+            _ => {}
+        }
+        false
+    })
+    .filter_map(|one| parse_from(one.trim().trim_end_matches(';')).1)
+    .map(|a| a.to_ascii_lowercase())
+    .filter(|a| a.contains('@') && !a.contains([',', ' ']))
+    .collect()
+}
+
+/// A header of one MIME part (or of a message's `payload`).
+pub(super) fn part_header<'a>(part: &'a Value, name: &str) -> Option<&'a str> {
+    part.get("headers")?
         .as_array()?
         .iter()
         .find(|h| {
@@ -130,7 +180,11 @@ fn header<'a>(v: &'a Value, name: &str) -> Option<&'a str> {
         .as_str()
 }
 
-/// Parse one `messages.get?format=metadata` response.
+fn header<'a>(v: &'a Value, name: &str) -> Option<&'a str> {
+    part_header(v.get("payload")?, name)
+}
+
+/// Parse one `messages.get?format=full` response.
 pub fn parse_message(v: &Value) -> Option<ParsedMail> {
     let id = v.get("id")?.as_str().filter(|i| valid_id(i))?.to_string();
     let thread_id = v
@@ -162,6 +216,12 @@ pub fn parse_message(v: &Value) -> Option<ParsedMail> {
         .and_then(|d| d.as_str())
         .and_then(|d| d.parse::<i64>().ok())
         .unwrap_or(0);
+    let discarded = has("SPAM") || has("TRASH");
+    let addresses = |name: &str| {
+        header(v, name)
+            .map(|h| parse_addresses(h).join(","))
+            .unwrap_or_default()
+    };
     Some(ParsedMail {
         id,
         thread_id,
@@ -173,7 +233,16 @@ pub fn parse_message(v: &Value) -> Option<ParsedMail> {
         category: Category::from_labels(&labels).as_str().to_string(),
         important: has("IMPORTANT"),
         starred: has("STARRED"),
-        unread_inbox: has("UNREAD") && has("INBOX"),
+        unread: has("UNREAD"),
+        in_inbox: has("INBOX") && !discarded,
+        sent: has("SENT") && !discarded,
+        to_addrs: addresses("To"),
+        cc_addrs: addresses("Cc"),
+        list_mail: header(v, "List-Id").is_some() || header(v, "List-Unsubscribe").is_some(),
+        rfc_message_id: header(v, "Message-ID")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        body_text: v.get("payload").and_then(super::gmail_body::body_text),
     })
 }
 
@@ -199,7 +268,7 @@ pub fn history_changed_ids(records: &[Value]) -> Vec<String> {
     ids
 }
 
-/// One cached unread message with the Google account that owns it.
+/// One cached message with the Google account that owns it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccountMail {
     pub account_id: String,
@@ -207,7 +276,7 @@ pub struct AccountMail {
     pub mail: ParsedMail,
 }
 
-/// One unread inbox thread, as the Inbox shows it (`GmailThread` in TS).
+/// One thread shown by its newest message (`GmailThread` in TS).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MailThread {
@@ -225,7 +294,7 @@ pub struct MailThread {
     pub message_count: i64,
 }
 
-/// Group unread messages into threads per account, newest thread first.
+/// Group messages into threads per account, newest thread first.
 /// Messages from different accounts never merge even if they share a thread id.
 pub fn group_threads(mut mails: Vec<AccountMail>) -> Vec<MailThread> {
     mails.sort_by(|a, b| {
@@ -266,6 +335,76 @@ pub fn group_threads(mut mails: Vec<AccountMail>) -> Vec<MailThread> {
     out
 }
 
+/// Sent by the account itself.
+fn own(m: &AccountMail) -> bool {
+    m.mail.sent
+        || match (&m.mail.from_addr, &m.account_email) {
+            (Some(from), Some(me)) => from.eq_ignore_ascii_case(me),
+            _ => false,
+        }
+}
+
+/// A no-reply style sender.
+fn automated(from: &str) -> bool {
+    let local: String = from
+        .split('@')
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    local.contains("noreply")
+        || local.contains("donotreply")
+        || matches!(
+            local.as_str(),
+            "mailerdaemon" | "postmaster" | "notification" | "notifications"
+        )
+}
+
+/// Whether a thread whose newest message is `m` is waiting for the owner.
+fn awaits_reply(m: &AccountMail, now_ms: i64) -> bool {
+    let Some(me) = m.account_email.as_deref() else {
+        return false;
+    };
+    !own(m)
+        && m.mail
+            .to_addrs
+            .split(',')
+            .any(|a| a.eq_ignore_ascii_case(me))
+        && !m.mail.list_mail
+        && !m.mail.from_addr.as_deref().is_some_and(automated)
+        && !matches!(m.mail.category.as_str(), "promotions" | "social" | "forums")
+        && m.mail.date_ms < now_ms - UNANSWERED_AGE_MS
+}
+
+/// Threads the owner never answered, newest first, at most 50. `mails` is the
+/// whole cache: a later sent message makes a thread answered.
+pub fn unanswered_threads(mails: Vec<AccountMail>, now_ms: i64) -> Vec<MailThread> {
+    let key = |m: &AccountMail| (m.account_id.clone(), m.mail.thread_id.clone());
+    let mut newest: HashMap<(String, String), &AccountMail> = HashMap::new();
+    for m in &mails {
+        let slot = newest.entry(key(m)).or_insert(m);
+        // On a tie the owner's own message wins.
+        if (m.mail.date_ms, own(m)) > (slot.mail.date_ms, own(slot)) {
+            *slot = m;
+        }
+    }
+    let waiting: HashSet<(String, String)> = newest
+        .into_iter()
+        .filter(|(_, m)| awaits_reply(m, now_ms))
+        .map(|(k, _)| k)
+        .collect();
+    let mut threads = group_threads(
+        mails
+            .into_iter()
+            .filter(|m| waiting.contains(&key(m)))
+            .collect(),
+    );
+    threads.truncate(MAX_UNANSWERED);
+    threads
+}
+
 pub fn profile_url() -> String {
     format!("{API}/profile?fields=historyId")
 }
@@ -274,7 +413,11 @@ pub fn list_url(page_token: Option<&str>) -> String {
     let mut url = reqwest::Url::parse(&format!("{API}/messages")).expect("valid");
     {
         let mut q = url.query_pairs_mut();
-        q.append_pair("q", "is:unread in:inbox");
+        // `{a b}` is Gmail's OR; spam and trash are left out by default.
+        q.append_pair(
+            "q",
+            &format!("{{in:inbox in:sent}} newer_than:{SYNC_DAYS}d"),
+        );
         q.append_pair("maxResults", &LIST_PAGE.to_string());
         if let Some(t) = page_token {
             q.append_pair("pageToken", t);
@@ -287,13 +430,10 @@ pub fn message_url(id: &str) -> String {
     let mut url = reqwest::Url::parse(&format!("{API}/messages/{id}")).expect("valid");
     {
         let mut q = url.query_pairs_mut();
-        q.append_pair("format", "metadata");
-        for h in ["From", "Subject", "Date"] {
-            q.append_pair("metadataHeaders", h);
-        }
+        q.append_pair("format", "full");
         q.append_pair(
             "fields",
-            "id,threadId,labelIds,snippet,internalDate,payload/headers",
+            "id,threadId,labelIds,snippet,internalDate,payload",
         );
     }
     url.into()
@@ -368,7 +508,32 @@ mod tests {
         assert_eq!(m.snippet, "Don't miss & more");
         assert_eq!(m.date_ms, 1_796_983_200_000);
         assert_eq!(m.category, "updates");
-        assert!(m.important && m.starred && m.unread_inbox);
+        assert!(m.important && m.starred && m.unread && m.in_inbox);
+        assert!(!m.sent && !m.list_mail);
+    }
+
+    #[test]
+    fn parses_recipients_list_headers_text_and_where_the_message_is() {
+        let mut v = msg("a1", "t1", &["SENT"], "5", "me@x.example");
+        v["payload"]["headers"].as_array_mut().unwrap().extend([
+            json!({"name": "To", "value": "\"Lovelace, Ada\" <Ada@X.example>, bob@x.example"}),
+            json!({"name": "Cc", "value": "undisclosed-recipients:;"}),
+            json!({"name": "List-Unsubscribe", "value": "<mailto:u@x.example>"}),
+            json!({"name": "Message-Id", "value": " <abc@x.example> "}),
+        ]);
+        v["payload"]["mimeType"] = json!("text/plain");
+        v["payload"]["body"] = json!({"data": "aGVsbG8"});
+        let m = parse_message(&v).unwrap();
+        assert_eq!(m.to_addrs, "ada@x.example,bob@x.example");
+        assert_eq!(m.cc_addrs, "");
+        assert!(m.list_mail && m.sent && !m.in_inbox && !m.unread);
+        assert_eq!(m.rfc_message_id.as_deref(), Some("<abc@x.example>"));
+        assert_eq!(m.body_text.as_deref(), Some("hello"));
+        assert!(m.keeps(5) && !m.keeps(6));
+        for label in ["SPAM", "TRASH"] {
+            let v = msg("a2", "t2", &["INBOX", "SENT", label], "5", "x@y");
+            assert!(!parse_message(&v).unwrap().keeps(0));
+        }
     }
 
     #[test]
@@ -377,9 +542,9 @@ mod tests {
         assert_eq!(m.category, "primary");
         assert_eq!(m.from_name, None);
         assert_eq!(m.from_addr.as_deref(), Some("bob@x.example"));
-        assert!(!m.unread_inbox);
+        assert!(!m.unread && m.in_inbox);
         let archived = parse_message(&msg("a3", "t3", &["UNREAD"], "1", "x@y")).unwrap();
-        assert!(!archived.unread_inbox);
+        assert!(archived.unread && !archived.in_inbox && !archived.keeps(0));
         assert!(parse_message(&json!({"id": "../x", "threadId": "t"})).is_none());
     }
 
@@ -419,7 +584,9 @@ mod tests {
                 category: "primary".into(),
                 important,
                 starred: false,
-                unread_inbox: true,
+                unread: true,
+                in_inbox: true,
+                ..Default::default()
             },
         }
     }
@@ -445,6 +612,99 @@ mod tests {
         assert!(!threads[1].important);
     }
 
+    const NOW: i64 = 1_800_000_000_000;
+
+    /// A message to the owner that has waited two days.
+    fn waiting(id: &str, thread: &str) -> AccountMail {
+        let mut m = mail("a1", id, thread, NOW - 2 * UNANSWERED_AGE_MS, false);
+        m.mail.from_addr = Some("bob@x.example".into());
+        m.mail.to_addrs = "other@x.example,a1@x.example".into();
+        m
+    }
+
+    fn unanswered(mails: Vec<AccountMail>) -> Vec<String> {
+        unanswered_threads(mails, NOW)
+            .into_iter()
+            .map(|t| t.thread_id)
+            .collect()
+    }
+
+    #[test]
+    fn mail_sent_to_the_owner_and_left_waiting_is_unanswered() {
+        assert_eq!(unanswered(vec![waiting("m1", "t1")]), ["t1"]);
+        let mut updates = waiting("m2", "t2");
+        updates.mail.category = "updates".into();
+        assert_eq!(unanswered(vec![updates]), ["t2"]);
+    }
+
+    #[test]
+    fn each_exclusion_keeps_a_thread_out_of_unanswered() {
+        type Change = fn(&mut AccountMail);
+        let cases: [(&str, Change); 11] = [
+            ("sent label", |m| m.mail.sent = true),
+            ("own address", |m| {
+                m.mail.from_addr = Some("A1@X.example".into())
+            }),
+            ("only copied", |m| {
+                m.mail.to_addrs = "nota1@x.example".into();
+                m.mail.cc_addrs = "a1@x.example".into();
+            }),
+            ("unknown account address", |m| m.account_email = None),
+            ("list mail", |m| m.mail.list_mail = true),
+            ("no-reply", |m| {
+                m.mail.from_addr = Some("No-Reply@shop.example".into())
+            }),
+            ("do-not-reply", |m| {
+                m.mail.from_addr = Some("do_not_reply@shop.example".into())
+            }),
+            ("promotions", |m| m.mail.category = "promotions".into()),
+            ("social", |m| m.mail.category = "social".into()),
+            ("forums", |m| m.mail.category = "forums".into()),
+            ("younger than a day", |m| {
+                m.mail.date_ms = NOW - UNANSWERED_AGE_MS + 1
+            }),
+        ];
+        for (why, change) in cases {
+            let mut m = waiting("m1", "t1");
+            change(&mut m);
+            assert!(unanswered(vec![m]).is_empty(), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_later_sent_message_answers_a_thread_but_an_earlier_one_does_not() {
+        let asked = waiting("m1", "t1");
+        let mut reply = waiting("m2", "t1");
+        reply.mail.sent = true;
+        reply.mail.date_ms += 1;
+        assert!(unanswered(vec![asked.clone(), reply.clone()]).is_empty());
+        // Same instant: counts as answered, whatever the order.
+        reply.mail.date_ms = asked.mail.date_ms;
+        assert!(unanswered(vec![reply.clone(), asked.clone()]).is_empty());
+        reply.mail.date_ms = asked.mail.date_ms - 1;
+        assert_eq!(unanswered(vec![asked.clone(), reply]), ["t1"]);
+        // Another account's sent message in a thread of the same id is unrelated.
+        let mut other = waiting("m3", "t1");
+        other.account_id = "a2".into();
+        other.mail.sent = true;
+        other.mail.date_ms += 1;
+        assert_eq!(unanswered(vec![asked, other]), ["t1"]);
+    }
+
+    #[test]
+    fn unanswered_is_newest_first_and_capped() {
+        let mails = (0..60)
+            .map(|i| {
+                let mut m = waiting(&format!("m{i}"), &format!("t{i}"));
+                m.mail.date_ms += i;
+                m
+            })
+            .collect();
+        let threads = unanswered(mails);
+        assert_eq!(threads.len(), MAX_UNANSWERED);
+        assert_eq!(threads[0], "t59");
+    }
+
     #[test]
     fn history_records_yield_each_changed_message_once() {
         let ids = history_changed_ids(&[
@@ -467,10 +727,11 @@ mod tests {
     }
 
     #[test]
-    fn urls_ask_only_for_metadata_and_unread_inbox() {
-        assert!(list_url(None).contains("q=is%3Aunread+in%3Ainbox"));
+    fn urls_ask_for_recent_inbox_and_sent_mail_in_full() {
+        assert!(list_url(None).contains("q=%7Bin%3Ainbox+in%3Asent%7D+newer_than%3A30d"));
+        assert!(!list_url(None).contains("includeSpamTrash"));
         let u = message_url("abc");
-        assert!(u.contains("format=metadata") && u.contains("metadataHeaders=From"));
+        assert!(u.contains("format=full") && !u.contains("attachments"));
         let h = history_url("123", Some("p"));
         assert!(h.contains("startHistoryId=123") && h.contains("historyTypes=labelAdded"));
         assert_eq!(
