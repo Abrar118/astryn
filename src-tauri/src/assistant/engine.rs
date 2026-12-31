@@ -18,6 +18,7 @@ use crate::modules::ModuleId;
 const ENABLED_KEY: &str = "assistant_enabled";
 const BRIEF_TIMES_KEY: &str = "assistant_brief_times";
 const IDLE_MINUTES_KEY: &str = "assistant_idle_minutes";
+const CALENDAR_WRITE_KEY: &str = "assistant_calendar_write";
 const MAX_BRIEF_TIMES: usize = 4;
 const MIN_IDLE_MINUTES: u32 = 1;
 const MAX_IDLE_MINUTES: u32 = 120;
@@ -46,6 +47,8 @@ pub struct Settings {
     pub enabled: bool,
     pub brief_times: Vec<String>,
     pub idle_minutes: u32,
+    #[serde(default)]
+    pub calendar_write: bool,
 }
 
 impl Default for Settings {
@@ -54,6 +57,7 @@ impl Default for Settings {
             enabled: false,
             brief_times: Vec::new(),
             idle_minutes: 5,
+            calendar_write: false,
         }
     }
 }
@@ -123,10 +127,16 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<Settings, String> {
         .map(|n| n.clamp(MIN_IDLE_MINUTES, MAX_IDLE_MINUTES))
         .unwrap_or(defaults.idle_minutes);
 
+    let calendar_write = db::load_setting(pool, CALENDAR_WRITE_KEY)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .is_some_and(|v| matches!(v.trim(), "true" | "1"));
+
     Ok(Settings {
         enabled,
         brief_times,
         idle_minutes,
+        calendar_write,
     })
 }
 
@@ -139,11 +149,17 @@ pub async fn save_settings(pool: &SqlitePool, settings: &Settings) -> Result<(),
         serde_json::to_string(&brief_times).map_err(|_| "Internal error.".to_string())?;
     let enabled = if settings.enabled { "true" } else { "false" };
     let idle = settings.idle_minutes.to_string();
+    let calendar_write = if settings.calendar_write {
+        "true"
+    } else {
+        "false"
+    };
 
     for (key, value) in [
         (ENABLED_KEY, enabled),
         (BRIEF_TIMES_KEY, brief_json.as_str()),
         (IDLE_MINUTES_KEY, idle.as_str()),
+        (CALENDAR_WRITE_KEY, calendar_write),
     ] {
         db::save_setting(pool, key, value)
             .await
@@ -468,6 +484,7 @@ mod tests {
                 "12:15".to_string(),
             ],
             idle_minutes: 15,
+            calendar_write: true,
         };
         save_settings(&state.pool, &saved).await.unwrap();
         assert_eq!(
@@ -480,6 +497,7 @@ mod tests {
                     "18:30".to_string(),
                 ],
                 idle_minutes: 15,
+                calendar_write: true,
             }
         );
 
@@ -491,11 +509,13 @@ mod tests {
                     enabled: false,
                     brief_times: Vec::new(),
                     idle_minutes: idle,
+                    calendar_write: false,
                 },
             )
             .await
             .unwrap();
             assert_eq!(load_settings(&state.pool).await.unwrap().idle_minutes, idle);
+            assert!(!load_settings(&state.pool).await.unwrap().calendar_write);
         }
 
         for bad in ["24:00", "09:60", "9:00", "09:00:00", "nope", "", "09:00 "] {
@@ -505,6 +525,7 @@ mod tests {
                     enabled: true,
                     brief_times: vec![bad.to_string()],
                     idle_minutes: 5,
+                    calendar_write: false,
                 },
             )
             .await;
@@ -524,6 +545,7 @@ mod tests {
                     "12:00".to_string(),
                 ],
                 idle_minutes: 5,
+                calendar_write: false,
             },
         )
         .await
@@ -536,6 +558,7 @@ mod tests {
                     enabled: true,
                     brief_times: vec!["09:00".to_string()],
                     idle_minutes: bad_idle,
+                    calendar_write: false,
                 },
             )
             .await

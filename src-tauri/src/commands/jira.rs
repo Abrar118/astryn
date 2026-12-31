@@ -41,15 +41,22 @@ impl From<JiraError> for CmdError {
             JiraError::RateLimited(_) => CmdError::RateLimited,
             JiraError::Auth => CmdError::JiraAuth,
             JiraError::Forbidden => CmdError::JiraForbidden,
-            JiraError::Api | JiraError::Malformed => CmdError::JiraApi,
+            JiraError::BadRequest | JiraError::NotFound | JiraError::Api | JiraError::Malformed => {
+                CmdError::JiraApi
+            }
         }
     }
+}
+
+/// Arm the backoff window on a 429 (Retry-After when sent, else 60 s).
+pub(crate) fn arm_rate_limit(retry_after: Option<u64>, rate_limited_until: &AtomicU64) {
+    rate_limited_until.store(now_epoch() + retry_after.unwrap_or(60), Ordering::SeqCst);
 }
 
 /// Arm the backoff window on a 429 (Retry-After when sent, else 60 s), then map the error.
 fn arm(e: JiraError, rate_limited_until: &AtomicU64) -> CmdError {
     if let JiraError::RateLimited(secs) = e {
-        rate_limited_until.store(now_epoch() + secs.unwrap_or(60), Ordering::SeqCst);
+        arm_rate_limit(secs, rate_limited_until);
     }
     CmdError::from(e)
 }
@@ -85,8 +92,16 @@ pub struct JiraStatus {
     pub project_keys: Vec<String>,
 }
 
+/// True when the Jira module is enabled and the account is verified as connected.
+pub(crate) async fn jira_connected(state: &AppState) -> bool {
+    state.module_active(crate::modules::ModuleId::Jira)
+        && get_jira_status_logic(state.jira.credentials.clone(), &state.pool)
+            .await
+            .is_ok_and(|s| s.state == ConnectionState::Connected)
+}
+
 /// Site, email and token, or `JiraNotConfigured`. The token read runs off the executor.
-async fn load_conn(
+pub(crate) async fn load_conn(
     credentials: Arc<dyn JiraCredentialProvider>,
     pool: &SqlitePool,
 ) -> Result<JiraConn, CmdError> {

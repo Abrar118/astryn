@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use crate::modules::ModuleId;
 
 pub const CALENDAR_READONLY: &str = "https://www.googleapis.com/auth/calendar.readonly";
+pub const CALENDAR_EVENTS: &str = "https://www.googleapis.com/auth/calendar.events";
 pub const TASKS: &str = "https://www.googleapis.com/auth/tasks";
 pub const DRIVE_READONLY: &str = "https://www.googleapis.com/auth/drive.readonly";
 
@@ -95,9 +96,9 @@ pub fn enabled_google_modules(enabled: &BTreeSet<ModuleId>) -> Vec<ModuleId> {
         .collect()
 }
 
-/// The identity scopes plus the scopes of `services` only, deduplicated in
-/// canonical table order.
-pub fn scopes_for_modules(services: &BTreeSet<ModuleId>) -> Vec<String> {
+/// The identity scopes plus the scopes of `services` only (and `calendar_extra`
+/// on Calendar when Calendar is included), deduplicated in canonical table order.
+pub fn scopes_for_modules(services: &BTreeSet<ModuleId>, calendar_extra: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = IDENTITY_SCOPES.iter().map(|s| s.to_string()).collect();
     for m in enabled_google_modules(services) {
         for s in module_scopes(m) {
@@ -105,22 +106,37 @@ pub fn scopes_for_modules(services: &BTreeSet<ModuleId>) -> Vec<String> {
                 out.push(s.to_string());
             }
         }
+        if m == ModuleId::GoogleCalendar {
+            for s in calendar_extra {
+                if !out.iter().any(|o| o == s) {
+                    out.push((*s).to_string());
+                }
+            }
+        }
     }
     out
 }
 
 /// Assigned AND enabled Google modules whose scopes `granted` does not fully cover.
+/// `calendar_extra` lists additional scopes required on Calendar accounts.
 pub fn needs_reconnect_for(
     granted: &[String],
     assigned: &[ModuleId],
     enabled: &BTreeSet<ModuleId>,
+    calendar_extra: &[&str],
 ) -> Vec<ModuleId> {
     enabled_google_modules(enabled)
         .into_iter()
         .filter(|m| assigned.contains(m))
         .filter(|m| {
+            let extra = if *m == ModuleId::GoogleCalendar {
+                calendar_extra
+            } else {
+                &[]
+            };
             module_scopes(*m)
                 .iter()
+                .chain(extra.iter())
                 .any(|s| !granted.iter().any(|g| g == s))
         })
         .collect()
@@ -136,15 +152,57 @@ mod tests {
 
     #[test]
     fn scope_union_matches_only_chosen_services_plus_identity() {
-        assert_eq!(scopes_for_modules(&set(&[])), vec!["openid", "email"]);
+        assert_eq!(scopes_for_modules(&set(&[]), &[]), vec!["openid", "email"]);
         let chosen = set(&[ModuleId::Gmail, ModuleId::GoogleDrive, ModuleId::Linear]);
         assert_eq!(
-            scopes_for_modules(&chosen),
+            scopes_for_modules(&chosen, &[]),
             vec!["openid", "email", DRIVE_READONLY, GMAIL_READONLY]
         );
         // Calendar, Chat, Tasks scopes are NOT requested when not chosen.
-        let scopes = scopes_for_modules(&set(&[ModuleId::Gmail]));
+        let scopes = scopes_for_modules(&set(&[ModuleId::Gmail]), &[]);
         assert_eq!(scopes, vec!["openid", "email", GMAIL_READONLY]);
+    }
+
+    #[test]
+    fn calendar_extra_applies_only_to_calendar_when_passed() {
+        let extra = [CALENDAR_EVENTS];
+        // Gmail alone never gets calendar.events even when extra is passed.
+        assert_eq!(
+            scopes_for_modules(&set(&[ModuleId::Gmail]), &extra),
+            vec!["openid", "email", GMAIL_READONLY]
+        );
+        // Calendar without extra only asks for readonly.
+        assert_eq!(
+            scopes_for_modules(&set(&[ModuleId::GoogleCalendar]), &[]),
+            vec!["openid", "email", CALENDAR_READONLY]
+        );
+        // Calendar with extra asks for both readonly and events.
+        assert_eq!(
+            scopes_for_modules(&set(&[ModuleId::GoogleCalendar]), &extra),
+            vec!["openid", "email", CALENDAR_READONLY, CALENDAR_EVENTS]
+        );
+
+        let on = set(&[ModuleId::GoogleCalendar, ModuleId::Gmail]);
+        let ro_only = vec![
+            "openid".to_string(),
+            CALENDAR_READONLY.to_string(),
+            GMAIL_READONLY.to_string(),
+        ];
+        assert!(needs_reconnect_for(&ro_only, &[ModuleId::GoogleCalendar], &on, &[]).is_empty());
+        assert_eq!(
+            needs_reconnect_for(&ro_only, &[ModuleId::GoogleCalendar], &on, &extra),
+            vec![ModuleId::GoogleCalendar]
+        );
+        assert!(needs_reconnect_for(&ro_only, &[ModuleId::Gmail], &on, &extra).is_empty());
+        let with_write = vec![
+            "openid".to_string(),
+            CALENDAR_READONLY.to_string(),
+            CALENDAR_EVENTS.to_string(),
+            GMAIL_READONLY.to_string(),
+        ];
+        assert!(
+            needs_reconnect_for(&with_write, &[ModuleId::GoogleCalendar], &on, &extra).is_empty()
+        );
     }
 
     #[test]
@@ -153,17 +211,18 @@ mod tests {
         let identity_only = vec!["openid".to_string()];
         // Assigned only to Calendar -> Gmail never asks for reconnect on this account.
         assert_eq!(
-            needs_reconnect_for(&identity_only, &[ModuleId::GoogleCalendar], &on),
+            needs_reconnect_for(&identity_only, &[ModuleId::GoogleCalendar], &on, &[]),
             vec![ModuleId::GoogleCalendar]
         );
         let cal = vec!["openid".to_string(), CALENDAR_READONLY.to_string()];
-        assert!(needs_reconnect_for(&cal, &[ModuleId::GoogleCalendar], &on).is_empty());
+        assert!(needs_reconnect_for(&cal, &[ModuleId::GoogleCalendar], &on, &[]).is_empty());
         // Assigned to Calendar & Gmail, but Gmail is disabled -> no reconnect.
         let cal_only_on = set(&[ModuleId::GoogleCalendar]);
         assert!(needs_reconnect_for(
             &cal,
             &[ModuleId::GoogleCalendar, ModuleId::Gmail],
-            &cal_only_on
+            &cal_only_on,
+            &[]
         )
         .is_empty());
     }
@@ -173,12 +232,12 @@ mod tests {
         assert_eq!(module_scopes(ModuleId::GoogleTasks), [TASKS]);
         let on = set(&[ModuleId::GoogleTasks]);
         assert_eq!(
-            needs_reconnect_for(&["openid".to_string()], &[ModuleId::GoogleTasks], &on),
+            needs_reconnect_for(&["openid".to_string()], &[ModuleId::GoogleTasks], &on, &[]),
             vec![ModuleId::GoogleTasks]
         );
         let cal = vec![CALENDAR_READONLY.to_string()];
         assert_eq!(
-            needs_reconnect_for(&cal, &[ModuleId::GoogleTasks], &on),
+            needs_reconnect_for(&cal, &[ModuleId::GoogleTasks], &on, &[]),
             vec![ModuleId::GoogleTasks]
         );
     }

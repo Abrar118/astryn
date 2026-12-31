@@ -44,6 +44,33 @@ pub async fn id_for_key(pool: &SqlitePool, key: &str) -> Result<Option<String>, 
         .await
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedTicket {
+    pub id: String,
+    pub key: String,
+    pub title: String,
+    pub state_name: Option<String>,
+}
+
+/// The synced ticket with this key (any case), with its title and current status.
+pub async fn cached_ticket_for_key(
+    pool: &SqlitePool,
+    key: &str,
+) -> Result<Option<CachedTicket>, sqlx::Error> {
+    let row: Option<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, identifier, title, state_name FROM jira_issues WHERE upper(identifier) = upper(?1)",
+    )
+    .bind(key)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(id, key, title, state_name)| CachedTicket {
+        id,
+        key,
+        title,
+        state_name,
+    }))
+}
+
 /// Drop the cached issues and the sync cursor (kept: credentials, picked projects).
 pub async fn wipe_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;

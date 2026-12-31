@@ -311,7 +311,7 @@ pub(crate) async fn send_with_state(
             && state.assistant.chat_generation.load(Ordering::SeqCst) == chat_generation
     };
     let keep_ref: &(dyn Fn() -> bool + Send + Sync) = &keep_going;
-    let tool_defs = tools::definitions(state);
+    let tool_defs = tools::definitions(state).await;
 
     engine::with_model(state, replace, keep_ref, |router, model| async move {
         if !keep_ref() {
