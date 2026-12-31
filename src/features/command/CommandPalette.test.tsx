@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ScreenSwitch } from "@/lib/commands";
 
 // jsdom doesn't implement scrollIntoView — stub it so palette effects don't throw.
 beforeAll(() => {
@@ -34,7 +35,7 @@ vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn(), useSearchParams
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 const modulesActive = vi.hoisted(() => ({ current: (_id: string): boolean => true }));
 const capsActive = vi.hoisted(() => ({ current: (_cap: string): boolean => true }));
-const screensOff = vi.hoisted(() => ({ current: [] as string[] }));
+const screensOff = vi.hoisted(() => ({ current: [] as ScreenSwitch[] }));
 const assistantEnabled = vi.hoisted(() => ({ current: false }));
 const assistantPanel = vi.hoisted(() => ({
   open: false,
@@ -199,7 +200,13 @@ describe("CommandPalette module gating", () => {
   });
 
   it("omits switched-off screens from Go to", async () => {
-    screensOff.current = ["inbox"];
+    screensOff.current = [
+      { module: "linear", screen: "inbox" },
+      { module: "slack", screen: "inbox" },
+      { module: "teams", screen: "inbox" },
+      { module: "google-chat", screen: "inbox" },
+      { module: "gmail", screen: "inbox" },
+    ];
     await openPalette();
     expect(screen.queryByText("Go to Inbox")).toBeNull();
     expect(screen.queryByText("Go to This Week")).toBeNull();

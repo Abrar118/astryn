@@ -8,7 +8,7 @@ import type { ModuleId } from "@/lib/commands";
 const listModules = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/commands", () => ({ listModules }));
 
-import { CAPABILITY_PROVIDERS, MODULES, SWITCHABLE_SCREENS, VIEW_META, screenListedUnder, tabActive, useModules, viewActive, visibleViews } from "./modules";
+import { CAPABILITY_PROVIDERS, MODULES, SWITCHABLE_SCREENS, VIEW_META, screenListedUnder, screenOnFor, tabActive, useModules, viewActive, visibleViews } from "./modules";
 
 const wrap = () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -54,13 +54,25 @@ describe("view registry", () => {
     expect(tabActive(tab, () => false)).toBe(false);
     expect(tabActive({ id: "t2", view: "calendar" }, (id) => id === "linear")).toBe(true);
   });
-  it("hides switched-off screens but never Calendar, Dashboard or Settings", () => {
+  it("hides switched-off screens per module and never Calendar, Dashboard or Settings", () => {
     const linear = (id: ModuleId) => id === "linear";
-    expect(visibleViews(linear, ["inbox"])).toEqual(["dashboard", "calendar", "list", "settings"]);
-    expect(visibleViews(linear, SWITCHABLE_SCREENS)).toEqual(["dashboard", "calendar", "settings"]);
-    expect(viewActive("inbox", linear, ["inbox"])).toBe(false);
+    const both = (id: ModuleId) => id === "linear" || id === "jira";
+    const linearOff = SWITCHABLE_SCREENS.map((screen) => ({ module: "linear" as const, screen }));
+    expect(visibleViews(linear, [{ module: "linear", screen: "inbox" }])).toEqual(["dashboard", "calendar", "list", "settings"]);
+    expect(visibleViews(linear, linearOff)).toEqual(["dashboard", "calendar", "settings"]);
+    expect(viewActive("inbox", linear, [{ module: "linear", screen: "inbox" }])).toBe(false);
     expect(viewActive("inbox", linear, [])).toBe(true);
-    expect(viewActive("issue", linear, SWITCHABLE_SCREENS)).toBe(true);
+    expect(viewActive("issue", linear, linearOff)).toBe(true);
+
+    expect(screenOnFor("list", "linear", [{ module: "linear", screen: "list" }])).toBe(false);
+    expect(screenOnFor("list", "jira", [{ module: "linear", screen: "list" }])).toBe(true);
+    expect(viewActive("list", both, [{ module: "linear", screen: "list" }])).toBe(true);
+    expect(
+      viewActive("list", both, [
+        { module: "linear", screen: "list" },
+        { module: "jira", screen: "list" },
+      ]),
+    ).toBe(false);
   });
   it("only module-owned screens are switchable", () => {
     for (const s of SWITCHABLE_SCREENS) expect(VIEW_META[s].module).not.toBe("core");
@@ -115,10 +127,13 @@ describe("useModules", () => {
 
   it("applies the screen layer and exposes load failures for a retry", async () => {
     const mod = (id: string) => ({ id, kind: "provider", enabled: true, available: true, missing: [] });
-    listModules.mockResolvedValue({ onboarded: true, modules: [mod("linear")], disabledScreens: ["inbox"] });
+    const off = [{ module: "linear", screen: "inbox" }];
+    listModules.mockResolvedValue({ onboarded: true, modules: [mod("linear")], disabledScreens: off });
     const { result } = renderHook(() => useModules(), { wrapper: wrap() });
     await waitFor(() => expect(result.current.ready).toBe(true));
-    expect(result.current.disabledScreens).toEqual(["inbox"]);
+    expect(result.current.disabledScreens).toEqual(off);
+    expect(result.current.isScreenOn("inbox", "linear")).toBe(false);
+    expect(result.current.isScreenOn("list", "linear")).toBe(true);
     expect(result.current.isViewActive("inbox")).toBe(false);
     expect(result.current.isViewActive("list")).toBe(true);
 

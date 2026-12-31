@@ -29,7 +29,7 @@ import {
   Settings as SettingsIcon,
   SquareCheck,
 } from "lucide-react";
-import { listModules, type Capability, type ModuleId, type ModulesView, type ScreenId } from "@/lib/commands";
+import { listModules, type Capability, type ModuleId, type ModulesView, type ScreenId, type ScreenSwitch } from "@/lib/commands";
 import type { Tab, ViewKind } from "@/lib/paneModel";
 import { trackerOf, type TrackerId } from "@/lib/tracker";
 
@@ -119,21 +119,44 @@ export function placeForView(view: ViewKind): NavPlace | null {
   return NAV_PLACES.find((p) => p.views.includes(view)) ?? null;
 }
 
-export function visibleViews(isActive: IsActive, disabledScreens: readonly ScreenId[] = []): NavView[] {
+/** True unless the `(module, screen)` pair is switched off. */
+export function screenOnFor(
+  screen: ScreenId,
+  module: ModuleId,
+  disabledScreens: readonly ScreenSwitch[] = [],
+): boolean {
+  return !disabledScreens.some((d) => d.module === module && d.screen === screen);
+}
+
+function isSwitchableScreen(view: NavView): view is ScreenId {
+  return (SWITCHABLE_SCREENS as readonly string[]).includes(view);
+}
+
+export function visibleViews(isActive: IsActive, disabledScreens: readonly ScreenSwitch[] = []): NavView[] {
   return NAV_VIEWS.filter((v) => viewActive(v, isActive, disabledScreens));
 }
 
 /**
- * A view is shown when its owner is active and its screen is not switched off.
+ * A view is shown when its owner is active; a switchable screen stays shown
+ * while any active module that owns it has it switched on.
  * Issue views need a tracker; use `tabActive` when the tab (and so its task) is known.
  */
-export function viewActive(view: ViewKind, isActive: IsActive, disabledScreens: readonly ScreenId[] = []): boolean {
+export function viewActive(
+  view: ViewKind,
+  isActive: IsActive,
+  disabledScreens: readonly ScreenSwitch[] = [],
+): boolean {
   if (view === "issue") return ownerActive(TRACKER, isActive);
-  return ownerActive(VIEW_META[view].module, isActive) && !(disabledScreens as readonly string[]).includes(view);
+  if (isSwitchableScreen(view)) {
+    return MODULE_IDS.some(
+      (id) => isActive(id) && screenListedUnder(view, id) && screenOnFor(view, id, disabledScreens),
+    );
+  }
+  return ownerActive(VIEW_META[view].module, isActive);
 }
 
 /** A task tab stays open only while the tracker that owns its task is on. */
-export function tabActive(tab: Tab, isActive: IsActive, disabledScreens: readonly ScreenId[] = []): boolean {
+export function tabActive(tab: Tab, isActive: IsActive, disabledScreens: readonly ScreenSwitch[] = []): boolean {
   if (tab.view === "issue" && tab.issueId) return isActive(trackerOf(tab.issueId));
   return viewActive(tab.view, isActive, disabledScreens);
 }
@@ -219,14 +242,15 @@ export function previewMissing(id: ModuleId, selected: Set<ModuleId>): Capabilit
 
 export const MODULES_KEY = ["modules"] as const;
 
-const NO_SCREENS_OFF: ScreenId[] = [];
+const NO_SCREENS_OFF: ScreenSwitch[] = [];
 
 export function useModules(): {
   data?: ModulesView;
   isActive: IsActive;
   hasCapability: (cap: Capability) => boolean;
-  disabledScreens: ScreenId[];
+  disabledScreens: ScreenSwitch[];
   isViewActive: (view: ViewKind) => boolean;
+  isScreenOn: (screen: ScreenId, module: ModuleId) => boolean;
   ready: boolean;
   isError: boolean;
   refetch: () => Promise<unknown>;
@@ -238,7 +262,8 @@ export function useModules(): {
     !!data?.modules.some((m) => m.enabled && m.available && MODULES[m.id].provides.includes(cap));
   const disabledScreens = data?.disabledScreens ?? NO_SCREENS_OFF;
   const isViewActive = (view: ViewKind) => viewActive(view, isActive, disabledScreens);
-  return { data, isActive, hasCapability, disabledScreens, isViewActive, ready: !!data, isError, refetch };
+  const isScreenOn = (screen: ScreenId, module: ModuleId) => isActive(module) && screenOnFor(screen, module, disabledScreens);
+  return { data, isActive, hasCapability, disabledScreens, isViewActive, isScreenOn, ready: !!data, isError, refetch };
 }
 
 const CAPABILITY_NOUN: Record<Capability, string> = {

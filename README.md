@@ -177,7 +177,7 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 - **Command palette** (`⌘/Ctrl + K`) for issue search, creation, go-to navigation across every view, resync actions, and opening a selected issue directly in the right split.
 - **Keyboard shortcuts**: `⌘/Ctrl + T` new tab, `⌘/Ctrl + W` close tab, `⌘/Ctrl + [` back, `⌘/Ctrl + R` resync, `⌘/Ctrl + Shift + R` full resync, and `C` to create an issue.
 - **Appearance controls** — four finishes (Graphite and Charcoal dark, Paper and Stone light), plus independent app zoom, icon scale, and editor text scale.
-- **Modules and screen switches** — turn any integration or feature on or off in Settings → Modules, or switch off Issues, Dependencies, and Inbox one by one. Disabling keeps tokens and cache; "Remove module data" deletes them.
+- **Modules and screen switches** — turn any integration or feature on or off in Settings → Modules, or switch off Tickets and Inbox per integration (a screen disappears only when every active integration that owns it has it off). Disabling keeps tokens and cache; "Remove module data" deletes them.
 
 ### Foundation
 

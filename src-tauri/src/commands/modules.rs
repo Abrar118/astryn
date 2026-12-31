@@ -12,7 +12,7 @@ use super::bitbucket::{BITBUCKET_EMAIL_ACCOUNT, BITBUCKET_TOKEN_ACCOUNT};
 use super::reports::{LLM_BASE_URL_KEY, LLM_MODEL_KEY, LLM_PROVIDER_KEY};
 use super::{AppState, CmdError, GITHUB_TOKEN_ACCOUNT, LINEAR_KEY_ACCOUNT, LLM_API_KEY_ACCOUNT};
 use crate::db;
-use crate::modules::screens::{self, ScreenId};
+use crate::modules::screens::{self, ScreenId, ScreenSwitch};
 use crate::modules::{self, Capability, ModuleId, ModuleKind, ModuleState};
 use crate::secrets::{SecretError, SecretStore};
 
@@ -39,7 +39,7 @@ pub struct ModulesView {
     pub onboarded: bool,
     pub modules: Vec<ModuleInfo>,
     /// Filled from `AppState::screens` by `modules_view`.
-    pub disabled_screens: Vec<ScreenId>,
+    pub disabled_screens: Vec<ScreenSwitch>,
 }
 
 pub fn list_modules_logic(state: &ModuleState) -> ModulesView {
@@ -74,10 +74,14 @@ fn modules_view(state: &AppState) -> Result<ModulesView, CmdError> {
     Ok(view)
 }
 
-/// Ok unless `id` is switched off. Reuses the module error: the frontend
+/// Ok unless `(module, screen)` is switched off. Reuses the module error: the frontend
 /// already treats it as a silent cancellation.
-pub fn require_screen_in(disabled: &BTreeSet<ScreenId>, id: ScreenId) -> Result<(), CmdError> {
-    if disabled.contains(&id) {
+pub fn require_screen_in(
+    disabled: &BTreeSet<ScreenSwitch>,
+    module: ModuleId,
+    screen: ScreenId,
+) -> Result<(), CmdError> {
+    if disabled.contains(&ScreenSwitch { module, screen }) {
         Err(CmdError::ModuleDisabled)
     } else {
         Ok(())
@@ -85,19 +89,23 @@ pub fn require_screen_in(disabled: &BTreeSet<ScreenId>, id: ScreenId) -> Result<
 }
 
 impl AppState {
-    pub fn require_screen(&self, id: ScreenId) -> Result<(), CmdError> {
-        require_screen_in(&self.screens.read().unwrap_or_else(|e| e.into_inner()), id)
+    pub fn require_screen(&self, module: ModuleId, screen: ScreenId) -> Result<(), CmdError> {
+        require_screen_in(
+            &self.screens.read().unwrap_or_else(|e| e.into_inner()),
+            module,
+            screen,
+        )
     }
 }
 
 /// Persist the new disabled-screen set, then swap it in.
 pub async fn set_disabled_screens_logic(
     pool: &SqlitePool,
-    current: &RwLock<BTreeSet<ScreenId>>,
-    ids: Vec<ScreenId>,
+    current: &RwLock<BTreeSet<ScreenSwitch>>,
+    switches: Vec<ScreenSwitch>,
 ) -> Result<(), CmdError> {
     let _w = MODULES_WRITE.lock().await;
-    let next = ids.into_iter().collect::<BTreeSet<_>>();
+    let next = switches.into_iter().collect::<BTreeSet<_>>();
     screens::save_disabled(pool, &next)
         .await
         .map_err(|_| CmdError::Internal)?;
@@ -331,7 +339,7 @@ pub async fn list_modules(state: State<'_, AppState>) -> Result<ModulesView, Cmd
 #[tauri::command]
 pub async fn set_disabled_screens(
     state: State<'_, AppState>,
-    screens: Vec<ScreenId>,
+    screens: Vec<ScreenSwitch>,
 ) -> Result<ModulesView, CmdError> {
     set_disabled_screens_logic(&state.pool, &state.screens, screens).await?;
     modules_view(&state)
@@ -499,32 +507,52 @@ mod tests {
     async fn set_disabled_screens_persists_and_swaps() {
         let (_d, pool) = pool().await;
         let lock = RwLock::new(BTreeSet::new());
-        set_disabled_screens_logic(&pool, &lock, vec![ScreenId::Inbox, ScreenId::Inbox])
+        let sw = ScreenSwitch {
+            module: ModuleId::Linear,
+            screen: ScreenId::Inbox,
+        };
+        set_disabled_screens_logic(&pool, &lock, vec![sw, sw])
             .await
             .unwrap();
-        let expected = BTreeSet::from([ScreenId::Inbox]);
+        let expected = BTreeSet::from([sw]);
         assert_eq!(*lock.read().unwrap(), expected);
         assert_eq!(screens::load_disabled(&pool).await.unwrap(), expected);
     }
 
     #[test]
-    fn require_screen_rejects_only_disabled_screens() {
-        let off = BTreeSet::from([ScreenId::Inbox]);
+    fn require_screen_rejects_only_disabled_pair() {
+        let off = BTreeSet::from([ScreenSwitch {
+            module: ModuleId::Linear,
+            screen: ScreenId::Inbox,
+        }]);
         assert!(matches!(
-            require_screen_in(&off, ScreenId::Inbox),
+            require_screen_in(&off, ModuleId::Linear, ScreenId::Inbox),
             Err(CmdError::ModuleDisabled)
         ));
-        assert!(require_screen_in(&off, ScreenId::Issues).is_ok());
+        assert!(require_screen_in(&off, ModuleId::Slack, ScreenId::Inbox).is_ok());
+        assert!(require_screen_in(&off, ModuleId::Linear, ScreenId::Issues).is_ok());
     }
 
     #[test]
-    fn view_serializes_disabled_screens_as_view_ids() {
+    fn view_serializes_disabled_screens_as_pairs() {
         let mut view = list_modules_logic(&state(&[]));
-        view.disabled_screens = vec![ScreenId::Issues, ScreenId::Inbox];
+        view.disabled_screens = vec![
+            ScreenSwitch {
+                module: ModuleId::Linear,
+                screen: ScreenId::Issues,
+            },
+            ScreenSwitch {
+                module: ModuleId::Slack,
+                screen: ScreenId::Inbox,
+            },
+        ];
         let json = serde_json::to_value(&view).unwrap();
         assert_eq!(
             json["disabledScreens"],
-            serde_json::json!(["list", "inbox"])
+            serde_json::json!([
+                { "module": "linear", "screen": "list" },
+                { "module": "slack", "screen": "inbox" }
+            ])
         );
     }
 

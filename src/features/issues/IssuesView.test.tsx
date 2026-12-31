@@ -8,6 +8,7 @@ const updateTask = vi.hoisted(() => vi.fn());
 const dnd = vi.hoisted(() => ({ onDragEnd: undefined as undefined | ((e: unknown) => void), disabled: {} as Record<string, boolean> }));
 const state = vi.hoisted(() => ({
   trackers: ["linear", "local-tasks"] as string[],
+  screensOff: [] as { module: string; screen: string }[],
   tasks: [] as unknown[],
   statuses: [] as unknown[],
   tree: undefined as unknown,
@@ -36,6 +37,15 @@ vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams
 vi.mock("@/lib/queries", () => ({ useConnectionStatus: () => ({ data: { state: "connected" } }) }));
 vi.mock("@/lib/tabs", () => ({ useWorkspace: () => ({ setActiveView: vi.fn() }) }));
 vi.mock("./IssueContextMenu", () => ({ useIssueMenu: () => ({ openMenu: vi.fn() }) }));
+vi.mock("@/lib/modules", async (orig) => ({
+  ...(await orig<typeof import("@/lib/modules")>()),
+  useModules: () => ({
+    isActive: (id: string) => state.trackers.includes(id),
+    disabledScreens: state.screensOff,
+    isScreenOn: (screen: string, id: string) =>
+      state.trackers.includes(id) && !state.screensOff.some((d) => d.module === id && d.screen === screen),
+  }),
+}));
 vi.mock("@/lib/taskQueries", () => ({
   useActiveTrackers: () => state.trackers,
   useTasks: () => ({ data: state.tasks }),
@@ -84,6 +94,7 @@ const localTask = task("lt_1", {
 beforeEach(() => {
   localStorage.clear();
   state.trackers = ["linear", "local-tasks"];
+  state.screensOff = [];
   state.tasks = [linearTask, localTask];
   state.teams = [];
   state.statuses = [
@@ -197,6 +208,28 @@ describe("IssuesView sources", () => {
     state.trackers = ["linear"];
     render(<IssuesView />);
     expect(screen.getByText("Linear issue")).toBeTruthy();
+  });
+
+  it("hides only a tracker whose Tickets switch is off and falls back from saved source and filters", () => {
+    localStorage.setItem(
+      "astryn.issues-view",
+      JSON.stringify({ source: "local-tasks", filters: { teamId: "lt_list" } }),
+    );
+    state.trackers = ["linear", "local-tasks"];
+    state.screensOff = [{ module: "local-tasks", screen: "list" }];
+    state.teams = [
+      { id: "team1", key: "LIN" },
+      { id: "lt_list", key: "TASK" },
+    ];
+    render(<IssuesView />);
+    expect(screen.getByText("Linear issue")).toBeTruthy();
+    expect(screen.queryByText("Local task")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Spaces and lists" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /All sources/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+    const teamSelect = screen.getByRole("combobox", { name: "Team" });
+    expect(within(teamSelect).getByRole("option", { name: "LIN" })).toBeTruthy();
+    expect(within(teamSelect).queryByRole("option", { name: "TASK" })).toBeNull();
   });
 
   it("scopes local tasks by the sidebar list", () => {

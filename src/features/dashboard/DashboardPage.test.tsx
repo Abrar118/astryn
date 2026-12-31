@@ -9,6 +9,7 @@ import type {
   IssueListItem,
   Notification,
   RankedItem,
+  ScreenSwitch,
   SlackCatchup,
 } from "@/lib/commands";
 
@@ -21,7 +22,7 @@ const runAssistantBriefMock = vi.hoisted(() => vi.fn());
 const listAttentionMock = vi.hoisted(() => vi.fn());
 const askAssistant = vi.hoisted(() => vi.fn());
 const moduleOn = vi.hoisted(() => ({ current: (_id: string): boolean => true }));
-const screensOff = vi.hoisted(() => ({ current: [] as string[] }));
+const screensOff = vi.hoisted(() => ({ current: [] as ScreenSwitch[] }));
 
 const assistantState = vi.hoisted(() => ({
   status: {
@@ -406,7 +407,7 @@ describe("DashboardPage module gating", () => {
   });
 
   it("drops the Inbox readout and items while the Inbox screen is off", () => {
-    screensOff.current = ["inbox"];
+    screensOff.current = [{ module: "linear", screen: "inbox" }];
     render(<DashboardPage />);
     expect(readout("Inbox")).toBeNull();
     expect(readout("Mentions")).toBeTruthy();
@@ -420,7 +421,7 @@ describe("DashboardPage module gating", () => {
     const { unmount } = render(<DashboardPage />);
     expect(labels()).toEqual(["Reviews", "Inbox", "Mentions"]);
     unmount();
-    screensOff.current = ["inbox"];
+    screensOff.current = [{ module: "linear", screen: "inbox" }];
     moduleOn.current = (id) => id !== "slack";
     render(<DashboardPage />);
     expect(labels()).toEqual(["Reviews"]);
@@ -431,7 +432,12 @@ describe("DashboardPage module gating", () => {
     fireEvent.click(readout("Overdue")!);
     expect(setActiveView).toHaveBeenLastCalledWith("list");
     unmount();
-    screensOff.current = ["list"];
+    screensOff.current = [
+      { module: "linear", screen: "list" },
+      { module: "local-tasks", screen: "list" },
+      { module: "jira", screen: "list" },
+      { module: "google-tasks", screen: "list" },
+    ];
     render(<DashboardPage />);
     fireEvent.click(readout("Overdue")!);
     expect(setActiveView).toHaveBeenLastCalledWith("calendar");

@@ -3,12 +3,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 
-const active = vi.hoisted(() => ({ ids: ["linear", "slack", "teams"] as string[] }));
+const active = vi.hoisted(() => ({
+  ids: ["linear", "slack", "teams"] as string[],
+  off: [] as { module: string; screen: string }[],
+}));
 const teamsLoaded = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/modules", async (orig) => ({
   ...(await orig<typeof import("@/lib/modules")>()),
-  useModules: () => ({ isActive: (id: string) => active.ids.includes(id) }),
+  useModules: () => ({
+    isActive: (id: string) => active.ids.includes(id),
+    isScreenOn: (screen: string, id: string) =>
+      active.ids.includes(id) && !active.off.some((d) => d.module === id && d.screen === screen),
+  }),
 }));
 vi.mock("./InboxView", () => ({
   InboxView: ({ sourceTabs }: { sourceTabs?: ReactNode }) => <div>{sourceTabs}<p>linear page</p></div>,
@@ -27,6 +34,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   active.ids = ["linear", "slack", "teams"];
+  active.off = [];
 });
 
 describe("InboxPage", () => {
@@ -81,5 +89,14 @@ describe("InboxPage", () => {
     expect(await screen.findByText("linear page")).toBeTruthy();
     expect(screen.queryByRole("tab", { name: "Teams" })).toBeNull();
     expect(teamsLoaded).not.toHaveBeenCalled();
+  });
+
+  it("hides only the source whose Inbox switch is off", async () => {
+    active.ids = ["linear", "slack", "teams"];
+    active.off = [{ module: "slack", screen: "inbox" }];
+    render(<InboxPage />);
+    expect(await screen.findByText("linear page")).toBeTruthy();
+    expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label"))).toEqual(["Linear", "Teams"]);
+    expect(screen.queryByRole("tab", { name: "Slack" })).toBeNull();
   });
 });

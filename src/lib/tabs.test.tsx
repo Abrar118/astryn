@@ -2,8 +2,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
+import type { ScreenSwitch } from "./commands";
 
-const mods = vi.hoisted(() => ({ ids: new Set<string>(["linear"]), screensOff: [] as string[], data: {} }));
+const mods = vi.hoisted(() => ({ ids: new Set<string>(["linear"]), screensOff: [] as ScreenSwitch[], data: {} }));
 vi.mock("./modules", async (orig) => ({
   ...(await orig<typeof import("./modules")>()),
   useModules: () => ({
@@ -41,7 +42,7 @@ describe("workspace openers", () => {
   });
 
   it("cannot open a switched-off screen", () => {
-    mods.screensOff = ["inbox"];
+    mods.screensOff = [{ module: "linear", screen: "inbox" }];
     const { result } = renderHook(() => useWorkspace(), { wrapper });
     act(() => result.current.setActiveView("list"));
     act(() => result.current.setActiveView("inbox"));
@@ -63,7 +64,7 @@ describe("workspace openers", () => {
     const { result, rerender } = renderHook(() => useWorkspace(), { wrapper });
     act(() => result.current.addTab("inbox"));
     expect(result.current.tabs.some((t) => t.view === "inbox")).toBe(true);
-    mods.screensOff = ["inbox"];
+    mods.screensOff = [{ module: "linear", screen: "inbox" }];
     mods.data = {};
     rerender();
     expect(result.current.tabs.some((t) => t.view === "inbox")).toBe(false);

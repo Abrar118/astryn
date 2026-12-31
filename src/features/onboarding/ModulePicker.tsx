@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { gooeyToast } from "goey-toast";
 import { IndicatorLamp } from "@/components/IndicatorLamp";
-import { setDisabledScreens, setEnabledModules, type ModuleId, type ScreenId } from "@/lib/commands";
+import { setDisabledScreens, setEnabledModules, type ModuleId, type ScreenId, type ScreenSwitch } from "@/lib/commands";
 import {
   CAPABILITY_PROVIDERS,
   MODULES_KEY,
@@ -10,9 +10,9 @@ import {
   MODULE_IDS,
   SWITCHABLE_SCREENS,
   VIEW_META,
-  ownerActive,
   previewMissing,
   screenListedUnder,
+  screenOnFor,
 } from "@/lib/modules";
 import { Button } from "@/components/ui/button";
 
@@ -24,7 +24,7 @@ const GROUPS: { title: string; ids: ModuleId[] }[] = [
 export function ModulePicker() {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Set<ModuleId>>(new Set());
-  const [screensOff, setScreensOff] = useState<Set<ScreenId>>(new Set());
+  const [screensOff, setScreensOff] = useState<ScreenSwitch[]>([]);
   const [busy, setBusy] = useState(false);
   const first = useRef<HTMLInputElement>(null);
 
@@ -36,22 +36,20 @@ export function ModulePicker() {
       if (!n.delete(id)) n.add(id);
       return n;
     });
-  const toggleScreen = (id: ScreenId) =>
-    setScreensOff((s) => {
-      const n = new Set(s);
-      if (!n.delete(id)) n.add(id);
-      return n;
-    });
+  const toggleScreen = (module: ModuleId, screen: ScreenId) =>
+    setScreensOff((list) =>
+      list.some((d) => d.module === module && d.screen === screen)
+        ? list.filter((d) => !(d.module === module && d.screen === screen))
+        : [...list, { module, screen }],
+    );
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     try {
       // Screens first: saving the modules marks the app onboarded and closes the picker.
-      // Only screens of chosen modules: a choice made under a module that was then unticked is dropped.
-      await setDisabledScreens(
-        SWITCHABLE_SCREENS.filter((s) => screensOff.has(s) && ownerActive(VIEW_META[s].module, (m) => selected.has(m))),
-      );
+      // Only pairs of chosen modules: a choice made under a module that was then unticked is dropped.
+      await setDisabledScreens(screensOff.filter((d) => selected.has(d.module)));
       const view = await setEnabledModules(MODULE_IDS.filter((i) => selected.has(i)));
       qc.setQueryData(MODULES_KEY, view);
       await qc.invalidateQueries({ queryKey: MODULES_KEY });
@@ -120,8 +118,9 @@ export function ModulePicker() {
                                   <input
                                     type="checkbox"
                                     className="g5-switch"
-                                    checked={!screensOff.has(s)}
-                                    onChange={() => toggleScreen(s)}
+                                    aria-label={`${label} for ${name}`}
+                                    checked={screenOnFor(s, id, screensOff)}
+                                    onChange={() => toggleScreen(id, s)}
                                   />
                                 </label>
                               </li>

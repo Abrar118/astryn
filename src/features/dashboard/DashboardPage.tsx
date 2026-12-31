@@ -30,7 +30,7 @@ import { PIPELINE, prHealth } from "@/features/prs/prBadges";
 import { requestPr } from "@/features/prs/requestedPr";
 import { useWorkspace, type ViewKind } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
-import { trackerModulesActive, viewActive, useModules } from "@/lib/modules";
+import { screenOnFor, trackerModulesActive, viewActive, useModules } from "@/lib/modules";
 import { cn } from "@/lib/utils";
 import { setInboxSource } from "@/features/inbox/inboxSource";
 import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
@@ -861,7 +861,7 @@ export function DashboardPage() {
   };
   const docsOn = isActive("docs");
   const shown = (view: ViewKind) => viewActive(view, isActive, disabledScreens);
-  const inboxOn = shown("inbox");
+  const inboxOn = linearOn && screenOnFor("inbox", "linear", disabledScreens);
   // Links to switchable screens open the first one still shown; Calendar stays on with Linear.
   const weekView = shown("list") ? "list" : "calendar";
   const issuesView = shown("list") ? "list" : "calendar";

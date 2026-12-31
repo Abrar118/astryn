@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Plus, SquareSplitHorizontal } from "lucide-react";
-import type { ScreenId } from "@/lib/commands";
+import type { ScreenSwitch } from "@/lib/commands";
 import {
   VIEW_META,
   placeForView,
@@ -22,7 +22,7 @@ export function paneGroupTabId(paneId: string, view: NavView): string {
 export function paneGroupViews(
   activeView: ViewKind,
   isActive: IsActive,
-  disabledScreens: readonly ScreenId[] = [],
+  disabledScreens: readonly ScreenSwitch[] = [],
 ): { place: NavPlace; views: NavView[] } | null {
   const place = placeForView(activeView);
   if (!place) return null;
