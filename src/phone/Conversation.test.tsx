@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Conversation } from "./Conversation";
 import type { ChannelView, MessageRow } from "./api";
@@ -309,6 +309,79 @@ describe("Conversation", () => {
     textarea.dispatchEvent(enterEvent);
     expect(enterEvent.defaultPrevented).toBe(false);
     expect(screen.getByRole("button", { name: "Send" })).toHaveClass("on");
+  });
+
+  it("in wide mode Enter sends, Shift+Enter adds a line, and IME composition is ignored", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true }))
+      .mockResolvedValueOnce(jsonResponse(202, { ok: true }));
+    const onMessageSent = vi.fn();
+
+    render(
+      <Conversation
+        channel={WORK_CHANNEL}
+        channels={[MAIN_CHANNEL, WORK_CHANNEL]}
+        messages={[]}
+        loading={false}
+        loadError={null}
+        draft="Hello wide"
+        streaming={null}
+        wide
+        onDraftChange={vi.fn()}
+        onBack={vi.fn()}
+        onOpenChannel={vi.fn()}
+        onChannelUpdated={vi.fn()}
+        onChannelDeleted={vi.fn()}
+        onChannelRead={vi.fn()}
+        onMessageSent={onMessageSent}
+        onStopRequested={vi.fn()}
+        onSignedOut={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Back to channels" })).not.toBeInTheDocument();
+    const textarea = screen.getByLabelText("Message in Work");
+
+    const shiftEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      textarea.dispatchEvent(shiftEnter);
+    });
+    expect(shiftEnter.defaultPrevented).toBe(false);
+    expect(onMessageSent).not.toHaveBeenCalled();
+
+    const composing = new KeyboardEvent("keydown", {
+      key: "Enter",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      textarea.dispatchEvent(composing);
+    });
+    expect(composing.defaultPrevented).toBe(false);
+    expect(onMessageSent).not.toHaveBeenCalled();
+
+    const imeKeyCode = fireEvent.keyDown(textarea, { key: "Enter", keyCode: 229 });
+    expect(imeKeyCode).toBe(true);
+    expect(onMessageSent).not.toHaveBeenCalled();
+
+    const sendEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      textarea.dispatchEvent(sendEnter);
+    });
+    expect(sendEnter.defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(onMessageSent).toHaveBeenCalledWith(2, "Hello wide");
+    });
   });
 
   it("does not re-render MessageList while streaming or typing", () => {

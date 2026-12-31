@@ -1,23 +1,23 @@
 import { useState, type FormEvent } from "react";
 import { Failed, Unreachable, pairPhone } from "./api";
+import {
+  detectBrowser,
+  detectDevice,
+  deviceLabel,
+  isStandalone,
+  suggestedDeviceName,
+  type BrowserKind,
+  type DeviceKind,
+} from "./device";
 import { Icon, StatusMark } from "./ui";
 
-export function isStandalone(win: Window = window): boolean {
-  const nav = win.navigator as Navigator & { standalone?: boolean };
-  if (nav.standalone === true) {
-    return true;
-  }
-  if (typeof win.matchMedia === "function") {
-    return win.matchMedia("(display-mode: standalone)").matches;
-  }
-  return false;
-}
+export { isStandalone };
 
 export interface PairProps {
   onPaired: () => void;
 }
 
-function pairErrorMessage(err: unknown): string {
+function pairErrorMessage(err: unknown, thisDevice: string): string {
   if (err instanceof Unreachable) {
     return "Your PC is off, asleep or not on Tailscale. Check both devices and try again.";
   }
@@ -30,13 +30,31 @@ function pairErrorMessage(err: unknown): string {
   if (err instanceof Error && err.message) {
     return err.message;
   }
-  return "Could not pair this iPhone. Try again.";
+  return `Could not pair ${thisDevice}. Try again.`;
+}
+
+function installHintText(device: DeviceKind, browser: BrowserKind): string | null {
+  if (device === "mac" && browser === "safari") {
+    return "Optional: to keep Astryn in your Dock, choose File, then Add to Dock.";
+  }
+  if (browser === "chromium") {
+    return "Optional: to install Astryn, click “Install Astryn” in the address bar.";
+  }
+  return null;
 }
 
 export function Pair({ onPaired }: PairProps) {
-  const [bypassHint, setBypassHint] = useState(() => isStandalone());
+  const device = detectDevice();
+  const isIphone = device === "iphone";
+  const browser = detectBrowser();
+  const standalone = isStandalone();
+  const thisDevice = deviceLabel(device);
+  const suggestedName = suggestedDeviceName(device);
+  const installHint = !isIphone && !standalone ? installHintText(device, browser) : null;
+
+  const [bypassHint, setBypassHint] = useState(() => !isIphone || standalone);
   const [code, setCode] = useState("");
-  const [name, setName] = useState("iPhone");
+  const [name, setName] = useState(() => suggestedName);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -94,7 +112,7 @@ export function Pair({ onPaired }: PairProps) {
       await pairPhone(code, name.trim());
       onPaired();
     } catch (err) {
-      setError(pairErrorMessage(err));
+      setError(pairErrorMessage(err, thisDevice));
     } finally {
       setBusy(false);
     }
@@ -102,10 +120,11 @@ export function Pair({ onPaired }: PairProps) {
 
   return (
     <form className="state" onSubmit={handleSubmit} noValidate>
-      <h2>Pair this iPhone</h2>
+      <h2>Pair {thisDevice}</h2>
       <p className="lead">
-        Open Astryn on your PC and choose to pair a phone. Type the 8-digit code it shows. Both
-        devices need Tailscale on.
+        {isIphone
+          ? "Open Astryn on your PC and choose to pair a phone. Type the 8-digit code it shows. Both devices need Tailscale on."
+          : "Open Astryn on your PC and choose to pair a phone or computer. Type the 8-digit code it shows. Both devices need Tailscale on."}
       </p>
       <div className="code-wrap">
         <label className="form-label" htmlFor="pair-code">
@@ -149,14 +168,15 @@ export function Pair({ onPaired }: PairProps) {
           type="text"
           maxLength={64}
           autoComplete="off"
-          placeholder="For example, My iPhone"
+          placeholder={`For example, My ${suggestedName}`}
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
+        {installHint ? <p className="form-help">{installHint}</p> : null}
       </div>
       <div className="foot">
         <button type="submit" className="btn primary block" disabled={code.length !== 8 || busy}>
-          {busy ? "Pairing…" : "Pair this iPhone"}
+          {busy ? "Pairing…" : `Pair ${thisDevice}`}
         </button>
       </div>
     </form>

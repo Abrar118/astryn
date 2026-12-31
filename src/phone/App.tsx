@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Approvals } from "./Approvals";
-import { Channels } from "./Channels";
+import { Channels, MAIN_CHANNEL_ID, orderChannels } from "./Channels";
 import { Conversation, type ActiveStream } from "./Conversation";
+import {
+  WIDE_QUERY,
+  detectDevice,
+  deviceLabel,
+  isStandalone,
+  matchesMedia,
+  useRightCollapsible,
+  useWide,
+} from "./device";
 import { More } from "./More";
 import { Pair } from "./Pair";
 import { Today } from "./Today";
@@ -26,7 +35,7 @@ import {
 } from "./api";
 import { connectPhoneEvents } from "./events";
 import { useKeyboardInset } from "./keyboard";
-import { StatusMark, TabBar, type TabId } from "./ui";
+import { Icon, StatusMark, TabBar, type TabId } from "./ui";
 
 const VALID_TABS: readonly TabId[] = ["today", "chat", "approvals", "more"];
 const MAX_CACHED_CHANNELS = 10;
@@ -96,6 +105,12 @@ interface SentQuestion {
 
 export function App() {
   useKeyboardInset();
+  const wide = useWide();
+  const rightCollapsible = useRightCollapsible();
+  const [rightOpen, setRightOpen] = useState(false);
+  const [focusApprovalsPending, setFocusApprovalsPending] = useState(
+    () => parseInitialTab() === "approvals" && matchesMedia(WIDE_QUERY),
+  );
   const [screen, setScreen] = useState<ScreenState>({ kind: "loading" });
   const [tab, setTab] = useState<TabId>(() => parseInitialTab());
   const [openChannelId, setOpenChannelId] = useState<number | null>(null);
@@ -118,6 +133,12 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [updateAvailable, setUpdateAvailable] = useState(false);
 
+  const wideRef = useRef(wide);
+  wideRef.current = wide;
+  const prevWideRef = useRef(wide);
+  const channelsRef = useRef<ChannelView[]>(channels);
+  channelsRef.current = channels;
+  const approvalsRegionRef = useRef<HTMLElement>(null);
   const tabRef = useRef<TabId>(tab);
   tabRef.current = tab;
   const openChannelIdRef = useRef<number | null>(openChannelId);
@@ -382,9 +403,12 @@ export function App() {
           messagesRef.current = next;
           setMessages(next);
         }
+        const channelVisible = wideRef.current
+          ? tabRef.current !== "more"
+          : tabRef.current === "chat";
         if (
           markReadIfVisible &&
-          tabRef.current === "chat" &&
+          channelVisible &&
           document.visibilityState === "visible"
         ) {
           void markChannelRead(channelId)
@@ -476,7 +500,10 @@ export function App() {
       );
       void refreshOpenChat(openChannelIdRef.current, true);
     }
-    if (tabRef.current === "today") {
+    if (wideRef.current) {
+      void refreshBriefAndAttention();
+      void refreshReminders();
+    } else if (tabRef.current === "today") {
       void refreshBriefAndAttention();
     } else if (tabRef.current === "more") {
       void refreshReminders();
@@ -745,8 +772,6 @@ export function App() {
       }
       dropStreamBuffer(channelId);
       chatCacheRef.current.delete(channelId);
-      openChannelIdRef.current = null;
-      messagesRef.current = [];
       setChannels((prev) => prev.filter((c) => c.id !== channelId));
       setDrafts((prev) => {
         if (!(channelId in prev)) {
@@ -757,11 +782,137 @@ export function App() {
         return next;
       });
       setStreaming((prev) => (prev && prev.channelId === channelId ? null : prev));
-      setOpenChannelId(null);
-      setMessages([]);
+      if (wideRef.current) {
+        handleOpenChannel(MAIN_CHANNEL_ID);
+      } else {
+        openChannelIdRef.current = null;
+        messagesRef.current = [];
+        setOpenChannelId(null);
+        setMessages([]);
+      }
     },
-    [dropStreamBuffer],
+    [dropStreamBuffer, handleOpenChannel],
   );
+
+  const handleOpenMore = useCallback(() => {
+    flushStreamBuffer();
+    setTab("more");
+    void refreshReminders();
+  }, [flushStreamBuffer, refreshReminders]);
+
+  const handleBackToChat = useCallback(() => {
+    const nextId = openChannelIdRef.current ?? MAIN_CHANNEL_ID;
+    handleOpenChannel(nextId);
+  }, [handleOpenChannel]);
+
+  useEffect(() => {
+    const enteringWide = !prevWideRef.current && wide;
+    prevWideRef.current = wide;
+    if (!isReady || !wide) {
+      return;
+    }
+    if (!rightCollapsible) {
+      setRightOpen(false);
+    }
+    if (openChannelIdRef.current === null) {
+      const nextChannelId = MAIN_CHANNEL_ID;
+      openChannelIdRef.current = nextChannelId;
+      setOpenChannelId(nextChannelId);
+      const cached = chatCacheRef.current.get(nextChannelId);
+      if (cached) {
+        setChannelCache(chatCacheRef.current, nextChannelId, cached);
+        messagesRef.current = cached;
+        setMessages(cached);
+        setMessagesLoading(false);
+      } else {
+        messagesRef.current = [];
+        setMessages([]);
+        setMessagesLoading(true);
+      }
+      setMessagesError(null);
+      void refreshOpenChat(nextChannelId, false);
+    }
+    if (tabRef.current === "today" || tabRef.current === "approvals") {
+      setTab("chat");
+    }
+    if (enteringWide) {
+      void refreshBriefAndAttention();
+      void refreshChannels();
+      void refreshApprovals();
+      void refreshReminders();
+    }
+  }, [
+    isReady,
+    refreshApprovals,
+    refreshBriefAndAttention,
+    refreshChannels,
+    refreshOpenChat,
+    refreshReminders,
+    rightCollapsible,
+    wide,
+  ]);
+
+  useEffect(() => {
+    if (!isReady || !wide || !focusApprovalsPending) {
+      return;
+    }
+    if (rightCollapsible && !rightOpen) {
+      setRightOpen(true);
+      return;
+    }
+    setFocusApprovalsPending(false);
+    approvalsRegionRef.current?.focus({ preventScroll: true });
+  }, [focusApprovalsPending, isReady, rightCollapsible, rightOpen, wide]);
+
+  useEffect(() => {
+    if (!isReady || !wide) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"]')) {
+        return;
+      }
+      if (event.key === "Escape" && rightCollapsible && rightOpen) {
+        event.preventDefault();
+        setRightOpen(false);
+        return;
+      }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          const ordered = orderChannels(channelsRef.current);
+          if (ordered.length === 0) {
+            return;
+          }
+          const currentId = openChannelIdRef.current ?? MAIN_CHANNEL_ID;
+          const idx = Math.max(
+            0,
+            ordered.findIndex((c) => c.id === currentId),
+          );
+          const nextIdx =
+            event.key === "ArrowDown"
+              ? (idx + 1) % ordered.length
+              : (idx - 1 + ordered.length) % ordered.length;
+          event.preventDefault();
+          handleOpenChannel(ordered[nextIdx].id);
+          return;
+        }
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+        if (/^[1-9]$/.test(event.key) && isStandalone()) {
+          const ordered = orderChannels(channelsRef.current);
+          const target = ordered[Number(event.key) - 1];
+          if (target) {
+            event.preventDefault();
+            handleOpenChannel(target.id);
+          }
+        }
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [handleOpenChannel, isReady, rightCollapsible, rightOpen, wide]);
 
   const handleChannelRead = useCallback((channelId: number) => {
     setChannels((prev) => prev.map((c) => (c.id === channelId ? { ...c, unread: false } : c)));
@@ -824,13 +975,15 @@ export function App() {
   }
 
   if (screen.kind === "unreachable") {
+    const thisDevice = deviceLabel(detectDevice());
+    const unreachableDevice = thisDevice === "this iPhone" ? "this phone" : thisDevice;
     return (
       <div className="app-shell">
         <main className="state">
           <StatusMark kind="off" />
           <h2>Your PC is off, asleep or not on Tailscale</h2>
           <p className="lead">
-            Astryn lives on your PC, so there is nothing to show until this phone can reach it.
+            Astryn lives on your PC, so there is nothing to show until {unreachableDevice} can reach it.
           </p>
           <ul className="panel">
             <li>
@@ -897,6 +1050,149 @@ export function App() {
     ? approvals.filter((a) => a.status === "pending").length
     : screen.data.pendingApprovals;
   const hasUnreadChat = channels.some((c) => c.unread);
+
+  if (wide) {
+    const showingMore = tab === "more";
+    const wideChannelId = openChannelId ?? MAIN_CHANNEL_ID;
+    const wideChannel =
+      channels.find((c) => c.id === wideChannelId) ??
+      channels.find((c) => c.id === MAIN_CHANNEL_ID) ??
+      channels[0] ??
+      null;
+    const rightClasses = rightCollapsible && rightOpen ? "wide-right open" : "wide-right";
+
+    return (
+      <div className="app-shell">
+        <div className="wide-shell">
+          <nav className="wide-left" aria-label="Channels">
+            <Channels
+              channels={channels}
+              compact
+              activeChannelId={showingMore ? null : wideChannel?.id ?? wideChannelId}
+              onOpenChannel={handleOpenChannel}
+              onChannelCreated={handleChannelCreated}
+              onSignedOut={handleSignedOut}
+              footer={
+                <button
+                  type="button"
+                  className={showingMore ? "wide-foot-link active" : "wide-foot-link"}
+                  aria-current={showingMore ? "page" : undefined}
+                  onClick={handleOpenMore}
+                >
+                  <Icon name="more" />
+                  <span>Reminders and settings</span>
+                </button>
+              }
+            />
+          </nav>
+
+          <main
+            className="wide-mid"
+            aria-label={showingMore ? "Reminders and settings" : wideChannel?.name ?? "Chat"}
+          >
+            {showingMore ? (
+              <More
+                reminders={reminders}
+                vapidPublicKey={screen.data.vapidPublicKey}
+                notificationsEnabled={screen.data.notifications}
+                connected={connected}
+                wide
+                onBackToChat={handleBackToChat}
+                onReminderCompleted={handleReminderCompleted}
+                onNotificationsChanged={handleNotificationsChanged}
+                onSignedOut={handleSignedOut}
+              />
+            ) : wideChannel ? (
+              <Conversation
+                channel={wideChannel}
+                channels={channels}
+                messages={messages}
+                loading={messagesLoading}
+                loadError={messagesError}
+                draft={drafts[wideChannel.id] ?? ""}
+                streaming={streaming}
+                wide
+                showRightToggle={rightCollapsible}
+                rightOpen={rightOpen}
+                pendingApprovals={pendingApprovals}
+                onToggleRight={() => setRightOpen((prev) => !prev)}
+                onDraftChange={handleDraftChange}
+                onBack={handleBackFromChannel}
+                onOpenChannel={handleOpenChannel}
+                onChannelUpdated={handleChannelUpdated}
+                onChannelDeleted={handleChannelDeleted}
+                onChannelRead={handleChannelRead}
+                onSending={handleSending}
+                onSendFailed={handleSendFailed}
+                onMessageSent={handleMessageSent}
+                onStopRequested={handleStopRequested}
+                onSignedOut={handleSignedOut}
+              />
+            ) : (
+              <div className="wide-loading" role="status">
+                Loading conversation…
+              </div>
+            )}
+          </main>
+
+          {rightCollapsible && rightOpen ? (
+            <button
+              type="button"
+              className="wide-right-scrim"
+              tabIndex={-1}
+              aria-hidden="true"
+              onClick={() => setRightOpen(false)}
+            />
+          ) : null}
+
+          <aside
+            ref={approvalsRegionRef}
+            className={rightClasses}
+            aria-label="Today and approvals"
+            tabIndex={-1}
+          >
+            {rightCollapsible ? (
+              <div className="wide-right-close-row">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Close"
+                  onClick={() => setRightOpen(false)}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            ) : null}
+            <Approvals
+              approvals={approvals}
+              loading={approvalsLoading}
+              loadError={approvalsError}
+              embedded
+              onReload={refreshApprovals}
+              onSignedOut={handleSignedOut}
+            />
+            <Today
+              brief={brief}
+              attention={attention}
+              pendingApprovals={pendingApprovals}
+              connected={connected}
+              embedded
+              onOpenApprovals={() => approvalsRegionRef.current?.focus({ preventScroll: true })}
+              onAttentionChanged={handleAttentionChanged}
+              onSignedOut={handleSignedOut}
+            />
+          </aside>
+        </div>
+        {updateBar}
+        {toast ? (
+          <div className="toast glass" role="status">
+            {toast}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   const activeChannel =
     tab === "chat" && openChannelId !== null
       ? channels.find((c) => c.id === openChannelId) ?? null

@@ -1,4 +1,14 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import {
   Conflict,
   SignedOut,
@@ -29,6 +39,11 @@ export interface ConversationProps {
   loadError: string | null;
   draft: string;
   streaming: ActiveStream | null;
+  wide?: boolean;
+  showRightToggle?: boolean;
+  rightOpen?: boolean;
+  pendingApprovals?: number;
+  onToggleRight?: () => void;
   onDraftChange: (channelId: number, value: string) => void;
   onBack: () => void;
   onOpenChannel: (channelId: number) => void;
@@ -120,9 +135,11 @@ export interface ComposerProps {
   sending: boolean;
   firstLoad: boolean;
   sendError: string | null;
+  wide?: boolean;
   onDraftChange: (channelId: number, value: string) => void;
   onClearSendError: () => void;
   onSend: (event: FormEvent<HTMLFormElement>) => void;
+  onEnterSend?: () => void;
   onStop: () => void;
   onOpenChannel: (channelId: number) => void;
 }
@@ -137,15 +154,28 @@ export const Composer = memo(function Composer({
   sending,
   firstLoad,
   sendError,
+  wide = false,
   onDraftChange,
   onClearSendError,
   onSend,
+  onEnterSend,
   onStop,
   onOpenChannel,
 }: ComposerProps) {
   const hasText = draft.trim().length > 0;
   const overLimit = draft.length > MAX_MESSAGE_CHARS;
   const showCount = draft.length >= 7_000;
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!wide || event.key !== "Enter" || event.shiftKey) {
+      return;
+    }
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      return;
+    }
+    event.preventDefault();
+    onEnterSend?.();
+  };
 
   return (
     <div className="botbar">
@@ -194,8 +224,9 @@ export const Composer = memo(function Composer({
           rows={computeComposerRows(draft)}
           maxLength={MAX_MESSAGE_CHARS}
           placeholder="Message"
-          enterKeyHint="enter"
+          enterKeyHint={wide ? "send" : "enter"}
           value={draft}
+          onKeyDown={handleKeyDown}
           onChange={(event) => {
             onDraftChange(channelId, event.target.value);
             if (sendError) {
@@ -235,6 +266,11 @@ export function Conversation({
   loadError,
   draft,
   streaming,
+  wide = false,
+  showRightToggle = false,
+  rightOpen = false,
+  pendingApprovals = 0,
+  onToggleRight,
   onDraftChange,
   onBack,
   onOpenChannel,
@@ -332,7 +368,7 @@ export function Conversation({
     }
   }, [channel.id, messages.length, streamingText]);
 
-  // Keep pinned to the bottom when content-visibility: auto measures messages near the viewport.
+  // Keep pinned to the bottom when the text reflows, for example after resizing the window.
   useEffect(() => {
     const scrollEl = scrollRef.current;
     const threadEl = threadRef.current;
@@ -439,58 +475,66 @@ export function Conversation({
     setSendError(null);
   }, []);
 
-  const handleSend = useCallback(
-    async (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      if (streamingHere || sending || firstLoad) {
-        return;
-      }
-      const trimmed = draft.trim();
-      if (!trimmed) {
-        return;
-      }
-      if (draft.length > MAX_MESSAGE_CHARS) {
-        setSendError("Message must be 1 to 8,000 characters.");
-        return;
-      }
+  const submitMessage = useCallback(async () => {
+    if (streamingHere || sending || firstLoad) {
+      return;
+    }
+    const trimmed = draft.trim();
+    if (!trimmed) {
+      return;
+    }
+    if (draft.length > MAX_MESSAGE_CHARS) {
+      setSendError("Message must be 1 to 8,000 characters.");
+      return;
+    }
 
-      setSending(true);
-      setSendError(null);
-      nearBottomRef.current = true;
-      try {
-        onSending?.(channel.id, trimmed);
-        await sendChat(trimmed, channel.id);
-        onMessageSent(channel.id, trimmed);
-      } catch (err) {
-        onSendFailed?.();
-        if (err instanceof SignedOut) {
-          onSignedOut();
-          return;
-        }
-        if (err instanceof Conflict) {
-          setSendError(busyMessage(err, otherStreamChannelName));
-          return;
-        }
-        setSendError(
-          err instanceof Error && err.message ? err.message : "Could not send your message.",
-        );
-      } finally {
-        setSending(false);
+    setSending(true);
+    setSendError(null);
+    nearBottomRef.current = true;
+    try {
+      onSending?.(channel.id, trimmed);
+      await sendChat(trimmed, channel.id);
+      onMessageSent(channel.id, trimmed);
+    } catch (err) {
+      onSendFailed?.();
+      if (err instanceof SignedOut) {
+        onSignedOut();
+        return;
       }
+      if (err instanceof Conflict) {
+        setSendError(busyMessage(err, otherStreamChannelName));
+        return;
+      }
+      setSendError(
+        err instanceof Error && err.message ? err.message : "Could not send your message.",
+      );
+    } finally {
+      setSending(false);
+    }
+  }, [
+    channel.id,
+    draft,
+    firstLoad,
+    onMessageSent,
+    onSendFailed,
+    onSending,
+    onSignedOut,
+    otherStreamChannelName,
+    sending,
+    streamingHere,
+  ]);
+
+  const handleSend = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      void submitMessage();
     },
-    [
-      channel.id,
-      draft,
-      firstLoad,
-      onMessageSent,
-      onSendFailed,
-      onSending,
-      onSignedOut,
-      otherStreamChannelName,
-      sending,
-      streamingHere,
-    ],
+    [submitMessage],
   );
+
+  const handleEnterSend = useCallback(() => {
+    void submitMessage();
+  }, [submitMessage]);
 
   const handleStop = useCallback(async () => {
     try {
@@ -510,12 +554,23 @@ export function Conversation({
   const showCount = draft.length >= 7_000;
   const hasNote = Boolean(sendError || otherStreamActive || showCount);
 
+  const layerClass = [
+    "layer",
+    "in-channel",
+    hasNote ? "has-note" : "",
+    wide ? "wide-conv" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <div className={hasNote ? "layer in-channel has-note" : "layer in-channel"}>
+    <div className={layerClass}>
       <header className="topbar chan-head">
-        <button type="button" className="icon-btn" aria-label="Back to channels" onClick={onBack}>
-          <Icon name="back" />
-        </button>
+        {!wide ? (
+          <button type="button" className="icon-btn" aria-label="Back to channels" onClick={onBack}>
+            <Icon name="back" />
+          </button>
+        ) : null}
         <div className={`title ${channelColorClass(channel.id)}`}>
           <h2>
             <i aria-hidden="true" />
@@ -523,6 +578,22 @@ export function Conversation({
           </h2>
           <p>{channel.purpose || "No purpose set"}</p>
         </div>
+        {wide && showRightToggle ? (
+          <button
+            type="button"
+            className="wide-today-btn"
+            aria-expanded={rightOpen}
+            onClick={onToggleRight}
+          >
+            <span>Today</span>
+            {pendingApprovals > 0 ? (
+              <span className="wide-today-count">
+                {pendingApprovals}
+                <span className="sr"> waiting</span>
+              </span>
+            ) : null}
+          </button>
+        ) : null}
         <button
           type="button"
           className="icon-btn"
@@ -580,9 +651,11 @@ export function Conversation({
         sending={sending}
         firstLoad={firstLoad}
         sendError={sendError}
+        wide={wide}
         onDraftChange={onDraftChange}
         onClearSendError={handleClearSendError}
         onSend={handleSend}
+        onEnterSend={handleEnterSend}
         onStop={handleStop}
         onOpenChannel={onOpenChannel}
       />
