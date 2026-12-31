@@ -54,6 +54,7 @@ On first run, a picker lets you choose which modules and screens to turn on.
 - **Jira tickets linked to code** — a ticket key in a branch name or title links the merge request, its pipeline and the ticket, both ways.
 - **Agent access (MCP)** — Removed on 2026-12-31 at the owner's request.
 - **Coding sessions and pull requests** — after your explicit approval, the local assistant can start an interactive Claude Code or Antigravity session in an allowlisted project folder, or push a non-protected branch by its exact HEAD commit and open a GitHub pull request or GitLab merge request.
+- **Google Classroom** — the local assistant can read your active classes, open work and due dates, recent grades, announcements and materials live (read-only, nothing cached).
 
 ### Phone and other computers
 
@@ -157,6 +158,7 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
   - **GitHub repositories** — add any repo by URL or `owner/repo[/tree/branch]`. Files are cached for offline reading, and your GitHub token is reused.
   - **Local folders** — Markdown, plain text, and PDF files read in place, never copied, and rescanned on demand. PDFs render as real pages.
   - **ClickUp Docs** — pages cached for offline reading, with a ClickUp token in the OS keychain. Not yet verified against a live ClickUp account.
+  - **Google Drive** — Google Docs, Slides (text only, no pictures), Markdown and text files in the folders or shared drives you pick, cached for offline reading.
 - **Source switcher** in the page header, remembered as the default for new tabs — and because a doc is a tab, two split panes can read two different sources side by side.
 - **Per-task "Docs & links"** — attach web links or documents from any source to a Linear issue or local task, with a title, note, and tags. Links are stored locally.
 

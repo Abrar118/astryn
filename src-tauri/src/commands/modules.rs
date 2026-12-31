@@ -283,8 +283,8 @@ pub async fn remove_module_data_logic(
             db::docs::wipe_clickup_cache(pool).await.map_err(db_err)?;
             keychain(&store, |s| s.delete(super::clickup::CLICKUP_TOKEN_ACCOUNT)).await?;
         }
-        // Nothing persisted: in-memory state only.
-        ModuleId::Reports | ModuleId::LinkPreviews => {}
+        // Nothing persisted: in-memory state or read live only.
+        ModuleId::Reports | ModuleId::LinkPreviews | ModuleId::GoogleClassroom => {}
     }
     Ok(())
 }

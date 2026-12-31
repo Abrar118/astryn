@@ -451,7 +451,7 @@ export function DocsSection() {
           {isActive("google-drive") && (
             <SettingsZone
               title="Google Drive folder"
-              hint="Google Docs, Markdown and text files in the Drive folders or shared drives you pick are cached for offline reading. New folders sync on their own. Pick them in Settings, Google."
+              hint="Google Docs, Slides, Markdown and text files in the Drive folders or shared drives you pick are cached for offline reading. Slides give their text only, no pictures. New folders sync on their own. Pick them in Settings, Google."
               aside={
                 <Button type="button" variant="outline" disabled={busy} onClick={() => requestSettingsSection("google")}>
                   Add or change Drive folders…

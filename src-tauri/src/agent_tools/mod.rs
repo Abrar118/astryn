@@ -2,6 +2,7 @@
 //! function the UI does, so module guards and generation guards apply
 //! unchanged; nothing here exposes credentials or provider connections.
 
+mod classroom;
 mod mail;
 pub(crate) mod tools;
 mod window;

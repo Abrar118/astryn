@@ -184,6 +184,7 @@ fn skippable(e: &GoogleError) -> bool {
 
 /// The cleaned text of one document, or `None` when Drive won't give it up.
 /// A Google Doc is exported as Markdown, falling back to plain text.
+/// Google Slides are exported as plain text only (no pictures).
 async fn export_text<X, XF>(fetch: &X, item: &DriveItem) -> Result<Option<String>, GoogleError>
 where
     X: Fn(String) -> XF,
@@ -194,6 +195,7 @@ where
             Err(e) if skippable(&e) => fetch(drive::export_url(&item.id, "text/plain")).await,
             other => other,
         },
+        ItemKind::Slides => fetch(drive::export_url(&item.id, "text/plain")).await,
         ItemKind::Text if item.size.is_some_and(|s| s > drive::MAX_PLAIN_FILE_BYTES) => {
             return Ok(None)
         }
@@ -771,6 +773,42 @@ mod tests {
         let mut big = item(ItemKind::Text);
         big.size = Some(drive::MAX_PLAIN_FILE_BYTES + 1);
         assert_eq!(export_text(&refuse, &big).await, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn slides_export_as_plain_text_only() {
+        let slide = DriveItem {
+            id: "p1".into(),
+            name: "Deck".into(),
+            kind: ItemKind::Slides,
+            modified_time: "t".into(),
+            version: "1".into(),
+            size: None,
+            web_view_link: None,
+        };
+        let seen = RefCell::new(Vec::new());
+        let fetch = |url: String| {
+            seen.borrow_mut().push(url);
+            async { Ok(("slide text".to_string(), false)) }
+        };
+        assert_eq!(
+            export_text(&fetch, &slide).await.unwrap().as_deref(),
+            Some("slide text\n")
+        );
+        assert_eq!(*seen.borrow(), [drive::export_url("p1", "text/plain")]);
+        assert!(!seen.borrow().iter().any(|u| u.contains("text%2Fmarkdown")));
+
+        let refused = RefCell::new(Vec::new());
+        let refuse = |url: String| {
+            refused.borrow_mut().push(url);
+            async { Err::<(String, bool), _>(GoogleError::Forbidden) }
+        };
+        assert_eq!(export_text(&refuse, &slide).await, Ok(None));
+        assert_eq!(*refused.borrow(), [drive::export_url("p1", "text/plain")]);
+        assert!(!refused
+            .borrow()
+            .iter()
+            .any(|u| u.contains("text%2Fmarkdown")));
     }
 
     #[tokio::test]
