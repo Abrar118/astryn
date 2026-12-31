@@ -269,6 +269,10 @@ cargo fmt   --manifest-path src-tauri/Cargo.toml -- --check # Rust formatting
 
 Astryn targets a single-user workflow and currently delivers the dashboard, local tasks, calendar, issue workspace, detail editing, activity timeline, the GitHub and Bitbucket pull-request workspaces, the Slack and Teams catch-up boards, the documentation browser with per-task doc links, the daily and weekly report generators, the inbox, the command palette, and the two-pane split workspace. See [`requirements.md`](requirements.md) for the full plan.
 
+## Privacy
+
+Astryn has no server and no tracking; your data stays on your computer except where you connect a service. See the [privacy policy](PRIVACY.md).
+
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).
