@@ -19,6 +19,7 @@ pub enum ModuleId {
     Llm,
     Docs,
     Reports,
+    News,
     LinkPreviews,
     LocalTasks,
     Bitbucket,
@@ -86,7 +87,7 @@ pub struct ModuleState {
 use Capability as C;
 use ModuleKind as K;
 
-static MANIFEST: [ModuleSpec; 19] = [
+static MANIFEST: [ModuleSpec; 20] = [
     ModuleSpec {
         id: ModuleId::Linear,
         kind: K::Provider,
@@ -129,6 +130,13 @@ static MANIFEST: [ModuleSpec; 19] = [
         provides: &[],
         requires: &[C::Tracker],
         optional: &[C::CodeHost, C::Llm],
+    },
+    ModuleSpec {
+        id: ModuleId::News,
+        kind: K::Feature,
+        provides: &[],
+        requires: &[],
+        optional: &[],
     },
     ModuleSpec {
         id: ModuleId::LinkPreviews,
@@ -997,5 +1005,17 @@ mod tests {
         for id in all_ids() {
             assert_eq!(spec(id).id, id);
         }
+    }
+
+    #[test]
+    fn news_is_a_standalone_feature_and_not_a_legacy_default() {
+        assert_eq!(serde_json::to_string(&ModuleId::News).unwrap(), "\"news\"");
+        let s = spec(ModuleId::News);
+        assert_eq!(s.kind, ModuleKind::Feature);
+        assert!(s.provides.is_empty());
+        assert!(s.requires.is_empty());
+        assert!(s.optional.is_empty());
+        assert!(is_active(ModuleId::News, &set(&[ModuleId::News])));
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::News));
     }
 }

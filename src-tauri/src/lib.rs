@@ -17,6 +17,7 @@ mod link_preview;
 mod local_docs;
 mod local_tasks;
 mod modules;
+mod news;
 mod phone;
 mod secrets;
 mod slack;
