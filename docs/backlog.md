@@ -83,3 +83,34 @@ Features noted for upcoming work. Each entry: what the owner asked for, how it f
 - Local tasks then get their own spec: data model (spaces, lists, projects, sprints, custom status workflows) in new SQLite migrations, the views, Linear import (one-way copy; decide how re-imports and duplicates are handled), and backup/restore (format, location, schedule).
 - Because local tasks are the only copy of the data, backup should ship with the first release, not after.
 - "ClickUp flow" means structure and interaction patterns; the visuals follow Astryn's `DESIGN.md` and stay original.
+
+## 4. Several GitHub and Jira accounts
+
+*Noted 2026-12-31. Not started; the owner wants it later.*
+
+**Ask:** connect more than one GitHub account and more than one Jira account at the same time.
+
+**Fit today:**
+
+- Google already supports several accounts (`0080_google_accounts.sql`, `src-tauri/src/google/`): an accounts table, an account id on cached rows, one keychain entry per account, and the old single account moved to the id `default`. Copy that pattern.
+- GitHub has room for one: the token is the keychain entry `github_token`, the login is the setting `github_login`, and `github_prs` / `github_sync_meta` have no account column. Favourite repositories and the contribution calendar are single settings. GitHub Docs sources use the same token.
+- `set_github_token_logic` wipes the whole GitHub cache, because a new token always means a new account today. With several accounts it must only touch that account's data.
+- Jira also has room for one: the settings `jira_site`, `jira_email`, `jira_account_id` and `jira_sync_cursor`, the keychain entry `jira_api_token`, and `jira_issues` keyed by ticket id alone.
+
+**Proposed (confirm with the owner before building):**
+
+1. **Settings:** an account list for each service with Add, Rename and Remove. The current account and its data stay as they are.
+2. **GitHub sign-in:** all accounts share the one OAuth app Client ID. Check the login before saving; signing in again with a known login updates that account instead of adding a second one.
+3. **Jira:** each account has its own site address, email and API token.
+4. **Lists stay merged** (Today, Work, notifications, assistant), with a small account label once there is more than one account. A pull request seen by two accounts shows once.
+5. **Changes use the account the item came from.** Creating a Jira ticket asks for the account, and the approval names it.
+6. **One failing account must not stop or empty the others.**
+7. **Two pull requests:** GitHub first, then Jira.
+
+**Consequences to handle in the spec:**
+
+- Two Jira sites can both have a project `HISBA`, or the same internal ticket id. Tickets, statuses, labels, relations and comments need the account in their keys, and links from pull requests to tickets can match more than one.
+- Pull requests from assistant coding sessions use the `gh` tool with its own sign-in (`src-tauri/src/assistant/pull_request.rs`). Astryn must check that this is the right account before it pushes.
+- Removing an account, or a module's data, must delete that account's keychain entry as well as its rows.
+- The assistant's tools need an optional account in their arguments and the account name in their results.
+- A work organisation may have to approve the OAuth app before its repositories show up.
