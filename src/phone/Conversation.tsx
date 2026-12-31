@@ -35,6 +35,8 @@ export interface ConversationProps {
   onChannelUpdated: (channel: ChannelView) => void;
   onChannelDeleted: (channelId: number) => void;
   onChannelRead: (channelId: number) => void;
+  onSending?: (channelId: number, text: string) => void;
+  onSendFailed?: () => void;
   onMessageSent: (channelId: number, text: string) => void;
   onStopRequested: () => void;
   onSignedOut: () => void;
@@ -76,6 +78,8 @@ export function Conversation({
   onChannelUpdated,
   onChannelDeleted,
   onChannelRead,
+  onSending,
+  onSendFailed,
   onMessageSent,
   onStopRequested,
   onSignedOut,
@@ -95,6 +99,7 @@ export function Conversation({
   const [sheetBusy, setSheetBusy] = useState(false);
 
   const [sending, setSending] = useState(false);
+  const firstLoad = loading && messages.length === 0;
   const [sendError, setSendError] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -243,7 +248,7 @@ export function Conversation({
 
   const handleSend = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (streamingHere || sending) {
+    if (streamingHere || sending || firstLoad) {
       return;
     }
     const trimmed = draft.trim();
@@ -259,9 +264,11 @@ export function Conversation({
     setSendError(null);
     nearBottomRef.current = true;
     try {
+      onSending?.(channel.id, trimmed);
       await sendChat(trimmed, channel.id);
       onMessageSent(channel.id, trimmed);
     } catch (err) {
+      onSendFailed?.();
       if (err instanceof SignedOut) {
         onSignedOut();
         return;
@@ -458,7 +465,7 @@ export function Conversation({
               type="submit"
               className={hasText ? "send on" : "send"}
               aria-label="Send"
-              disabled={!hasText || sending}
+              disabled={!hasText || sending || firstLoad}
             >
               <Icon name="send" />
             </button>

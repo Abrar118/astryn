@@ -308,4 +308,42 @@ describe("phone App", () => {
     expect(screen.getByLabelText("Message in Main")).toHaveValue("");
     expect(screen.getByText("Keep me")).toBeInTheDocument();
   });
+
+  it.each([
+    ["chat-error", '{"channelId":1,"error":"Failed."}', "Quick"],
+    ["chat-done", '{"channelId":1}', ""],
+  ])("handles a %s that arrives before the send request returns", async (event, data, left) => {
+    let accept = (_: Response) => {};
+    const rows = [{ id: 7, role: "user", content: "Quick", createdAt: "2026-12-30T03:20:00Z" }];
+    let answered = false;
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === "/api/chat" && init?.method === "POST") {
+        return new Promise<Response>((resolve) => (accept = resolve));
+      }
+      return mockRoutes({
+        "/api/chat?channel=1": () => jsonResponse(200, answered ? rows : []),
+      })(input);
+    });
+    render(<App />);
+    await screen.findByText("Waiting for your OK");
+    fireEvent.click(screen.getByRole("button", { name: /Chat/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Main/ }));
+    const box = await screen.findByLabelText("Message in Main");
+    fireEvent.change(box, { target: { value: "Quick" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.submit(box.closest("form")!);
+    answered = event === "chat-done";
+    await act(async () => FakeEventSource.instances[0].emit(event, data));
+    await act(async () => accept(jsonResponse(202, { ok: true })));
+    expect(screen.getByLabelText("Message in Main")).toHaveValue(left);
+    expect(screen.queryByRole("button", { name: /Stop/ })).toBeNull();
+    expect(screen.queryAllByText("Quick", { selector: ":not(textarea)" })).toHaveLength(answered ? 1 : 0);
+  });
+
+  it("puts the text back when another phone's answer ends and ours was lost", async () => {
+    await sendInMain(true);
+    await act(async () => FakeEventSource.instances[0].emit("chat-done", '{"channelId":2}'));
+    await waitFor(() => expect(screen.getByLabelText("Message in Main")).toHaveValue("Keep me"));
+  });
 });

@@ -45,6 +45,16 @@ type ScreenState =
   | { kind: "error"; message: string }
   | { kind: "ready"; data: PhoneState };
 
+interface SentQuestion {
+  channelId: number;
+  text: string;
+  /** Newest message id before sending; a saved question has a higher one. */
+  lastId: number;
+  /** The PC answered the request. Events can arrive before that. */
+  accepted: boolean;
+  early: "done" | "error" | "reload" | null;
+}
+
 export function App() {
   useKeyboardInset();
   const [screen, setScreen] = useState<ScreenState>({ kind: "loading" });
@@ -76,7 +86,7 @@ export function App() {
   const messagesRef = useRef<MessageRow[]>(messages);
   messagesRef.current = messages;
   /** The question being answered. The PC saves it only together with its answer. */
-  const sentRef = useRef<{ channelId: number; text: string; lastId: number } | null>(null);
+  const sentRef = useRef<SentQuestion | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback((message: string) => {
@@ -121,7 +131,9 @@ export function App() {
     sentRef.current = null;
     if (sent) {
       setDrafts((prev) =>
-        prev[sent.channelId]?.trim() ? prev : { ...prev, [sent.channelId]: sent.text },
+        prev[sent.channelId]?.trim()
+          ? { ...prev, [sent.channelId]: `${sent.text}\n${prev[sent.channelId]}` }
+          : { ...prev, [sent.channelId]: sent.text },
       );
     }
   }, []);
@@ -275,6 +287,10 @@ export function App() {
       if (!sent) {
         return;
       }
+      if (!sent.accepted) {
+        sent.early ??= "reload";
+        return;
+      }
       let rows: MessageRow[];
       try {
         rows = await getChat(sent.channelId);
@@ -387,8 +403,12 @@ export function App() {
         );
       },
       onChatDone: (channelId) => {
-        if (sentRef.current?.channelId === channelId) {
-          sentRef.current = null;
+        const sent = sentRef.current;
+        if (sent?.accepted) {
+          // Only one answer runs at a time, so ours is over too, even if this was another phone's.
+          void settleSent(false);
+        } else if (sent?.channelId === channelId) {
+          sent.early = "done";
         }
         setStreaming((prev) => (prev && prev.channelId === channelId ? null : prev));
         void refreshChannels();
@@ -397,8 +417,13 @@ export function App() {
         }
       },
       onChatError: (channelId, error) => {
-        if (sentRef.current?.channelId === channelId) {
+        const sent = sentRef.current;
+        if (sent?.accepted && sent.channelId !== channelId) {
+          void settleSent(false);
+        } else if (sent?.accepted) {
           restoreSent();
+        } else if (sent?.channelId === channelId) {
+          sent.early = "error";
         }
         setStreaming((prev) => (prev && prev.channelId === channelId ? null : prev));
         showToast(error || "Could not get an answer.");
@@ -406,6 +431,10 @@ export function App() {
         if (openChannelIdRef.current === channelId) {
           void refreshOpenChat(channelId, true);
         }
+      },
+      onGaveUp: () => {
+        // Signs out if this phone was removed on the PC.
+        void refreshState();
       },
       onApprovals: () => {
         void refreshApprovals();
@@ -430,6 +459,7 @@ export function App() {
     refreshState,
     reloadAll,
     restoreSent,
+    settleSent,
     showToast,
   ]);
 
@@ -465,24 +495,52 @@ export function App() {
     setDrafts((prev) => ({ ...prev, [channelId]: value }));
   }, []);
 
-  const handleMessageSent = useCallback((channelId: number, text: string) => {
-    const nowIso = new Date().toISOString();
+  const handleSending = useCallback((channelId: number, text: string) => {
     sentRef.current = {
       channelId,
       text,
       lastId: Math.max(0, ...messagesRef.current.map((m) => m.id)),
+      accepted: false,
+      early: null,
     };
+  }, []);
+
+  /** The request failed. The text is still in the message box. */
+  const handleSendFailed = useCallback(() => {
+    sentRef.current = null;
+  }, []);
+
+  const handleMessageSent = useCallback((channelId: number, text: string) => {
+    const nowIso = new Date().toISOString();
+    const sent = sentRef.current;
+    if (!sent) {
+      return;
+    }
+    sent.accepted = true;
+    if (sent.early === "error") {
+      sentRef.current = null;
+      return;
+    }
     setDrafts((prev) => {
       const next = { ...prev };
       delete next[channelId];
       return next;
     });
-    setMessages((prev) => [
-      ...prev,
-      { id: -Date.now(), role: "user", content: text, createdAt: nowIso },
-    ]);
+    if (sent.early === "done") {
+      void settleSent(false);
+      return;
+    }
+    if (openChannelIdRef.current === channelId) {
+      setMessages((prev) => [
+        ...prev,
+        { id: -Date.now(), role: "user", content: text, createdAt: nowIso },
+      ]);
+    }
     setStreaming((prev) => (prev && prev.channelId === channelId ? prev : { channelId, text: "" }));
-  }, []);
+    if (sent.early === "reload") {
+      void refreshState().then((data) => (data ? settleSent(data.chatBusy === true) : undefined));
+    }
+  }, [refreshState, settleSent]);
 
   const handleChannelCreated = useCallback(
     (created: ChannelView) => {
@@ -497,6 +555,9 @@ export function App() {
   }, []);
 
   const handleChannelDeleted = useCallback((channelId: number) => {
+    if (sentRef.current?.channelId === channelId) {
+      sentRef.current = null;
+    }
     setChannels((prev) => prev.filter((c) => c.id !== channelId));
     setDrafts((prev) => {
       if (!(channelId in prev)) {
@@ -653,6 +714,8 @@ export function App() {
           onChannelUpdated={handleChannelUpdated}
           onChannelDeleted={handleChannelDeleted}
           onChannelRead={handleChannelRead}
+          onSending={handleSending}
+          onSendFailed={handleSendFailed}
           onMessageSent={handleMessageSent}
           onStopRequested={() => setStreaming(null)}
           onSignedOut={handleSignedOut}
