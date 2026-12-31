@@ -12,6 +12,10 @@ vi.mock("@/lib/modules", async (orig) => ({
 const cmd = vi.hoisted(() => ({
   getConnectionStatus: vi.fn().mockResolvedValue({ state: "not_configured" }),
   getGithubStatus: vi.fn().mockResolvedValue({ state: "not_configured" }),
+  getGithubClientId: vi.fn().mockResolvedValue(null),
+  startGithubSignIn: vi.fn(),
+  pollGithubSignIn: vi.fn(),
+  cancelGithubSignIn: vi.fn().mockResolvedValue(undefined),
   getSlackStatus: vi.fn().mockResolvedValue({ state: "not_configured" }),
   addDocsSource: vi.fn().mockResolvedValue({
     id: "acme/docs@main", name: "docs", owner: "acme", repo: "docs", branch: "main",
@@ -145,7 +149,8 @@ describe("Settings navigation", () => {
 describe("Settings GitHub section", () => {
   it("saves the GitHub token and clears the input", async () => {
     renderAt("GitHub");
-    const input = (await screen.findByPlaceholderText(/ghp_/i)) as HTMLInputElement;
+    fireEvent.click(await screen.findByText(/use a token instead/i));
+    const input = screen.getByPlaceholderText(/ghp_/i) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "ghp_secret" } });
     fireEvent.click(screen.getByRole("button", { name: /save github token/i }));
     await waitFor(() => expect(cmd.setGithubToken).toHaveBeenCalledWith("ghp_secret"));

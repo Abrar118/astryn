@@ -3,11 +3,13 @@ use sqlx::SqlitePool;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tauri::State;
 
 use super::{AppState, CmdError};
 use crate::db::github as gdb;
 use crate::github::contributions::{contributions_query_body, parse_contributions, Contributions};
+use crate::github::oauth::{self, OAuthError, OAuthToken, TokenPoll};
 use crate::github::pr_detail::{build_pr_detail_body, parse_pr_detail, PrDetail};
 use crate::github::pr_diff::{
     build_pr_diff_path, parse_pr_diff_page, PrDiff, PR_DIFF_MAX_FILES, PR_DIFF_MAX_PAGES,
@@ -701,6 +703,322 @@ mod tests {
         assert!(matches!(result, Err(CmdError::WorkspaceChanged)));
         assert_eq!(get_github_contributions_logic(&pool).await.unwrap(), None);
     }
+
+    const CID: &str = "Ov23liTestClient1";
+
+    fn sample_device_code() -> oauth::DeviceCode {
+        oauth::DeviceCode {
+            device_code: "secret-device-code".into(),
+            user_code: "WDJB-MJHT".into(),
+            verification_uri: oauth::VERIFICATION_URI.into(),
+            expires_in: 900,
+            interval: 5,
+        }
+    }
+
+    fn pending(code: &str) -> PendingSignIn {
+        PendingSignIn {
+            client_id: CID.into(),
+            device_code: code.into(),
+            interval: 5,
+            expires_at: Instant::now() + Duration::from_secs(60),
+        }
+    }
+
+    #[tokio::test]
+    async fn start_resolves_client_id_and_hides_device_code() {
+        let (_d, pool) = pool().await;
+        assert!(matches!(
+            resolve_client_id(&pool, None).await,
+            Err(CmdError::InvalidInput)
+        ));
+        assert!(matches!(
+            resolve_client_id(&pool, Some("   ".into())).await,
+            Err(CmdError::InvalidInput)
+        ));
+        assert!(matches!(
+            resolve_client_id(&pool, Some("bad".into())).await,
+            Err(CmdError::InvalidInput)
+        ));
+        gdb::save_github_client_id(&pool, CID).await.unwrap();
+        assert_eq!(resolve_client_id(&pool, None).await.unwrap(), CID);
+        assert_eq!(
+            resolve_client_id(&pool, Some("   ".into())).await.unwrap(),
+            CID
+        );
+
+        let now = Instant::now();
+        let (p, shown) = start_sign_in_logic(format!(" {CID} "), now, |cid| async move {
+            assert_eq!(cid, CID);
+            Ok(sample_device_code())
+        })
+        .await
+        .unwrap();
+        assert_eq!(p.device_code, "secret-device-code");
+        assert_eq!(shown.user_code, "WDJB-MJHT");
+        assert_eq!(shown.verification_uri, oauth::VERIFICATION_URI);
+        assert!(!serde_json::to_string(&shown)
+            .unwrap()
+            .contains("secret-device-code"));
+
+        let disabled = start_sign_in_logic(CID.into(), now, |_| async {
+            Err(OAuthError::DeviceFlowDisabled)
+        })
+        .await;
+        assert!(matches!(disabled, Err(CmdError::GitHubDeviceFlowDisabled)));
+        let unknown = start_sign_in_logic(CID.into(), now, |_| async {
+            Err(OAuthError::IncorrectClientCredentials)
+        })
+        .await;
+        assert!(matches!(unknown, Err(CmdError::GitHubUnknownClient)));
+    }
+
+    #[test]
+    fn poll_step_handles_slow_down_expiry_and_errors() {
+        let now = Instant::now();
+        let p = PendingSignIn {
+            client_id: CID.into(),
+            device_code: "d".into(),
+            interval: 5,
+            expires_at: now + Duration::from_secs(60),
+        };
+        assert!(matches!(
+            poll_step(&p, now, TokenPoll::Pending),
+            PollStep::Wait(5)
+        ));
+        assert!(matches!(
+            poll_step(&p, now, TokenPoll::SlowDown(None)),
+            PollStep::Wait(10)
+        ));
+        assert!(matches!(
+            poll_step(&p, now, TokenPoll::SlowDown(Some(7))),
+            PollStep::Wait(10)
+        ));
+        assert!(matches!(
+            poll_step(&p, now, TokenPoll::SlowDown(Some(15))),
+            PollStep::Wait(15)
+        ));
+        assert!(matches!(
+            poll_step(&p, now, TokenPoll::Declined),
+            PollStep::Fail(CmdError::GitHubDeclined)
+        ));
+        assert!(matches!(
+            poll_step(&p, now, TokenPoll::Expired),
+            PollStep::Fail(CmdError::GitHubCodeExpired)
+        ));
+        assert!(matches!(
+            poll_step(&p, now, TokenPoll::DeviceFlowDisabled),
+            PollStep::Fail(CmdError::GitHubDeviceFlowDisabled)
+        ));
+        assert!(matches!(
+            poll_step(&p, now, TokenPoll::IncorrectClientCredentials),
+            PollStep::Fail(CmdError::GitHubUnknownClient)
+        ));
+        assert!(matches!(
+            poll_step(&p, now, TokenPoll::Failed),
+            PollStep::Fail(CmdError::GitHubApi)
+        ));
+        let late = now + Duration::from_secs(61);
+        assert!(matches!(
+            poll_step(&p, late, TokenPoll::Pending),
+            PollStep::Fail(CmdError::GitHubCodeExpired)
+        ));
+        assert!(matches!(
+            poll_step(
+                &p,
+                late,
+                TokenPoll::Granted(OAuthToken {
+                    access_token: "t".into(),
+                })
+            ),
+            PollStep::Fail(CmdError::GitHubCodeExpired)
+        ));
+    }
+
+    #[test]
+    fn poll_after_cancel_or_replace_is_dropped() {
+        let mut slot: Option<PendingSignIn> = None;
+        assert!(matches!(
+            commit_poll(&mut slot, "old", PollStep::Wait(10)),
+            Err(CmdError::GitHubApi)
+        ));
+        assert!(slot.is_none());
+
+        let mut slot = Some(pending("new"));
+        assert!(matches!(
+            commit_poll(&mut slot, "old", PollStep::Fail(CmdError::GitHubDeclined)),
+            Err(CmdError::GitHubApi)
+        ));
+        assert_eq!(slot.as_ref().unwrap().device_code, "new");
+    }
+
+    #[tokio::test]
+    async fn grant_replaces_old_token_and_wipes_cache() {
+        let (_d, pool) = pool().await;
+        gdb::save_github_login(&pool, "olduser").await.unwrap();
+        gdb::replace_bucket(&pool, "mine", &[page_pr(1)], "old", false)
+            .await
+            .unwrap();
+        let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
+        store.set(GITHUB_TOKEN_ACCOUNT, "old-tok").unwrap();
+        let gen = AtomicU64::new(0);
+        let lock = tokio::sync::Mutex::new(());
+        let pending_slot = tokio::sync::Mutex::new(Some(pending("dev-1")));
+
+        let login = finish_sign_in_logic(
+            store.clone(),
+            &pool,
+            &gen,
+            &lock,
+            &pending_slot,
+            "dev-1",
+            || true,
+            OAuthToken {
+                access_token: "new-tok".into(),
+            },
+            |auth| async move {
+                assert_eq!(auth, "Bearer new-tok");
+                Ok("octocat".into())
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(login, "octocat");
+        assert_eq!(
+            store.get(GITHUB_TOKEN_ACCOUNT).unwrap().as_deref(),
+            Some("new-tok")
+        );
+        assert_eq!(
+            gdb::load_github_login(&pool).await.unwrap().as_deref(),
+            Some("octocat")
+        );
+        assert!(gdb::list_prs(&pool, true).await.unwrap().is_empty());
+        assert_eq!(gen.load(Ordering::SeqCst), 1);
+        assert!(pending_slot.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn grant_after_cancel_or_module_off_stores_nothing() {
+        let (_d, pool) = pool().await;
+        let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
+        store.set(GITHUB_TOKEN_ACCOUNT, "old-tok").unwrap();
+        gdb::save_github_login(&pool, "olduser").await.unwrap();
+        let gen = AtomicU64::new(0);
+        let lock = tokio::sync::Mutex::new(());
+        let pending_slot = tokio::sync::Mutex::new(Some(pending("dev-1")));
+
+        let cancelled = finish_sign_in_logic(
+            store.clone(),
+            &pool,
+            &gen,
+            &lock,
+            &pending_slot,
+            "dev-1",
+            || true,
+            OAuthToken {
+                access_token: "new-tok".into(),
+            },
+            |_| async {
+                *pending_slot.lock().await = None;
+                Ok("octocat".into())
+            },
+        )
+        .await;
+        assert!(matches!(cancelled, Err(CmdError::GitHubApi)));
+        assert_eq!(
+            store.get(GITHUB_TOKEN_ACCOUNT).unwrap().as_deref(),
+            Some("old-tok")
+        );
+        assert_eq!(
+            gdb::load_github_login(&pool).await.unwrap().as_deref(),
+            Some("olduser")
+        );
+        assert_eq!(gen.load(Ordering::SeqCst), 0);
+
+        *pending_slot.lock().await = Some(pending("dev-2"));
+        let disabled = finish_sign_in_logic(
+            store.clone(),
+            &pool,
+            &gen,
+            &lock,
+            &pending_slot,
+            "dev-2",
+            || false,
+            OAuthToken {
+                access_token: "new-tok".into(),
+            },
+            |_| async { Ok("octocat".into()) },
+        )
+        .await;
+        assert!(matches!(disabled, Err(CmdError::ModuleDisabled)));
+        assert_eq!(
+            store.get(GITHUB_TOKEN_ACCOUNT).unwrap().as_deref(),
+            Some("old-tok")
+        );
+        assert_eq!(
+            gdb::load_github_login(&pool).await.unwrap().as_deref(),
+            Some("olduser")
+        );
+        assert_eq!(gen.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn failed_login_lookup_keeps_old_token() {
+        let (_d, pool) = pool().await;
+        let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
+        store.set(GITHUB_TOKEN_ACCOUNT, "old-tok").unwrap();
+        gdb::save_github_login(&pool, "olduser").await.unwrap();
+        let gen = AtomicU64::new(0);
+        let lock = tokio::sync::Mutex::new(());
+        let pending_slot = tokio::sync::Mutex::new(Some(pending("dev-1")));
+
+        let res = finish_sign_in_logic(
+            store.clone(),
+            &pool,
+            &gen,
+            &lock,
+            &pending_slot,
+            "dev-1",
+            || true,
+            OAuthToken {
+                access_token: "new-tok".into(),
+            },
+            |_| async { Err(GitHubError::Auth) },
+        )
+        .await;
+        assert!(matches!(res, Err(CmdError::GitHubApi)));
+        assert_eq!(
+            store.get(GITHUB_TOKEN_ACCOUNT).unwrap().as_deref(),
+            Some("old-tok")
+        );
+        assert_eq!(
+            gdb::load_github_login(&pool).await.unwrap().as_deref(),
+            Some("olduser")
+        );
+        assert_eq!(gen.load(Ordering::SeqCst), 0);
+        assert!(pending_slot.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn clear_token_keeps_client_id() {
+        let (_d, pool) = pool().await;
+        let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
+        store.set(GITHUB_TOKEN_ACCOUNT, "tok").unwrap();
+        gdb::save_github_login(&pool, "octocat").await.unwrap();
+        gdb::save_github_client_id(&pool, CID).await.unwrap();
+        let gen = AtomicU64::new(0);
+
+        clear_github_token_logic(store.clone(), &pool, &gen)
+            .await
+            .unwrap();
+        assert_eq!(store.get(GITHUB_TOKEN_ACCOUNT).unwrap(), None);
+        assert_eq!(gdb::load_github_login(&pool).await.unwrap(), None);
+        assert_eq!(
+            gdb::load_github_client_id(&pool).await.unwrap().as_deref(),
+            Some(CID)
+        );
+    }
 }
 
 use super::GITHUB_TOKEN_ACCOUNT;
@@ -1335,10 +1653,331 @@ async fn fetch_viewer_login(
         .ok_or(GitHubError::Malformed)
 }
 
+/// What the user needs to finish GitHub device-code sign-in. The secret
+/// `device_code` stays in Rust.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubDeviceCode {
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: i64,
+    pub interval: i64,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum GitHubSignInPoll {
+    Pending { interval: i64 },
+    Connected { login: String },
+}
+
+/// An in-progress GitHub device-code sign-in, held in memory only.
+/// Intentionally does NOT derive `Debug` because it holds `device_code`.
+#[derive(Clone)]
+pub struct PendingSignIn {
+    pub client_id: String,
+    pub device_code: String,
+    pub interval: i64,
+    pub expires_at: Instant,
+}
+
+/// What to do after one poll of `/login/oauth/access_token`. Intentionally does
+/// NOT derive `Debug` because `Granted` carries the access token.
+pub enum PollStep {
+    Wait(i64),
+    Granted(OAuthToken),
+    Fail(CmdError),
+}
+
+pub fn map_oauth_err(e: OAuthError) -> CmdError {
+    match e {
+        OAuthError::Network | OAuthError::Server => CmdError::Network,
+        OAuthError::RateLimited => CmdError::RateLimited,
+        OAuthError::DeviceFlowDisabled => CmdError::GitHubDeviceFlowDisabled,
+        OAuthError::IncorrectClientCredentials => CmdError::GitHubUnknownClient,
+        OAuthError::Malformed | OAuthError::Failed => CmdError::GitHubApi,
+    }
+}
+
+pub async fn resolve_client_id(
+    pool: &SqlitePool,
+    provided: Option<String>,
+) -> Result<String, CmdError> {
+    let candidate = match provided
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        Some(id) => id,
+        None => gdb::load_github_client_id(pool)
+            .await
+            .map_err(|_| CmdError::Internal)?
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or(CmdError::InvalidInput)?,
+    };
+    if !oauth::valid_client_id(&candidate) {
+        return Err(CmdError::InvalidInput);
+    }
+    Ok(candidate)
+}
+
+pub async fn start_sign_in_logic<F, Fut>(
+    client_id: String,
+    now: Instant,
+    request: F,
+) -> Result<(PendingSignIn, GitHubDeviceCode), CmdError>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = Result<oauth::DeviceCode, OAuthError>>,
+{
+    let client_id = client_id.trim().to_string();
+    if !oauth::valid_client_id(&client_id) {
+        return Err(CmdError::InvalidInput);
+    }
+    let code = request(client_id.clone()).await.map_err(map_oauth_err)?;
+    let expires_in = code.expires_in.clamp(0, 86_400);
+    let expires_at = now
+        .checked_add(Duration::from_secs(expires_in as u64))
+        .unwrap_or(now);
+    let pending = PendingSignIn {
+        client_id,
+        device_code: code.device_code,
+        interval: code.interval,
+        expires_at,
+    };
+    let shown = GitHubDeviceCode {
+        user_code: code.user_code,
+        verification_uri: code.verification_uri,
+        expires_in,
+        interval: code.interval,
+    };
+    Ok((pending, shown))
+}
+
+pub fn poll_step(pending: &PendingSignIn, now: Instant, outcome: TokenPoll) -> PollStep {
+    if now >= pending.expires_at {
+        return PollStep::Fail(CmdError::GitHubCodeExpired);
+    }
+    match outcome {
+        TokenPoll::Pending => PollStep::Wait(pending.interval),
+        // RFC 8628 / GitHub: slow_down adds 5 seconds, or uses the body's interval if larger.
+        TokenPoll::SlowDown(server_interval) => {
+            let bumped = pending.interval.saturating_add(5);
+            let next = server_interval.map_or(bumped, |s| s.max(bumped));
+            PollStep::Wait(next)
+        }
+        TokenPoll::Granted(token) => PollStep::Granted(token),
+        TokenPoll::Declined => PollStep::Fail(CmdError::GitHubDeclined),
+        TokenPoll::Expired => PollStep::Fail(CmdError::GitHubCodeExpired),
+        TokenPoll::DeviceFlowDisabled => PollStep::Fail(CmdError::GitHubDeviceFlowDisabled),
+        TokenPoll::IncorrectClientCredentials => PollStep::Fail(CmdError::GitHubUnknownClient),
+        TokenPoll::Failed => PollStep::Fail(CmdError::GitHubApi),
+    }
+}
+
+/// Apply a Wait or Fail poll step only if the slot still holds the device code
+/// that was polled.
+pub fn commit_poll(
+    slot: &mut Option<PendingSignIn>,
+    device_code: &str,
+    step: PollStep,
+) -> Result<i64, CmdError> {
+    let current = match slot.as_mut() {
+        Some(p) if p.device_code == device_code => p,
+        _ => return Err(CmdError::GitHubApi),
+    };
+    match step {
+        PollStep::Wait(interval) => {
+            current.interval = interval;
+            Ok(interval)
+        }
+        PollStep::Fail(err) => {
+            *slot = None;
+            Err(err)
+        }
+        PollStep::Granted(_) => Err(CmdError::Internal),
+    }
+}
+
+fn take_matching_pending(
+    slot: &mut Option<PendingSignIn>,
+    device_code: &str,
+) -> Result<(), CmdError> {
+    match slot.as_ref() {
+        Some(p) if p.device_code == device_code => {
+            *slot = None;
+            Ok(())
+        }
+        _ => Err(CmdError::GitHubApi),
+    }
+}
+
+/// Verify the granted token with `viewer { login }` BEFORE storing it, then
+/// under `github_lock` confirm the sign-in is still current and the module is
+/// still on before wiping the old cache and saving the new token and login.
+#[allow(clippy::too_many_arguments)]
+pub async fn finish_sign_in_logic<F, Fut>(
+    store: Arc<dyn SecretStore>,
+    pool: &SqlitePool,
+    generation: &AtomicU64,
+    github_lock: &tokio::sync::Mutex<()>,
+    pending_slot: &tokio::sync::Mutex<Option<PendingSignIn>>,
+    device_code: &str,
+    module_active: impl Fn() -> bool,
+    token: OAuthToken,
+    fetch_login: F,
+) -> Result<String, CmdError>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, GitHubError>>,
+{
+    let login = match fetch_login(format!("Bearer {}", token.access_token)).await {
+        Ok(login) => login,
+        Err(err) => {
+            let mut slot = pending_slot.lock().await;
+            if slot.as_ref().is_some_and(|p| p.device_code == device_code) {
+                *slot = None;
+            }
+            return Err(CmdError::from(err));
+        }
+    };
+    let _g = github_lock.lock().await;
+    if !module_active() {
+        return Err(CmdError::ModuleDisabled);
+    }
+    {
+        let mut slot = pending_slot.lock().await;
+        take_matching_pending(&mut slot, device_code)?;
+    }
+    set_github_token_logic(store, pool, generation, token.access_token).await?;
+    gdb::save_github_login(pool, &login)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(login)
+}
+
+#[tauri::command]
+pub async fn get_github_client_id(state: State<'_, AppState>) -> Result<Option<String>, CmdError> {
+    state.require(crate::modules::ModuleId::Github)?;
+    gdb::load_github_client_id(&state.pool)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn start_github_sign_in(
+    state: State<'_, AppState>,
+    client_id: Option<String>,
+) -> Result<GitHubDeviceCode, CmdError> {
+    state.require(crate::modules::ModuleId::Github)?;
+    let resolved = resolve_client_id(&state.pool, client_id).await?;
+    let oauth_client = oauth::GitHubOAuthClient::new().map_err(map_oauth_err)?;
+    let (pending, shown) = start_sign_in_logic(resolved, Instant::now(), |cid| async move {
+        oauth_client.request_device_code(&cid).await
+    })
+    .await?;
+    state.require(crate::modules::ModuleId::Github)?;
+    // Save only after GitHub accepted the client ID and returned a device code.
+    gdb::save_github_client_id(&state.pool, &pending.client_id)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    *state.github_pending.lock().await = Some(pending);
+    Ok(shown)
+}
+
+#[tauri::command]
+pub async fn poll_github_sign_in(state: State<'_, AppState>) -> Result<GitHubSignInPoll, CmdError> {
+    state.require(crate::modules::ModuleId::Github)?;
+    let pending = state
+        .github_pending
+        .lock()
+        .await
+        .clone()
+        .ok_or(CmdError::GitHubApi)?;
+    let outcome = if Instant::now() >= pending.expires_at {
+        TokenPoll::Expired
+    } else {
+        let oauth_client = oauth::GitHubOAuthClient::new().map_err(map_oauth_err)?;
+        match oauth_client
+            .poll_access_token(&pending.client_id, &pending.device_code)
+            .await
+        {
+            Ok(poll) => poll,
+            Err(err @ (OAuthError::Network | OAuthError::Server | OAuthError::RateLimited)) => {
+                if Instant::now() >= pending.expires_at {
+                    return match commit_poll(
+                        &mut *state.github_pending.lock().await,
+                        &pending.device_code,
+                        PollStep::Fail(CmdError::GitHubCodeExpired),
+                    ) {
+                        Ok(_) => Err(CmdError::GitHubCodeExpired),
+                        Err(e) => Err(e),
+                    };
+                }
+                return Err(map_oauth_err(err));
+            }
+            Err(err) => {
+                return match commit_poll(
+                    &mut *state.github_pending.lock().await,
+                    &pending.device_code,
+                    PollStep::Fail(map_oauth_err(err)),
+                ) {
+                    Ok(_) => Err(CmdError::GitHubApi),
+                    Err(e) => Err(e),
+                };
+            }
+        }
+    };
+    let step = poll_step(&pending, Instant::now(), outcome);
+    match step {
+        PollStep::Wait(_) | PollStep::Fail(_) => {
+            let interval = commit_poll(
+                &mut *state.github_pending.lock().await,
+                &pending.device_code,
+                step,
+            )?;
+            Ok(GitHubSignInPoll::Pending { interval })
+        }
+        PollStep::Granted(token) => {
+            let still_current = state
+                .github_pending
+                .lock()
+                .await
+                .as_ref()
+                .is_some_and(|p| p.device_code == pending.device_code);
+            if !still_current {
+                return Err(CmdError::GitHubApi);
+            }
+            let client = state.github.clone();
+            let login = finish_sign_in_logic(
+                state.secret_store.clone(),
+                &state.pool,
+                &state.github_generation,
+                &state.github_lock,
+                &state.github_pending,
+                &pending.device_code,
+                || state.module_active(crate::modules::ModuleId::Github),
+                token,
+                move |auth| async move { fetch_viewer_login(&client, auth).await },
+            )
+            .await?;
+            Ok(GitHubSignInPoll::Connected { login })
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn cancel_github_sign_in(state: State<'_, AppState>) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Github)?;
+    *state.github_pending.lock().await = None;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn set_github_token(state: State<'_, AppState>, token: String) -> Result<(), CmdError> {
     state.require(crate::modules::ModuleId::Github)?;
     let _g = state.github_lock.lock().await;
+    *state.github_pending.lock().await = None;
     set_github_token_logic(
         state.secret_store.clone(),
         &state.pool,
@@ -1352,6 +1991,7 @@ pub async fn set_github_token(state: State<'_, AppState>, token: String) -> Resu
 pub async fn clear_github_token(state: State<'_, AppState>) -> Result<(), CmdError> {
     state.require(crate::modules::ModuleId::Github)?;
     let _g = state.github_lock.lock().await;
+    *state.github_pending.lock().await = None;
     clear_github_token_logic(
         state.secret_store.clone(),
         &state.pool,

@@ -170,6 +170,11 @@ pub async fn remove_module_data_logic(
         }
         ModuleId::Github => {
             db::github::wipe_github_cache(pool).await.map_err(db_err)?;
+            sqlx::query("DELETE FROM settings WHERE key = ?1")
+                .bind(db::github::GITHUB_CLIENT_ID_KEY)
+                .execute(pool)
+                .await
+                .map_err(db_err)?;
             keychain(&store, |s| s.delete(GITHUB_TOKEN_ACCOUNT)).await?;
         }
         ModuleId::Slack => {
@@ -442,6 +447,9 @@ pub async fn remove_module_data(
         let dir = super::local_tasks::backups_dir(&app)?;
         crate::local_tasks::backup::write_safety(&state.pool, &dir, "before-removal").await?;
     }
+    if id == ModuleId::Github && disabled {
+        *state.github_pending.lock().await = None;
+    }
     if id == ModuleId::Llm && disabled {
         crate::assistant::engine::shut_down(&state).await;
         state.phone.stop().await;
@@ -654,6 +662,30 @@ mod tests {
         assert!(store.get("slack_user_token").unwrap().is_some());
         assert_eq!(db::teams::load_config(&pool).await.unwrap(), None);
         assert_eq!(db::teams::load_identity(&pool).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn remove_github_wipes_cache_client_id_and_token() {
+        let (_d, pool) = pool().await;
+        let store = std::sync::Arc::new(FakeSecretStore::default());
+        store.set("github_token", "ghp").unwrap();
+        store.set("slack_user_token", "x").unwrap();
+        db::github::save_github_login(&pool, "octocat")
+            .await
+            .unwrap();
+        db::github::save_github_client_id(&pool, "Ov23liTestClient1")
+            .await
+            .unwrap();
+        remove_module_data_logic(&pool, store.clone(), &state(&[]), ModuleId::Github)
+            .await
+            .unwrap();
+        assert_eq!(store.get("github_token").unwrap(), None);
+        assert!(store.get("slack_user_token").unwrap().is_some());
+        assert_eq!(db::github::load_github_login(&pool).await.unwrap(), None);
+        assert_eq!(
+            db::github::load_github_client_id(&pool).await.unwrap(),
+            None
+        );
     }
 
     /// Records the thread every keychain call runs on.

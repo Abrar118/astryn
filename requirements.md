@@ -215,9 +215,9 @@ If the user has an installable Slack app and an `xoxp-…` user token with the r
 - Only the refresh token is stored, in the OS keychain, split into ≤1,000-char chunks under `teams_refresh_token.0` … `.7` (Windows Credential Manager caps a secret at 1,280 UTF-16 chars). Access tokens live in memory for one request batch and are never persisted. `TeamsCredentialProvider` is the auth seam.
 - v1 reads **chats only** (1:1, group, meeting): Graph has no per-user read marker for channel messages, and `ChannelMessage.Read.All` needs admin consent. Read-only; no reply or mark-as-read.
 
-### GitHub `[CHOICE: classic PAT]`
+### GitHub `[CHOICE: OAuth device flow or classic PAT]`
 
-A **classic personal access token** with `repo` scope (private-repo visibility); add `read:org` only if org/team membership is queried or testing proves it is required. Stored in the keychain (account `github_token`) and sent as `Authorization: Bearer <token>`. Optional — the app degrades gracefully if no token is set (the dashboard shows a "Connect GitHub" prompt). Classic (not fine-grained) is chosen because fine-grained tokens cannot reliably cover arbitrary collaborations; document the broad-access trade-off and the SAML-SSO authorization requirement. The same token also backs the documentation browser.
+The primary sign-in uses GitHub's OAuth 2.0 device flow (`repo` scope) with the user's own GitHub OAuth App client ID (no client secret; saved as setting `github_client_id`). The `device_code` stays in memory in Rust only, and the resulting access token is verified with `viewer { login }` before replacing the stored token and cache. A **classic personal access token** with `repo` scope remains as a fallback (add `read:org` only if org/team membership is queried or testing proves it is required). Stored in the keychain (account `github_token`) and sent as `Authorization: Bearer <token>`. Optional — the app degrades gracefully if no token is set (the dashboard shows a "Connect GitHub" prompt). Classic (not fine-grained) is chosen because fine-grained tokens cannot reliably cover arbitrary collaborations; document the broad-access trade-off and the SAML-SSO authorization requirement. The same token also backs the documentation browser.
 
 ### Bitbucket Cloud `[CHOICE: Atlassian API token]`
 

@@ -132,7 +132,7 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 - **Per-PR badges** — open/draft, CI status, merge-conflict, and review decision, alongside author + avatar, comment count, repo, and relative update time.
 - **GitHub contribution heatmap** — your real contribution calendar for the last year, beside Open / Needs-review / Changes-requested / Conflict metric tiles.
 - **Linear chip** — a PR whose branch or title carries an issue identifier (e.g. `ENG-123`) links straight to that issue's tab in Astryn.
-- **Classic PAT** stored in the OS keychain; degrades to a quiet "Connect GitHub" prompt when no token is set. Offline-first per-bucket cache with background sync.
+- **Device-flow sign-in (or classic PAT fallback)** stored in the OS keychain; degrades to a quiet "Connect GitHub" prompt when no token is set. Offline-first per-bucket cache with background sync.
 
 #### Bitbucket Cloud
 
@@ -222,7 +222,7 @@ To build from source:
 Each integration is optional, and only needs its credentials if you turn it on. Add them in Settings:
 
 - **Linear:** a personal API key
-- **GitHub:** a **classic** personal access token (`repo` scope), for pull requests and documentation repositories
+- **GitHub:** your own GitHub OAuth app's client ID (device flow, `repo` scope) or a **classic** personal access token (`repo` scope), for pull requests and documentation repositories
 - **Bitbucket Cloud:** an Atlassian API token with the Bitbucket scopes `read:user`, `read:workspace`, `read:repository`, and `read:pullrequest`, plus your account email
 - **Slack:** credentials auto-detected from a local Slack install where possible, or pasted manually
 - **Microsoft Teams:** your own Microsoft app registration's client ID, and optionally a tenant

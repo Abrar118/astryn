@@ -412,7 +412,11 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "sync_github_contributions"
         | "set_github_token"
         | "clear_github_token"
-        | "test_github_connection" => Some(ModuleId::Github),
+        | "test_github_connection"
+        | "get_github_client_id"
+        | "start_github_sign_in"
+        | "poll_github_sign_in"
+        | "cancel_github_sign_in" => Some(ModuleId::Github),
         "set_slack_credentials"
         | "clear_slack_token"
         | "detect_slack_credentials"
