@@ -89,7 +89,7 @@ function ActivityStrip({
     }
   };
   return (
-    <section aria-labelledby={labelId} className="border-y border-border">
+    <section aria-labelledby={labelId}>
       <h2>
         <button
           type="button"
@@ -209,7 +209,7 @@ export function AgendaView() {
 
         {/* Overview: the week's readouts, then a year of due dates folded into one strip. */}
         {hasViewer && (
-          <section aria-label="Week overview" className="border-t border-border">
+          <section aria-label="Week overview">
             <WeekReadouts counts={counts} total={weekTotal} />
           </section>
         )}
@@ -220,11 +220,10 @@ export function AgendaView() {
             tone="success"
             title="Nothing on your plate this week."
             body="Tasks assigned to you and due this week are laid out here by day."
-            className={hasViewer ? undefined : "border-t border-border"}
           />
         ) : (
           <>
-            <p id={hintId} className="border-b border-border px-4 py-2 text-[12px] text-muted-foreground">
+            <p id={hintId} className="px-4 py-2 text-[12px] text-muted-foreground">
               Drag a card onto a day to reschedule it. Keyboard: arrows move between cards, shift + ← / → moves a card a
               day, enter opens it.
             </p>

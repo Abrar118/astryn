@@ -39,7 +39,6 @@ export function DependencyGraphPage() {
           tone="off"
           title="Reading cached tasks…"
           body="The graph appears as soon as tasks and their relations are read."
-          className="border-t border-border"
         />
       ) : (
         <div className="min-h-0 flex-1">

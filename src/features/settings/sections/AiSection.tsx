@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { gooeyToast } from "goey-toast";
+import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -146,19 +147,25 @@ export function AiSection() {
         <form className="dash-zone grid gap-x-3 gap-y-3 px-4 py-4 sm:grid-cols-2" onSubmit={handleLlmSave}>
           <div className="flex flex-col gap-2 sm:col-span-2">
             <Label htmlFor="llm-provider">Provider</Label>
-            <select
-              id="llm-provider"
-              value={provider}
-              onChange={(e) => pickProvider(e.currentTarget.value)}
-              disabled={llmBusy || !presets}
-              className="h-8 w-full cursor-pointer rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30"
-            >
-              {(presets ?? []).map((p) => (
-                <option key={p.id} value={p.id} className="bg-popover text-foreground">
-                  {p.label}
-                </option>
-              ))}
-            </select>
+            <div className="relative">
+              <select
+                id="llm-provider"
+                value={provider}
+                onChange={(e) => pickProvider(e.currentTarget.value)}
+                disabled={llmBusy || !presets}
+                className="h-[34px] w-full appearance-none cursor-pointer rounded-lg border-0 bg-muted pl-2.5 pr-8 text-[13px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              >
+                {(presets ?? []).map((p) => (
+                  <option key={p.id} value={p.id} className="bg-popover text-foreground">
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              />
+            </div>
           </div>
           {onDevice ? (
             <LocalModelPanel />

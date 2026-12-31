@@ -21,7 +21,7 @@ export function ChatReader({
 
   if (messages === null || messages.length === 0) {
     return (
-      <div className="flex items-center gap-3 border-t border-border/70 bg-background py-3 pr-4 pl-11 text-[13px] text-muted-foreground">
+      <div className="mx-3 mb-2 flex items-center gap-3 rounded-lg bg-background py-3 pr-4 pl-8 text-[13px] text-muted-foreground">
         <IndicatorLamp tone="off" />
         {messages === null ? "Reading cached messages…" : "No cached messages."}
       </div>
@@ -29,7 +29,7 @@ export function ChatReader({
   }
 
   return (
-    <div className="flex flex-col gap-3 border-t border-border/70 bg-background py-3 pr-4 pl-11">
+    <div className="mx-3 mb-2 flex flex-col gap-3 rounded-lg bg-background py-3 pr-4 pl-8">
       {messages.map((m) => (
         <div key={m.ts} className="flex flex-col gap-0.5">
           <span className="text-[12px] font-medium text-foreground">{m.userName ?? m.userId ?? "unknown"}</span>

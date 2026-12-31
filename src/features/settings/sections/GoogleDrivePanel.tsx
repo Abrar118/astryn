@@ -103,7 +103,7 @@ export function GoogleDrivePanel({ accounts }: { accounts: GoogleAccountStatus[]
             aria-label="Google Drive account"
             value={accountId ?? ""}
             onChange={(e) => switchAccount(e.currentTarget.value)}
-            className="dash-control h-8 rounded-md border border-input bg-background px-2.5 text-[13px] text-foreground dark:bg-input/30"
+            className="dash-control h-8 rounded-lg border-0 bg-muted px-2.5 text-[13px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
@@ -152,9 +152,9 @@ export function GoogleDrivePanel({ accounts }: { accounts: GoogleAccountStatus[]
       ) : folders.data.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">No folders here.</p>
       ) : (
-        <ul className="flex flex-col gap-0.5" aria-label="Drive folders">
+        <ul className="flex flex-col gap-1" aria-label="Drive folders">
           {folders.data.map((f) => (
-            <li key={f.location} className="flex items-center gap-2 rounded-md px-1 py-0.5">
+            <li key={f.location} className="-mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-foreground/[0.04]">
               {isDrive(f) ? <Users aria-hidden className="size-3.5 shrink-0 text-muted-foreground" /> : <FolderClosed aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
               <button
                 type="button"

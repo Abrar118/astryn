@@ -104,7 +104,7 @@ export function PrSidebar({
   };
 
   return (
-    <aside className="relative flex w-14 shrink-0 flex-col border-r border-sidebar-border bg-sidebar px-1.5 py-3 lg:w-52 lg:px-2">
+    <aside className="relative flex w-14 shrink-0 flex-col bg-sidebar px-1.5 py-3 lg:w-52 lg:px-2">
       <nav aria-label="Pull request queues" className="space-y-0.5">
         {primaryItems.map(({ scope, label, Icon }) => {
           const active = activeScope === scope;
@@ -122,7 +122,7 @@ export function PrSidebar({
                   : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
               }`}
             >
-              <Icon aria-hidden className={`size-4 shrink-0 ${active ? "text-primary" : ""}`} />
+              <Icon aria-hidden className={`size-4 shrink-0 ${active ? "text-primary-text" : ""}`} />
               <span className="hidden min-w-0 flex-1 truncate text-left lg:block">
                 {label}
               </span>
@@ -161,7 +161,7 @@ export function PrSidebar({
           ref={pickerRef}
           role="dialog"
           aria-label="Favorite repository search"
-          className="absolute left-12 top-40 z-40 w-64 rounded-lg border border-border bg-popover p-1.5 shadow-[0_4px_16px_var(--overlay-shadow)] lg:left-2 lg:top-40"
+          className="glass absolute left-12 top-40 z-40 w-64 rounded-xl p-1.5 lg:left-2 lg:top-40"
         >
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
@@ -189,7 +189,7 @@ export function PrSidebar({
             {repositoryQuery.isError && (
               <div
                 role="alert"
-                className="flex items-center gap-2 border-b border-border px-2 py-2 text-[12px] text-foreground"
+                className="flex items-center gap-2 px-2 py-2 text-[12px] text-foreground"
               >
                 <IndicatorLamp tone="warning" />
                 <span className="min-w-0 flex-1">
@@ -257,7 +257,7 @@ export function PrSidebar({
                     stale
                       ? "text-warning"
                       : active
-                        ? "fill-primary/25 text-primary"
+                        ? "fill-primary/25 text-primary-text"
                         : ""
                   }`}
                 />

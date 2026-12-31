@@ -243,10 +243,10 @@ export function PaletteDialog({
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
-        className="issues-overlay flex w-[min(640px,92vw)] flex-col overflow-hidden rounded-lg border border-border bg-popover"
+        className="glass flex w-[min(640px,92vw)] flex-col overflow-hidden rounded-xl"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-3 border-b border-border px-4 py-3">
+        <div className="flex items-center gap-3 px-4 py-3">
           {target === "rightSplit" ? (
             <button
               type="button"
@@ -320,7 +320,7 @@ export function PaletteDialog({
         </div>
 
         {/* Keyboard legend, read like the lowercase legends on the faceplate */}
-        <div aria-hidden className="flex items-center gap-4 border-t border-border px-4 py-2 text-[12px] text-muted-foreground">
+        <div aria-hidden className="flex items-center gap-4 px-4 py-2 text-[12px] text-muted-foreground">
           <span><kbd className="font-sans text-foreground">↑↓</kbd> move</span>
           <span><kbd className="font-sans text-foreground">↵</kbd> open</span>
           <span><kbd className="font-sans text-foreground">esc</kbd> {target === "rightSplit" ? "back" : "close"}</span>
@@ -420,7 +420,7 @@ function IconBtn({ title, onClick, children }: { title: string; onClick: () => v
       title={title}
       aria-label={title}
       onClick={onClick}
-      className="dash-control flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-popover hover:text-foreground"
+      className="dash-control flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
     >
       {children}
     </button>

@@ -62,7 +62,7 @@ export function GoogleEventDetail({
       aria-label={`Event: ${e.title}`}
       tabIndex={-1}
       style={style}
-      className="flex max-h-[24rem] flex-col gap-2.5 overflow-y-auto rounded-lg border border-border bg-popover p-3 text-[13px] text-foreground shadow-[0_4px_16px_var(--overlay-shadow)] outline-none"
+      className="glass flex max-h-[24rem] flex-col gap-2.5 overflow-y-auto rounded-xl p-3 text-[13px] text-foreground outline-none"
     >
       <div className="flex items-start gap-2">
         <span

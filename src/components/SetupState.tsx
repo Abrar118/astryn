@@ -17,10 +17,10 @@ export function SetupState({
 }) {
   return (
     <main className="flex h-full flex-col bg-background">
-      <header className="border-b border-border px-4 pt-4 pb-3">
+      <header className="px-4 pt-4 pb-3">
         <h1 className="text-[20px] font-semibold tracking-tight text-foreground">{title}</h1>
       </header>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border px-4 py-4">
+      <div className="mx-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-card px-4 py-4">
         <IndicatorLamp tone="off" />
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-medium text-foreground">Not connected</p>

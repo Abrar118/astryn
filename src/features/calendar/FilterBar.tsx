@@ -22,7 +22,7 @@ function Select({
         aria-label={label}
         value={value}
         onChange={onChange}
-        className="dash-control h-7 cursor-pointer appearance-none rounded-md border border-border bg-secondary/40 pl-2.5 pr-7 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+        className="dash-control h-7 cursor-pointer appearance-none rounded-md border-0 bg-muted pl-2.5 pr-7 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
       >
         {children}
       </select>

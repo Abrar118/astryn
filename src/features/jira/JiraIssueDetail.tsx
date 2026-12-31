@@ -79,7 +79,7 @@ export function jiraDetailModel({ source, detail: d }: JiraDetailResult): Detail
       ...d.comments.map((c) => ({
         key: c.id,
         node: (
-          <div className="rounded-lg border border-border bg-card px-3.5 py-3">
+          <div className="rounded-xl bg-card px-3.5 py-3">
             <div className="flex items-center gap-2">
               <Avatar name={c.author ?? "Unknown"} size={22} />
               <span className="text-[13px] font-medium text-foreground">{c.author ?? "Unknown"}</span>

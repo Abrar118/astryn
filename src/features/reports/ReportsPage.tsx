@@ -96,7 +96,7 @@ export function ReportsPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <div role="tablist" aria-label="Report type" className="flex gap-0.5 rounded-lg border border-border bg-sidebar p-0.5">
+            <div role="tablist" aria-label="Report type" className="flex gap-0.5 rounded-lg bg-muted p-0.5">
               {KINDS.map(({ kind: k, label }) => (
                 <button
                   key={k}
@@ -137,7 +137,7 @@ export function ReportsPage() {
           </div>
         </header>
 
-        <dl className="flex flex-wrap items-center gap-x-6 gap-y-1.5 border-y border-border py-2.5 text-[12px]">
+        <dl className="flex flex-wrap items-center gap-x-6 gap-y-1.5 py-1 text-[12px]">
           <div className="flex items-baseline gap-1.5">
             <dt className="text-muted-foreground">{kind === "daily" ? "covers work since" : "week of"}</dt>
             <dd className="text-foreground">{win.sinceLabel} · Asia/Dhaka</dd>
@@ -171,14 +171,14 @@ export function ReportsPage() {
         </dl>
 
         {slot.result?.llmError && (
-          <p className="flex items-start gap-2 rounded-lg border border-warning/40 px-4 py-3 text-[12px] text-foreground">
+          <p className="flex items-start gap-2 rounded-xl bg-card px-4 py-3 text-[12px] text-foreground">
             <IndicatorLamp tone="warning" className="mt-1" />
             <span>AI pass failed — this is the deterministic fact sheet. {slot.result.llmError}</span>
           </p>
         )}
 
         <article aria-label="Report" className="dash-panel overflow-hidden">
-          <div className="flex items-center justify-between gap-3 border-b border-border px-6 py-2.5">
+          <div className="flex items-center justify-between gap-3 px-6 py-2.5">
             <span role="status" className="flex items-center gap-2 text-[12px] text-muted-foreground">
               <IndicatorLamp tone={status.tone} />
               {status.label}
@@ -233,7 +233,7 @@ export function ReportsPage() {
               <ChevronRight aria-hidden className="size-3.5 transition-transform group-open:rotate-90" />
               Source facts
             </summary>
-            <pre className="mt-2 whitespace-pre-wrap rounded-lg border border-border px-4 py-3 font-mono text-[12px] leading-relaxed text-muted-foreground">
+            <pre className="mt-2 whitespace-pre-wrap rounded-xl bg-card px-4 py-3 font-mono text-[12px] leading-relaxed text-muted-foreground">
               {slot.result.factSheet}
             </pre>
           </details>

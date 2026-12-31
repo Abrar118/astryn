@@ -282,9 +282,9 @@ export function PrDrawerOverview({
           )}
         </section>
 
-        <section className="mt-10 border-t border-border pt-5">
+        <section className="mt-10 pt-2">
           <h2 className="text-[13px] font-semibold tracking-tight text-foreground">Activity</h2>
-          <div aria-label="Pull request activity" className="mt-1 divide-y divide-border/70">
+          <div aria-label="Pull request activity" className="mt-1 flex flex-col gap-1">
             {!detail ? (
               <p className="py-3 text-[13px] text-muted-foreground">
                 Activity loads with live details.
@@ -312,7 +312,7 @@ export function PrDrawerOverview({
 
       <aside
         aria-label="Pull request metadata"
-        className="divide-y divide-border rounded-lg border border-border bg-card xl:sticky xl:top-6"
+        className="flex flex-col gap-2 rounded-xl bg-card p-1 xl:sticky xl:top-6"
       >
         <section className="px-4 py-3.5">
           <Legend>status</Legend>

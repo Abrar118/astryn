@@ -55,7 +55,7 @@ function HoverCard({
     <div
       role="tooltip"
       style={{ top, left, width: CARD_WIDTH }}
-      className="pointer-events-none issues-overlay fixed z-50 rounded-lg border border-border bg-popover p-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-150"
+      className="glass pointer-events-none fixed z-50 rounded-xl p-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-150"
     >
       {/* Top row */}
       <div className="mb-2 flex items-center gap-2">
@@ -71,8 +71,8 @@ function HoverCard({
       {/* Title */}
       <p className="line-clamp-2 font-medium text-foreground">{target.title}</p>
 
-      {/* Divider */}
-      <div className="my-2.5 border-t border-border" />
+      {/* Spacing */}
+      <div className="mt-2.5" />
 
       {/* Bottom row */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -167,7 +167,7 @@ export function IssueMentionPill({
         onMouseLeave={cancelOpen}
         onFocus={scheduleOpen}
         onBlur={cancelOpen}
-        className="mx-px inline-flex items-center gap-1 rounded-md border border-border bg-secondary/70 px-1.5 py-0.5 align-baseline text-[0.85em] font-medium text-foreground no-underline transition-colors hover:bg-accent"
+        className="mx-px inline-flex items-center gap-1 rounded-md bg-secondary/70 px-1.5 py-0.5 align-baseline text-[0.85em] font-medium text-foreground no-underline transition-colors hover:bg-accent"
       >
         <StatusIcon type={target.stateType} color={target.stateColor} />
         <span className="text-muted-foreground">{target.identifier}</span>

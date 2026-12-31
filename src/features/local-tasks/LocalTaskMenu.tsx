@@ -79,7 +79,7 @@ export function LocalTaskMenu({ task, x, y, onClose }: { task: LocalTask; x: num
       ref={ref}
       role="menu"
       aria-label={`${task.identifier} actions`}
-      className="lt-overlay fixed z-50 w-60 rounded-lg border border-border bg-popover p-1"
+      className="glass fixed z-50 w-60 rounded-xl p-1"
       style={{ left, top }}
     >
       <button type="button" className={ITEM} onClick={() => (setParams({ issue: task.id }), onClose())}>
@@ -91,14 +91,14 @@ export function LocalTaskMenu({ task, x, y, onClose }: { task: LocalTask; x: num
       <button type="button" className={ITEM} onClick={() => (openIssueInRightSplit(task.id), onClose())}>
         <SquareSplitHorizontal className="size-4 text-muted-foreground" /> Open to the side
       </button>
-      <div className="my-1 h-px bg-border" />
+      <div className="my-1 h-px" />
       {subButton("status", <StatusIcon type={task.stateType} color={task.stateColor} />, "Status")}
       {sub === "status" &&
         statuses.map((s) => (
           <button key={s.id} type="button" className={cn(ITEM, "pl-7")} onClick={() => patch({ stateId: s.id })}>
             <StatusIcon type={s.category} color={s.color} />
             <span className="flex-1">{s.name}</span>
-            {s.id === task.stateId && <Check className="size-3.5 text-primary" />}
+            {s.id === task.stateId && <Check className="size-3.5 text-primary-text" />}
           </button>
         ))}
       {subButton("priority", <SignalHigh className="size-4 text-muted-foreground" />, "Priority")}
@@ -107,7 +107,7 @@ export function LocalTaskMenu({ task, x, y, onClose }: { task: LocalTask; x: num
           <button key={p.value} type="button" className={cn(ITEM, "pl-7")} onClick={() => patch({ priority: p.value })}>
             <PriorityLamp value={p.value} />
             <span className="flex-1">{p.label}</span>
-            {p.value === task.priority && <Check className="size-3.5 text-primary" />}
+            {p.value === task.priority && <Check className="size-3.5 text-primary-text" />}
           </button>
         ))}
       {subButton("due", <CalendarClock className="size-4 text-muted-foreground" />, "Due date")}
@@ -120,7 +120,7 @@ export function LocalTaskMenu({ task, x, y, onClose }: { task: LocalTask; x: num
       <button type="button" className={ITEM} onClick={() => patch({ assigneeId: mine ? null : LOCAL_ME })}>
         <User className="size-4 text-muted-foreground" /> {mine ? "Unassign me" : "Assign to me"}
       </button>
-      <div className="my-1 h-px bg-border" />
+      <div className="my-1 h-px" />
       {confirm ? (
         <button
           type="button"

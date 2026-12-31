@@ -43,7 +43,7 @@ function InlineName({
         }
       }}
       onBlur={() => (value.trim() && value.trim() !== initial ? onSave(value.trim()) : onCancel())}
-      className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-ring focus:ring-[3px] focus:ring-ring/50 dark:bg-input/30"
+      className="h-7 w-full rounded-md border-0 bg-muted px-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
     />
   );
 }
@@ -70,7 +70,7 @@ function ConfirmDelete({ label, warning, onDelete }: { label: string; warning: s
 
 const MENU_BUTTON =
   "lt-focus flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100";
-const MENU_PANEL = "lt-overlay w-56 rounded-lg border border-border bg-popover p-1";
+const MENU_PANEL = "glass w-56 rounded-xl p-1";
 
 export type SidebarActions = {
   onWorkflow: (scope: { kind: "space" | "list"; id: string; name: string }) => void;
@@ -172,7 +172,7 @@ export function TaskSidebar({
   const takenKeys = tree.lists.map((l) => l.key);
 
   return (
-    <nav aria-label="Spaces and lists" className="lt-nav flex h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
+    <nav aria-label="Spaces and lists" className="lt-nav flex h-full shrink-0 flex-col bg-sidebar">
       <div className="flex h-11 items-center justify-between pl-4 pr-2">
         <span className="text-[12px] font-medium text-muted-foreground">spaces</span>
         <button

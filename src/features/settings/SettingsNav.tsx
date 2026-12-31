@@ -74,11 +74,11 @@ function NavItem({ label, icon: Icon, tint, selected, onSelect, title, children 
       title={title}
       onClick={onSelect}
       className={cn(
-        "dash-control flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors",
-        selected ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+        "dash-control flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors",
+        selected ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
       )}
     >
-      <Icon aria-hidden className={cn("size-4 shrink-0", tint || (selected ? "text-primary" : "text-muted-foreground"))} />
+      <Icon aria-hidden className={cn("size-4 shrink-0", tint || (selected ? "text-primary-text" : "text-muted-foreground"))} />
       <span className="truncate">{label}</span>
       {children}
     </button>
@@ -101,7 +101,7 @@ export function SettingsNav({
   return (
     <nav
       aria-label="Settings sections"
-      className="drawer-scrollbar flex w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border bg-background px-3 pb-6 pt-8"
+      className="drawer-scrollbar flex w-56 shrink-0 flex-col gap-4 overflow-y-auto bg-background px-3.5 pt-8 pb-6"
     >
       <span className="px-2 pb-1 text-[15px] font-semibold tracking-tight text-foreground">Settings</span>
       {visibleGroups.map((group) => (

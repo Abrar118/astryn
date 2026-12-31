@@ -120,7 +120,7 @@ export function PrContextMenu({
           onClose();
         }
       }}
-      className="fixed z-50 w-52 rounded-lg border border-border bg-popover p-1 text-foreground shadow-[0_4px_16px_var(--overlay-shadow)]"
+      className="glass fixed z-50 w-52 rounded-xl p-1 text-foreground"
     >
       <MenuRow
         icon={<Copy className="size-4" />}
@@ -148,7 +148,7 @@ export function PrContextMenu({
           }
         })}
       />
-      <div className="my-1 h-px bg-border/70" />
+      <div className="my-1 h-px" />
       <MenuRow
         icon={<Star className={`size-4 ${favorite ? "fill-current" : ""}`} />}
         label={favorite ? "Unfavorite repository" : "Favorite repository"}

@@ -47,7 +47,7 @@ export function JiraTaskMenu({ task, x, y, onClose }: { task: Task; x: number; y
       ref={ref}
       role="menu"
       aria-label={`${task.identifier} actions`}
-      className="lt-overlay fixed z-50 w-56 rounded-lg border border-border bg-popover p-1"
+      className="glass fixed z-50 w-56 rounded-xl p-1"
       style={{ left: Math.min(x, window.innerWidth - 232), top: Math.min(y, window.innerHeight - 190) }}
     >
       <button type="button" className={ITEM} onClick={run(() => setParams({ issue: task.id }))}>
@@ -59,7 +59,7 @@ export function JiraTaskMenu({ task, x, y, onClose }: { task: Task; x: number; y
       <button type="button" className={ITEM} onClick={run(() => openIssueInRightSplit(task.id))}>
         <SquareSplitHorizontal className="size-4 text-muted-foreground" /> Open to the side
       </button>
-      <div className="my-1 h-px bg-border" />
+      <div className="my-1 h-px" />
       <button
         type="button"
         className={ITEM}

@@ -88,7 +88,7 @@ function LabelChip({ children, title }: { children: ReactNode; title?: string })
   return (
     <span
       title={title}
-      className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-2 py-px text-[12px] text-muted-foreground"
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-muted px-2 py-px text-[12px] text-muted-foreground"
     >
       {children}
     </span>
@@ -247,7 +247,7 @@ export function IssueRow({
     <div
       onClick={() => onOpen(issue.id)}
       onContextMenu={onContextMenu}
-      className="issue-row group cursor-pointer transition-colors hover:bg-accent"
+      className="issue-row group mb-1 cursor-pointer rounded-lg transition-colors hover:bg-accent"
     >
       {/* Per-row horizontal scroll: in a narrow (split) pane the dense meta
           cluster overflows this row alone, instead of shifting the whole list. */}

@@ -110,7 +110,7 @@ export function CommentComposer({
     <EditorErrorBoundary fallback={<div className="text-sm text-muted-foreground">Composer unavailable.</div>}>
       <div
         data-comment-composer={variant}
-        className="rounded-lg border border-input bg-card transition-colors focus-within:border-ring"
+        className="rounded-xl border-0 bg-muted transition-colors focus-within:ring-2 focus-within:ring-ring"
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
           if (e.key === "Escape" && onCancel) { e.preventDefault(); onCancel(); }

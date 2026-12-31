@@ -45,8 +45,8 @@ export function ReportSectionsPicker({ kind }: { kind: ReportKind }) {
     <Popover
       align="end"
       buttonTitle="Choose what goes into this report"
-      buttonClassName="dash-control inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-[13px] text-foreground hover:bg-sidebar-accent"
-      panelClassName="w-64 rounded-lg border border-border bg-popover p-2 shadow-[0_4px_16px_var(--overlay-shadow)]"
+      buttonClassName="dash-control inline-flex items-center gap-1.5 rounded-md border-0 bg-muted px-2.5 py-1 text-[13px] text-foreground hover:bg-accent"
+      panelClassName="glass w-64 rounded-xl p-2"
       button={
         <>
           <ListChecks aria-hidden className="size-3.5 text-muted-foreground" />

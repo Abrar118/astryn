@@ -12,8 +12,9 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Send, Square } from "lucide-react";
+import { ArrowUp, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   ASSISTANT_KEYS,
   otherModelName,
@@ -246,6 +247,15 @@ export function ChatTab({
   const trimmedCount = charCount(draft.trim());
   const tooLong = count > MAX_MESSAGE_CHARS;
 
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "34px";
+    if (draft) {
+      el.style.height = `${Math.max(34, Math.min(100, el.scrollHeight))}px`;
+    }
+  }, [draft, inputRef]);
+
   const send = async (targetChannelId: number, text: string, replace: boolean) => {
     const trimmed = text.trim();
     if (runningRef.current) return;
@@ -342,7 +352,7 @@ export function ChatTab({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="drawer-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3"
+        className="drawer-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3"
       >
         {historyLoading && history.length === 0 && (
           <p className="text-[13px] text-muted-foreground">Loading messages…</p>
@@ -353,19 +363,22 @@ export function ChatTab({
           </p>
         )}
         {!historyLoading && !historyError && history.length === 0 && !(isRunningHere && pendingUser !== null) && (
-          <p className="text-[13px] text-muted-foreground">{emptyText}</p>
+          <p className="my-auto text-center text-[13px] text-muted-foreground">{emptyText}</p>
         )}
 
         {history.map((msg) => {
           const time = formatDhakaTime(msg.createdAt);
           if (msg.role === "user") {
             return (
-              <div key={msg.id} className="ml-8 rounded-lg border border-border bg-card px-3 py-2">
-                <p className="whitespace-pre-wrap break-words text-[13px] text-foreground">
+              <div
+                key={msg.id}
+                className="max-w-[84%] self-end rounded-[14px] rounded-br-[5px] bg-muted px-3.5 py-2"
+              >
+                <p className="whitespace-pre-wrap break-words text-[13.5px] text-foreground">
                   {msg.content}
                 </p>
                 {time && (
-                  <p className="mt-1 text-right text-[11px] tabular-nums text-muted-foreground">
+                  <p className="mt-0.5 text-right text-[11px] tabular-nums text-muted-foreground">
                     {time}
                   </p>
                 )}
@@ -374,7 +387,7 @@ export function ChatTab({
           }
           return (
             <div key={msg.id} className="mr-4 flex flex-col gap-1">
-              <span className="text-[11px] font-medium text-muted-foreground">
+              <span className="text-[11.5px] font-medium text-muted-foreground">
                 Assistant{time ? ` · ${time}` : ""}
               </span>
               <AssistantMarkdown content={msg.content} />
@@ -383,8 +396,8 @@ export function ChatTab({
         })}
 
         {isRunningHere && pendingUser !== null && (
-          <div className="ml-8 rounded-lg border border-border bg-card px-3 py-2">
-            <p className="whitespace-pre-wrap break-words text-[13px] text-foreground">
+          <div className="max-w-[84%] self-end rounded-[14px] rounded-br-[5px] bg-muted px-3.5 py-2">
+            <p className="whitespace-pre-wrap break-words text-[13.5px] text-foreground">
               {pendingUser}
             </p>
           </div>
@@ -392,27 +405,31 @@ export function ChatTab({
 
         {isRunningHere && (
           <div className="mr-4 flex flex-col gap-1">
-            <span className="text-[11px] font-medium text-muted-foreground">Assistant</span>
+            <span className="text-[11.5px] font-medium text-muted-foreground">Assistant</span>
             {liveAnswer ? (
               <AssistantMarkdown content={liveAnswer} />
             ) : (
-              <p className="text-[13px] text-muted-foreground">Thinking…</p>
+              <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+                <span>Thinking…</span>
+                <span aria-hidden className="inline-block h-3.5 w-1.5 rounded-[2px] bg-primary-text animate-pulse motion-reduce:animate-none" />
+              </p>
             )}
           </div>
         )}
       </div>
 
-      <div className="flex shrink-0 flex-col gap-2 border-t border-border bg-background px-3 py-3">
+      <div className="flex shrink-0 flex-col gap-2 px-3 pt-1 pb-2.5">
         {status?.router === "down" && !error && !otherModel && (
-          <p className="rounded-md border border-warning/40 bg-card px-3 py-2 text-[12px] text-foreground">
-            {SERVER_DOWN_MSG}
+          <p className="flex items-center gap-2 rounded-xl bg-card px-3 py-2 text-[12px] text-foreground dark:bg-muted">
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
+            <span>{SERVER_DOWN_MSG}</span>
           </p>
         )}
 
         {otherModel && (
           <div
             role="alert"
-            className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-[12px] text-foreground"
+            className="flex flex-wrap items-center gap-2 rounded-xl bg-card px-3 py-2 text-[12px] text-foreground dark:bg-muted"
           >
             <span className="min-w-0 flex-1 break-words">
               {otherModel.name} is loaded. Replace it with Qwen?
@@ -441,8 +458,9 @@ export function ChatTab({
         {error && (
           <div
             role="alert"
-            className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 bg-card px-3 py-2 text-[12px] text-foreground"
+            className="flex flex-wrap items-center gap-2 rounded-xl bg-card px-3 py-2 text-[12px] text-foreground dark:bg-muted"
           >
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
             <span className="min-w-0 flex-1 break-words text-destructive">{error}</span>
             <Button
               type="button"
@@ -457,7 +475,7 @@ export function ChatTab({
         )}
 
         {isRunningElsewhere && (
-          <div className="flex items-center justify-between gap-2 rounded-md bg-muted px-3 py-1.5 text-[12px] text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 rounded-xl bg-muted px-3 py-1.5 text-[12px] text-muted-foreground">
             <span className="min-w-0 truncate">
               Answering in &ldquo;{runningChannelName}&rdquo;…
             </span>
@@ -473,55 +491,59 @@ export function ChatTab({
           </div>
         )}
 
-        <textarea
-          ref={inputRef}
-          value={draft}
-          readOnly={isRunningHere}
-          onChange={(e) => {
-            setDraftFor(channelId, e.currentTarget.value);
-            if (error) setErrorFor(channelId, undefined);
-          }}
-          onKeyDown={onKeyDown}
-          rows={3}
-          aria-label="Message"
-          aria-invalid={tooLong || undefined}
-          placeholder="Ask the assistant…"
-          className="w-full resize-none rounded-lg border-0 bg-muted px-2.5 py-2 text-[13px] text-foreground outline-none ring-0 placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-50 aria-invalid:ring-2 aria-invalid:ring-destructive"
-        />
-
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className={`text-[11px] tabular-nums ${tooLong ? "text-destructive" : "text-muted-foreground"}`}
-          >
-            {tooLong
-              ? `Too long (${count.toLocaleString()} / 8,000)`
-              : count >= 7_000
-                ? `${count.toLocaleString()} / 8,000`
-                : "Enter to send · Shift+Enter for new line"}
-          </span>
+        <div className="flex items-end gap-1.5 rounded-[22px] bg-muted p-1 focus-within:ring-2 focus-within:ring-ring has-[textarea[aria-invalid=true]]:ring-2 has-[textarea[aria-invalid=true]]:ring-destructive">
+          <textarea
+            ref={inputRef}
+            value={draft}
+            readOnly={isRunningHere}
+            onChange={(e) => {
+              setDraftFor(channelId, e.currentTarget.value);
+              if (error) setErrorFor(channelId, undefined);
+            }}
+            onKeyDown={onKeyDown}
+            rows={1}
+            aria-label="Message"
+            aria-invalid={tooLong || undefined}
+            placeholder="Ask the assistant…"
+            className="no-scrollbar min-h-[34px] max-h-[100px] min-w-0 flex-1 resize-none rounded-[18px] border-0 bg-transparent px-3 py-[7px] text-[13.5px] leading-[20px] text-foreground outline-none ring-0 placeholder:text-muted-foreground read-only:opacity-50"
+          />
 
           {isRunningHere ? (
-            <Button
+            <button
               type="button"
-              variant="outline"
-              size="sm"
+              aria-label="Stop"
               onClick={() => void handleStop()}
+              className="dash-control flex size-[34px] shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/90"
             >
-              <Square className="size-3.5" aria-hidden />
-              Stop
-            </Button>
+              <Square className="size-3.5 fill-current" aria-hidden />
+            </button>
           ) : (
-            <Button
+            <button
               type="button"
-              size="sm"
+              aria-label="Send"
               disabled={isRunningElsewhere || trimmedCount === 0 || tooLong}
               onClick={() => void send(channelId, draft, false)}
+              className={cn(
+                "dash-control flex size-[34px] shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-default disabled:opacity-50",
+                !isRunningElsewhere && trimmedCount > 0 && !tooLong
+                  ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                  : "bg-transparent text-muted-foreground",
+              )}
             >
-              <Send className="size-3.5" aria-hidden />
-              Send
-            </Button>
+              <ArrowUp className="size-4" aria-hidden />
+            </button>
           )}
         </div>
+
+        <span
+          className={`block text-center text-[11px] tabular-nums ${tooLong ? "text-destructive" : "text-muted-foreground"}`}
+        >
+          {tooLong
+            ? `Too long (${count.toLocaleString()} / 8,000)`
+            : count >= 7_000
+              ? `${count.toLocaleString()} / 8,000`
+              : "Enter to send · Shift+Enter for new line"}
+        </span>
       </div>
     </div>
   );

@@ -309,7 +309,7 @@ export function GoogleSection() {
         ) : accounts.length === 0 ? (
           <ConnectionReadout state="not_configured" text="Not signed in" />
         ) : (
-          <ul aria-label="Google accounts" className="divide-y divide-border/70">
+          <ul aria-label="Google accounts" className="flex flex-col gap-1.5">
             {accounts.map((account) => {
               const label = accountLabel(account);
               const needsReconnect = account.reconnect.length > 0 || account.state === "not_configured";

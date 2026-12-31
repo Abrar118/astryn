@@ -15,7 +15,7 @@ function Segmented<T extends string>({
   options: { value: T; label: string }[];
 }) {
   return (
-    <div role="group" aria-label={label} className="flex items-center rounded-lg border border-border p-0.5">
+    <div role="group" aria-label={label} className="flex items-center rounded-lg bg-muted p-0.5">
       {options.map((o) => (
         <button
           key={o.value}
@@ -23,7 +23,7 @@ function Segmented<T extends string>({
           aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
           className={`dash-control rounded-md px-2 py-1 text-[12px] font-medium transition-colors ${
-            value === o.value ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
+            value === o.value ? "bg-card text-foreground" : "text-muted-foreground hover:text-foreground"
           }`}
         >
           {o.label}
@@ -80,10 +80,10 @@ export function PrToolbar({
         aria-pressed={groupByRepo}
         onClick={() => setGroupByRepo(!groupByRepo)}
         title="Group by repository"
-        className={`dash-control flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[12px] font-medium transition-colors ${
+        className={`dash-control flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium transition-colors ${
           groupByRepo
-            ? "border-input bg-accent text-foreground"
-            : "border-border text-muted-foreground hover:text-foreground"
+            ? "bg-accent text-foreground"
+            : "bg-muted text-muted-foreground hover:text-foreground"
         }`}
       >
         <Layers aria-hidden className="size-3.5" /> Group

@@ -38,7 +38,7 @@ function Snippet({ label, text }: { label: string; text: string }) {
           Copy
         </Button>
       </div>
-      <pre className="overflow-x-auto rounded-lg border border-input bg-transparent p-3 font-mono text-[12px] text-foreground">
+      <pre className="overflow-x-auto rounded-lg border-0 bg-muted p-3 font-mono text-[12px] text-foreground">
         {text}
       </pre>
     </div>

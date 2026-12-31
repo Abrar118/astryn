@@ -187,7 +187,7 @@ export function SplitLayout() {
               {/* The pane is a raised panel inset from the chrome: tone, not lines, separates it. */}
               <div
                 className={cn(
-                  "mx-1.5 mb-1.5 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background",
+                  "mx-1.5 mb-1.5 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-background",
                   !showStrip && "mt-1.5",
                 )}
               >
@@ -233,7 +233,7 @@ export function SplitLayout() {
                 swapPanes();
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="pointer-events-auto flex size-6 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground opacity-0 shadow transition-opacity hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+              className="glass pointer-events-auto flex size-6 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
             >
               <ArrowLeftRight className="size-3.5" />
             </button>
@@ -246,7 +246,7 @@ export function SplitLayout() {
 
       <DragOverlay dropAnimation={null}>
         {activeDragTab ? (
-          <div className="flex cursor-grabbing items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs text-foreground shadow-[0_4px_16px_var(--overlay-shadow)]">
+          <div className="glass flex cursor-grabbing items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-foreground">
             <span className="flex shrink-0">{tabIcon(activeDragTab, issues ?? [])}</span>
             <span className="max-w-[12rem] truncate">{tabLabel(activeDragTab, issues ?? [])}</span>
           </div>

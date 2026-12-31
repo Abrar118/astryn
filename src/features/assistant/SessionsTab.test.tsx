@@ -82,14 +82,14 @@ describe("SessionsTab", () => {
     expect(items).toHaveLength(2);
 
     expect(items[0]).toHaveTextContent("astryn");
-    expect(items[0]).toHaveTextContent("claude");
+    expect(items[0]).toHaveTextContent("Claude Code");
     expect(items[0]).toHaveTextContent("running");
     expect(items[0]).toHaveTextContent("feat/sessions");
     expect(items[0]).toHaveTextContent("3 changed files");
 
     expect(items[1]).toHaveTextContent("docs");
-    expect(items[1]).toHaveTextContent("antigravity");
-    expect(items[1]).toHaveTextContent("ended (exit 1)");
+    expect(items[1]).toHaveTextContent("Antigravity");
+    expect(items[1]).toHaveTextContent("Stopped with an error");
     expect(items[1]).toHaveTextContent("main");
     expect(items[1]).toHaveTextContent("1 changed file");
 

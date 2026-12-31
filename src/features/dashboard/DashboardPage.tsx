@@ -149,7 +149,7 @@ function DialScale({
           aria-label={overdue === null ? "Overdue: not cached. Open the agenda" : `Overdue: ${overdue}. Open the agenda`}
           className="dash-control dash-dial-past"
         >
-          <span className={cn("dash-numeral text-[32px]", overdue ? "text-destructive" : "text-muted-foreground")}>
+          <span className={cn("dash-numeral text-[32px]", overdue ? "text-foreground" : "text-muted-foreground")}>
             {overdue ?? "—"}
           </span>
           <span className="flex h-2 items-center gap-0.5">
@@ -159,15 +159,17 @@ function DialScale({
           </span>
           <span className="text-[12px] text-muted-foreground">overdue</span>
         </button>
-        <div role="group" aria-label="Due in the next 7 days" className="dash-dial-days">
-          <span aria-hidden className="dash-needle" />
+        <div role="group" aria-label="Due in the next 7 days" className="grid min-w-0 grid-cols-7 gap-1">
           {days.map((day, index) => (
             <button
               key={day.date}
               type="button"
               onClick={onOpen}
               aria-label={`${index === 0 ? "Today, " : ""}${longDay(day.date)}: ${available ? day.count : "not cached"} due`}
-              className="dash-control dash-day"
+              className={cn(
+                "dash-control flex min-w-0 flex-col items-start gap-1 rounded-lg px-2 py-1.5 text-left transition-colors",
+                index === 0 ? "bg-muted hover:bg-accent" : "hover:bg-foreground/5",
+              )}
             >
               <span className="dash-numeral h-6 text-[22px] text-foreground">
                 {available && day.count > 0 ? day.count : ""}
@@ -180,7 +182,7 @@ function DialScale({
               <DayTicks />
               <span className={cn(
                 "text-[12px] tabular-nums",
-                index === 0 ? "font-semibold text-foreground" : "text-muted-foreground",
+                index === 0 ? "font-semibold text-primary-text" : "text-muted-foreground",
               )}>
                 <span className="dash-day-name">{index === 0 ? "today" : shortDay(day.date)}</span>{" "}
                 <span className="dash-day-date">{Number(day.date.slice(8))}</span>
@@ -228,7 +230,7 @@ function Readouts({ readouts }: { readouts: Readout[] }) {
             ) : (
               <span className={cn(
                 "dash-numeral text-[28px]",
-                r.alarm && r.value ? "text-destructive" : "text-foreground",
+                r.value ? "text-foreground" : "text-muted-foreground",
               )}>
                 {r.value ?? "—"}
               </span>
@@ -324,62 +326,71 @@ function AttentionRow({
           <span className="truncate text-[14px] font-medium text-foreground">{item.title}</span>
         )}
         <span className={cn(
-          "dash-queue-detail text-right text-[12px]",
-          item.tone === "danger" ? "text-destructive" : "text-muted-foreground",
+          "dash-queue-detail inline-flex items-center justify-end gap-1.5 text-right text-[12px]",
+          item.tone === "danger" ? "text-foreground" : "text-muted-foreground",
         )}>
-          {item.ticket && <span className="mr-2 font-mono text-muted-foreground">{item.ticket}</span>}
+          {item.ticket && <span className="mr-0.5 font-mono text-muted-foreground">{item.ticket}</span>}
+          {item.tone === "danger" && (
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
+          )}
           {item.detail}
         </span>
       </button>
-      <div className="absolute top-1/2 right-[10px] flex -translate-y-1/2 items-center gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-        {item.assistantKey && onLabel && (
-          <>
+      {(onDismiss || (item.assistantKey && onLabel)) && (
+        <div className="glass pointer-events-none absolute top-1/2 right-2.5 flex -translate-y-1/2 items-center gap-0.5 rounded-full p-[3px] opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+          {item.assistantKey && onLabel && (
+            <>
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-pressed={item.labelled === true}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onLabel(item.assistantKey!, true);
+                }}
+                className={cn(
+                  "dash-control rounded-full px-2.5 py-1 text-[12px] leading-none font-medium transition-colors",
+                  item.labelled === true
+                    ? "bg-primary text-primary-foreground"
+                    : "text-foreground hover:bg-foreground/10",
+                )}
+              >
+                Urgent
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-pressed={item.labelled === false}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onLabel(item.assistantKey!, false);
+                }}
+                className={cn(
+                  "dash-control rounded-full px-2.5 py-1 text-[12px] leading-none font-medium transition-colors",
+                  item.labelled === false
+                    ? "bg-primary text-primary-foreground"
+                    : "text-foreground hover:bg-foreground/10",
+                )}
+              >
+                Not urgent
+              </button>
+            </>
+          )}
+          {/* Pointer only: the keyboard dismisses the focused row with x. */}
+          {onDismiss && (
             <button
               type="button"
               tabIndex={-1}
-              aria-pressed={item.labelled === true}
-              onClick={(event) => {
-                event.stopPropagation();
-                onLabel(item.assistantKey!, true);
-              }}
-              className={cn(
-                "dash-control rounded-md border border-border bg-card px-2 py-1 text-[12px] leading-none transition-colors hover:bg-accent hover:text-foreground",
-                item.labelled === true ? "font-medium text-foreground" : "text-muted-foreground",
-              )}
+              aria-label={`Dismiss ${item.context}`}
+              title="Dismiss until it changes (x)"
+              onClick={onDismiss}
+              className="dash-control flex size-7 items-center justify-center rounded-full text-foreground transition-colors hover:bg-foreground/10"
             >
-              Urgent
+              <X className="size-3.5" />
             </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-pressed={item.labelled === false}
-              onClick={(event) => {
-                event.stopPropagation();
-                onLabel(item.assistantKey!, false);
-              }}
-              className={cn(
-                "dash-control rounded-md border border-border bg-card px-2 py-1 text-[12px] leading-none transition-colors hover:bg-accent hover:text-foreground",
-                item.labelled === false ? "font-medium text-foreground" : "text-muted-foreground",
-              )}
-            >
-              Not urgent
-            </button>
-          </>
-        )}
-        {/* Pointer only: the keyboard dismisses the focused row with x. */}
-        {onDismiss && (
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={`Dismiss ${item.context}`}
-            title="Dismiss until it changes (x)"
-            onClick={onDismiss}
-            className="dash-control flex size-7 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-foreground"
-          >
-            <X className="size-3.5" />
-          </button>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </li>
   );
 }
@@ -505,8 +516,8 @@ function AttentionQueue({
   const freshRows = Math.min(fresh.length, rows.length);
 
   return (
-    <section aria-labelledby={headingId} className="dash-zone">
-      <div className="border-b border-border px-4 py-3">
+    <section aria-labelledby={headingId} className="dash-panel p-1">
+      <div className="px-4 pt-3 pb-2">
         <SectionTitle
           size="lg"
           id={headingId}
@@ -550,19 +561,19 @@ function AttentionQueue({
           />
         )
       ) : (
-        <div onKeyDown={onKeyDown}>
+        <div onKeyDown={onKeyDown} className="pb-1">
           {freshRows > 0 && (
             <>
               <h3 className="dash-queue-group">New since you last looked</h3>
               {list("New since you last looked", 0, freshRows)}
-              {freshRows < rows.length && <h3 className="dash-queue-group border-t border-border">Earlier</h3>}
+              {freshRows < rows.length && <h3 className="dash-queue-group mt-2">Earlier</h3>}
             </>
           )}
           {freshRows < rows.length && list("Needs you", freshRows, rows.length)}
         </div>
       )}
       {(ordered.length > QUEUE_ROWS || dismissed.length > 0 || ignored.length > 0) && (
-        <div className="flex items-center gap-4 border-t border-border px-4 py-2 text-[12px]">
+        <div className="mt-1 flex items-center gap-4 px-4 py-2 text-[12px]">
           {ordered.length > QUEUE_ROWS && (
             <button type="button" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)} className={QUEUE_LINK}>
               {showAll ? "Show fewer" : `Show all ${ordered.length}`}
@@ -581,8 +592,8 @@ function AttentionQueue({
         </div>
       )}
       {showIgnored && ignored.length > 0 && (
-        <div onKeyDown={onIgnoredKeyDown}>
-          <ul aria-label="Skipped by the assistant" className="dash-queue border-t border-border">
+        <div onKeyDown={onIgnoredKeyDown} className="mt-1 pb-1">
+          <ul aria-label="Skipped by the assistant" className="dash-queue">
             {ignored.map((item, index) => (
               <AttentionRow
                 key={item.key}
@@ -598,9 +609,9 @@ function AttentionQueue({
         </div>
       )}
       {showDismissed && dismissed.length > 0 && (
-        <ul aria-label="Dismissed" className="dash-queue border-t border-border">
+        <ul aria-label="Dismissed" className="dash-queue mt-1 pb-2">
           {dismissed.map(({ key, item }) => (
-            <li key={key} className="flex items-center gap-3 px-4 py-2 text-[13px] text-muted-foreground">
+            <li key={key} className="flex items-center gap-3 rounded-lg px-4 py-2 text-[13px] text-muted-foreground hover:bg-foreground/5">
               <span className="min-w-0 flex-1 truncate">{item.title}</span>
               <span className="shrink-0 text-[12px]">{item.detail}</span>
               <button type="button" aria-label={`Restore ${item.context}`} onClick={() => needs.restore(key)} className={QUEUE_LINK}>
@@ -636,8 +647,8 @@ function WeekAgenda({
   const headingId = useId();
   const plate = workload.map((b) => `${b.count} ${b.label.toLowerCase()}`).join(" · ");
   return (
-    <section aria-labelledby={headingId} className="dash-panel">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-border px-4 py-3">
+    <section aria-labelledby={headingId} className="dash-panel p-1">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pt-3 pb-2">
         <SectionTitle id={headingId}>This week</SectionTitle>
         <div className="flex items-baseline gap-3">
           {available && <span className="text-[12px] tabular-nums text-muted-foreground">{plate}</span>}
@@ -656,7 +667,7 @@ function WeekAgenda({
       ) : issues.length === 0 ? (
         <QueueMessage tone="success" title="Nothing else due this week" body="No assigned task is due between today and Saturday." />
       ) : (
-        <ul className="dash-week-row-list">
+        <ul className="dash-week-row-list pb-1">
           {issues.map((issue) => (
             <li key={issue.id}>
               <button
@@ -709,8 +720,8 @@ function MyTickets({
   const fresh = versioned.filter((v) => isNew(memory, v));
   const rows = [...fresh, ...versioned.filter((v) => !isNew(memory, v))].slice(0, TICKET_ROWS);
   return (
-    <section aria-labelledby={headingId} className="dash-panel">
-      <div className="flex items-baseline justify-between gap-3 border-b border-border px-4 py-3">
+    <section aria-labelledby={headingId} className="dash-panel p-1">
+      <div className="flex items-baseline justify-between gap-3 px-4 pt-3 pb-2">
         <SectionTitle id={headingId}>
           My tickets
           {tickets.length > 0 && <span className="ml-2 font-normal tabular-nums text-muted-foreground">{tickets.length}</span>}
@@ -723,7 +734,7 @@ function MyTickets({
       {rows.length === 0 ? (
         <QueueMessage tone="success" title="No open tickets" body="Nothing assigned to you is in progress or waiting to start." />
       ) : (
-        <ul aria-label="My tickets" className="dash-week-row-list">
+        <ul aria-label="My tickets" className="dash-week-row-list pb-1">
           {rows.map(({ ticket, key }) => {
             const [link] = linkedPrs(ticket.id, prs);
             return (
@@ -734,7 +745,7 @@ function MyTickets({
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-[13px] text-foreground">{ticket.title}</span>
                     {fresh.some((v) => v.key === key) && (
-                      <span className="shrink-0 rounded-md border border-border px-1.5 text-[11px] text-foreground">new</span>
+                      <span className="shrink-0 rounded-md bg-muted px-1.5 py-px text-[11px] font-medium text-foreground">new</span>
                     )}
                   </span>
                   <span className="flex items-center gap-3 text-[12px] text-muted-foreground">
@@ -773,11 +784,11 @@ function SourcesPanel({ sources }: { sources: SourceLamp[] }) {
   const headingId = useId();
   if (sources.length === 0) return null;
   return (
-    <section aria-labelledby={headingId} className="dash-panel">
-      <div className="border-b border-border px-4 py-3">
+    <section aria-labelledby={headingId} className="dash-panel p-1">
+      <div className="px-4 pt-3 pb-2">
         <SectionTitle id={headingId}>Sources</SectionTitle>
       </div>
-      <ul className="dash-week-row-list">
+      <ul className="dash-week-row-list pb-1">
         {sources.map((s) => (
           <li key={s.key}>
             <button
@@ -978,7 +989,7 @@ export function DashboardPage() {
           <button
             type="button"
             onClick={() => setActiveView("settings")}
-            className="dash-control mt-1 rounded-md bg-foreground px-3 py-1.5 text-[13px] font-medium text-background transition-opacity hover:opacity-90"
+            className="dash-control mt-1 rounded-lg bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
             Open Settings
           </button>
@@ -1172,34 +1183,38 @@ export function DashboardPage() {
 
   return (
     <main className="dashboard-surface drawer-scrollbar h-full overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 px-6 pt-6 pb-8">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3.5 px-6 pt-7 pb-10">
         <header className="dash-head">
-          <h1 className="text-[20px] font-semibold tracking-tight text-foreground">{dateLabel}</h1>
+          <h1 className="text-[26px] font-semibold leading-[1.2] tracking-[-0.03em] text-foreground">{dateLabel}</h1>
           <SourceLamps sources={sources} />
         </header>
 
-        <section aria-label="Overview" className="dash-panel dash-face">
-          {active.tracker && (
-            <DialScale
-              days={dueDays}
-              overdue={taskDataAvailable ? metrics.overdue : null}
-              available={taskDataAvailable}
-              onOpen={() => setActiveView(weekView)}
-            />
-          )}
-          <Readouts readouts={readouts} />
-          {assistantOn && <BriefPanel />}
-          <AttentionQueue
-            items={assistantResult.items}
-            ignored={assistantResult.ignored}
-            onOpen={openAttention}
-            onLabel={assistantOn ? onLabel : undefined}
-            orderLabel={orderLabel}
-            assistantError={assistantError}
-            loading={anyLoading}
-            partial={attentionPartial}
-          />
-        </section>
+        {(active.tracker || readouts.length > 0) && (
+          <section aria-label="Overview" className="dash-panel dash-face p-1">
+            {active.tracker && (
+              <DialScale
+                days={dueDays}
+                overdue={taskDataAvailable ? metrics.overdue : null}
+                available={taskDataAvailable}
+                onOpen={() => setActiveView(weekView)}
+              />
+            )}
+            <Readouts readouts={readouts} />
+          </section>
+        )}
+
+        {assistantOn && <BriefPanel />}
+
+        <AttentionQueue
+          items={assistantResult.items}
+          ignored={assistantResult.ignored}
+          onOpen={openAttention}
+          onLabel={assistantOn ? onLabel : undefined}
+          orderLabel={orderLabel}
+          assistantError={assistantError}
+          loading={anyLoading}
+          partial={attentionPartial}
+        />
 
         {(linearOn || isActive("jira")) && taskDataAvailable && (
           <MyTickets

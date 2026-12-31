@@ -165,7 +165,7 @@ function Section({
 }) {
   return (
     <section aria-labelledby={id} className="dash-zone">
-      <header className="flex items-baseline gap-2 border-b border-border px-4 py-3">
+      <header className="flex items-baseline gap-2 px-4 py-3">
         <h2 id={id} tabIndex={-1} className="scroll-mt-4 text-[15px] font-semibold tracking-tight text-foreground outline-none">
           {title}
         </h2>
@@ -177,7 +177,7 @@ function Section({
           <p className="text-[13px] text-muted-foreground">{empty}</p>
         </div>
       ) : (
-        <div className="divide-y divide-border/70">{children}</div>
+        <div className="flex flex-col gap-1 px-1 pb-2">{children}</div>
       )}
     </section>
   );

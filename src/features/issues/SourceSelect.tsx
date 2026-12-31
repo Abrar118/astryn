@@ -22,7 +22,7 @@ export function SourceSelect({
       align="start"
       buttonTitle="Source"
       buttonClassName={triggerClassName}
-      panelClassName="w-48 rounded-md border border-border bg-popover p-1 shadow-[0_4px_16px_var(--overlay-shadow)]"
+      panelClassName="glass w-48 rounded-xl p-1"
       button={
         <>
           <Current className="size-3.5 text-muted-foreground" />

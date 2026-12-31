@@ -63,7 +63,7 @@ function MailReader({ accountId, threadId, version }: { accountId: string; threa
 
   if (messages === null || messages === "failed" || messages.length === 0) {
     return (
-      <div className="flex items-center gap-3 border-t border-border/70 bg-background py-3 pr-4 pl-11 text-[13px] text-muted-foreground">
+      <div className="mx-3 mb-2 flex items-center gap-3 rounded-lg bg-background py-3 pr-4 pl-8 text-[13px] text-muted-foreground">
         <IndicatorLamp tone="off" />
         {messages === null ? "Reading cached messages…" : messages === "failed" ? "Couldn't read this thread." : "No cached messages."}
       </div>
@@ -71,7 +71,7 @@ function MailReader({ accountId, threadId, version }: { accountId: string; threa
   }
 
   return (
-    <div className="flex flex-col gap-4 border-t border-border/70 bg-background py-3 pr-4 pl-11">
+    <div className="mx-3 mb-2 flex flex-col gap-4 rounded-lg bg-background py-3 pr-4 pl-8">
       {messages.map((m) => (
         <article key={m.id} className="flex flex-col gap-1">
           <p className="flex items-baseline gap-2 text-[12px] text-muted-foreground">
@@ -93,7 +93,7 @@ function MailRow({ thread, showAccount, version }: { thread: GmailThread; showAc
   const [open, setOpen] = useState(false);
   return (
     <li>
-      <div className="flex items-start gap-1 pr-3 transition-colors hover:bg-accent">
+      <div className="flex items-start gap-1 rounded-lg pr-3 transition-colors hover:bg-accent">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
@@ -215,8 +215,8 @@ export function GmailPage() {
                     aria-pressed={on}
                     onClick={() => setFilter(f.id)}
                     className={cn(
-                      "dash-control flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[13px] transition-colors",
-                      on ? "border-input bg-card font-medium text-foreground" : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+                      "dash-control flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[13px] transition-colors",
+                      on ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                     )}
                   >
                     {f.label}
@@ -234,7 +234,7 @@ export function GmailPage() {
                   </p>
                 </div>
               ) : (
-                <ul aria-label="Unread threads" className="divide-y divide-border/70">
+                <ul aria-label="Unread threads" className="flex flex-col gap-1 px-1 pb-2">
                   {shown.map((t) => (
                     <MailRow key={`${t.accountId}:${t.threadId}`} thread={t} showAccount={showAccount} version={dataUpdatedAt} />
                   ))}

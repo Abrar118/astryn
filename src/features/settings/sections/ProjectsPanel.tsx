@@ -73,9 +73,9 @@ export function ProjectsPanel() {
         ) : projects.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">No projects added yet.</p>
         ) : (
-          <ul className="flex flex-col divide-y divide-border/70">
+          <ul className="flex flex-col gap-1.5">
             {projects.map((project) => (
-              <li key={project.id} className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
+              <li key={project.id} className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-foreground/[0.04]">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px] font-medium text-foreground">{project.name}</p>
                   <p className="break-all font-mono text-[12px] text-muted-foreground">{project.path}</p>

@@ -21,7 +21,7 @@ const DISPLAY_LABELS: Record<DisplayKey, string> = {
 
 /** A compact native select for the options panels (and the Issues toolbar). */
 export const miniSelect =
-  "dash-control h-7 w-32 cursor-pointer rounded-md border border-input bg-transparent px-2 text-[12px] text-foreground transition-colors hover:bg-accent dark:bg-input/30";
+  "dash-control h-7 w-32 cursor-pointer rounded-md border-0 bg-muted px-2 text-[12px] text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** An on/off switch drawn as an indicator lamp and its legend: lit = on, unlit ring = off. */
 export function LampToggle({
@@ -97,7 +97,7 @@ export function DisplayOptions({
         </select>
       </OptionRow>
 
-      <div className="border-t border-border pt-3" role="group" aria-label="Display properties">
+      <div className="pt-2" role="group" aria-label="Display properties">
         <div className="mb-1.5 text-[12px] text-muted-foreground">display properties</div>
         <div className="-mx-1.5 grid grid-cols-2 gap-x-1">
           {(Object.keys(DEFAULT_DISPLAY) as DisplayKey[]).map((k) => (

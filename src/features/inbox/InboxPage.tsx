@@ -113,7 +113,7 @@ export function InboxPage() {
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       {tabs && (
-        <div className="flex shrink-0 items-center gap-3 border-b border-border bg-sidebar px-4 py-2">
+        <div className="flex shrink-0 items-center gap-3 bg-sidebar px-4 py-2">
           <span className="text-[14px] font-medium text-foreground">Inbox</span>
           {tabs}
         </div>

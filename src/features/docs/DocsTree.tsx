@@ -69,7 +69,7 @@ function TreeRow({
           : "text-muted-foreground hover:bg-accent hover:text-foreground"
       }`}
     >
-      <FileText className={`size-3.5 shrink-0 ${active ? "text-primary" : "text-muted-foreground"}`} />
+      <FileText className={`size-3.5 shrink-0 ${active ? "text-primary-text" : "text-muted-foreground"}`} />
       <span className="truncate">{node.label}</span>
     </button>
   );

@@ -99,7 +99,7 @@ function Pop({
         <span className="max-w-[10rem] truncate">{label}</span>
       </button>
       {open && (
-        <div className="issues-overlay drawer-scrollbar absolute bottom-full left-0 z-10 mb-1 max-h-72 w-56 overflow-y-auto rounded-lg border border-border bg-popover p-1">
+        <div className="glass drawer-scrollbar absolute bottom-full left-0 z-10 mb-1 max-h-72 w-56 overflow-y-auto rounded-xl p-1">
           {children(() => setOpen(false))}
         </div>
       )}
@@ -126,7 +126,7 @@ function Opt({
     >
       <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">{icon}</span>
       <span className="flex-1 truncate">{label}</span>
-      {active && <Check className="size-3.5 shrink-0 text-primary" />}
+      {active && <Check className="size-3.5 shrink-0 text-primary-text" />}
     </button>
   );
 }
@@ -135,7 +135,7 @@ const dot = (color: string) => <span className="size-2 rounded-full" style={{ ba
 
 /** A property control in the footer row: a quiet outline control, one per field (Linear's create modal). */
 const PROPERTY_CONTROL =
-  "dash-control flex h-7 items-center gap-1.5 rounded-md border border-input bg-transparent px-2 text-[12px] transition-colors hover:bg-accent dark:bg-input/30";
+  "dash-control flex h-7 items-center gap-1.5 rounded-md border-0 bg-muted px-2 text-[12px] transition-colors hover:bg-accent";
 
 export function CreateIssueModal({ seed = null, onClose }: { seed?: CreateSeed | null; onClose: () => void }) {
   const { data: teamsOpts } = useFilterOptions();
@@ -278,7 +278,7 @@ export function CreateIssueModal({ seed = null, onClose }: { seed?: CreateSeed |
         role="dialog"
         aria-modal="true"
         aria-label="New issue"
-        className="issues-overlay flex w-[min(680px,92vw)] flex-col rounded-lg border border-border bg-popover"
+        className="glass flex w-[min(680px,92vw)] flex-col rounded-xl"
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Header: team › New issue, and the pre-link this issue is created with */}
@@ -441,7 +441,7 @@ export function CreateIssueModal({ seed = null, onClose }: { seed?: CreateSeed |
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-3 border-t border-border px-4 py-2.5">
+        <div className="flex items-center justify-end gap-3 px-4 py-2.5">
           <span aria-hidden className="mr-auto text-[12px] text-muted-foreground">{SUBMIT_HINT} to create</span>
           <LampToggle label="create more" on={createMore} onClick={() => setCreateMore((v) => !v)} />
           <Button type="button" onClick={submit} disabled={!title.trim() || !teamId || create.isPending}>

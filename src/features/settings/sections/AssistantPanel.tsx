@@ -426,7 +426,7 @@ export function AssistantPanel() {
             ) : (
               <ul className="flex flex-col gap-1">
                 {memories.map((memory) => (
-                  <li key={memory.id} className="flex items-center gap-2 text-[13px]">
+                  <li key={memory.id} className="-mx-2 flex items-center gap-2 rounded-lg px-2 py-1 text-[13px] transition-colors hover:bg-foreground/[0.04]">
                     <span className="min-w-0 flex-1 break-words text-foreground">{memory.text}</span>
                     <Button
                       type="button"

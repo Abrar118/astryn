@@ -44,9 +44,9 @@ export function WhatsappSection() {
       <SettingsPanel label="WhatsApp accounts">
         <SettingsZone title="Accounts" hint="Closing a WhatsApp window hides it, so it keeps counting.">
           {accounts.length === 0 && <p className="text-[13px] text-muted-foreground">No accounts yet.</p>}
-          <ul className="flex flex-col gap-1">
+          <ul className="flex flex-col gap-1.5">
             {accounts.map((a) => (
-              <li key={a.id} className="flex items-center gap-2 text-[13px]">
+              <li key={a.id} className="-mx-2 flex items-center gap-2 rounded-lg px-2 py-1 text-[13px] transition-colors hover:bg-foreground/[0.04]">
                 <span className="flex-1 truncate text-foreground">{a.name}</span>
                 {a.unread > 0 && <span className="tabular-nums text-muted-foreground">{a.unread} unread</span>}
                 <Button
