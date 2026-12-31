@@ -15,7 +15,7 @@
 - **M0 — Scaffold.** Tauri v2 + React 19 + Tailwind v4 + shadcn/ui, SQLite migrations, OS-keychain secret storage, the Rust Linear GraphQL proxy, the Home dual clock (Dhaka + Germany), and the Settings key-entry/connection flow.
 - **M1 — Calendar + Drawer + Drag (F1–F3).** Month/week calendar with filters and the unscheduled rail, drag-to-reschedule, the shared issue detail (drawer **and** full-page tab) with inline editing, and a Milkdown markdown editor (GFM, Mermaid, code blocks, proxied images, issue mentions).
 - **M2 — Activity timeline (F4).** Per-issue chronological activity in the issue drawer, built from live Linear history, with semantic, color-coded event icons. (The viewer-wide feed and `activity` cache table described in §9 F4 / §5 are not built.)
-- **M3 — This Week agenda (F5 + F6).** See §9.
+- **M3 — This Week agenda (F5 + F6). Removed.** Removed on 2026-12-31 at the owner's request; the assistant covers it (get_week, reschedule_task).
 - **M4 — GitHub PR workspace (F7).** Three actionable viewer queues (needs-my-review / mine / assigned), favorite-repository views, row actions, a read-only live PR detail drawer, the real GitHub contribution heatmap, classic-PAT auth, and an offline-first per-scope cache. The involved bucket remains a backend compatibility cache but is not exposed in the page UI.
 - **M5 — Dependency graph (F8). Removed.** Removed on 2026-12-31 at the owner's request.
 - **M6 — Doc links (F9).** A "Docs & links" section in the task drawer and tab for every tracker (Linear issues and local tasks): web links or documents from any docs source, with title, note and tags, stored locally in `doc_links` (migration 0040) and owned by the Docs module. See `docs/superpowers/specs/2026-10-29-f9-doc-links-design.md`.
@@ -31,7 +31,7 @@
 - **Slack catch-up board** (Phase 2 iteration 1) — see §4 Slack and §11.
 - **Dashboard** — the default destination: an action-first command center (ranked attention queue plus compact workload charts) over cached Linear, GitHub, Slack, Inbox, and Docs data; it never starts provider syncs of its own. See `docs/superpowers/specs/2026-07-26-app-dashboard-design.md`.
 - **Documentation browser** — read-only, offline-cached markdown from one or more GitHub repositories (`docs_sources`), synced lazily per source with the GitHub token. Repository-wide, **not** the per-issue links of F9. See `docs/superpowers/specs/2026-06-24-docs-viewer-design.md`. **Local folders** are a second source kind: Markdown, plain text and PDF files read in place (never cached), rescanned on demand, PDFs rendered with pdf.js; Docs no longer needs GitHub. See `docs/superpowers/specs/2026-10-28-local-folder-docs-design.md`. **ClickUp Docs** are a third kind, through a new `clickup` provider module (token in the keychain, Rust client, pages cached for offline reading); live verification against ClickUp is pending. See `docs/superpowers/specs/2026-10-28-clickup-docs-design.md`.
-- **Module system (spec 1).** Every integration (Linear, GitHub, Slack, AI/LLM) and feature (Docs, Reports, link previews) can be turned on or off in Settings → Modules. Enforcement is in Rust (`modules/`, a `require` guard on every command), and a first-run module picker sets the initial choice. Disabling keeps tokens and cache; "Remove module data" deletes them. Linear's Issues, This Week, Dependencies and Inbox screens can also be switched off one by one (Settings → Modules and the picker); Dashboard and Calendar always stay on.
+- **Module system (spec 1).** Every integration (Linear, GitHub, Slack, AI/LLM) and feature (Docs, Reports, link previews) can be turned on or off in Settings → Modules. Enforcement is in Rust (`modules/`, a `require` guard on every command), and a first-run module picker sets the initial choice. Disabling keeps tokens and cache; "Remove module data" deletes them. Linear's Issues, Dependencies and Inbox screens can also be switched off one by one (Settings → Modules and the picker); Dashboard and Calendar always stay on.
 - **Bitbucket Cloud code host (module spec 2a).** A `bitbucket` provider module (`code-host`) with its own PR workspace view ("Bitbucket PRs": My PRs, Needs My Review derived from favorite repositories, favorite-repository scopes, cached-first Overview/Diff drawer). The PR workspace components are provider-neutral (`features/prs/codeHost.ts`); GitHub behavior is unchanged. Auth is an Atlassian API token + account email in the keychain. Live verification against a Bitbucket account is pending. See `docs/superpowers/specs/2026-10-28-bitbucket-code-host-design.md`.
 - **Microsoft Teams chat provider (module spec 2, chat part).** A `teams` module (provides `chat`) with its own catch-up board for unread Teams chats and @mentions, rendered by the provider-neutral `features/chat/` board that Slack now also uses. Microsoft Graph via a device-code sign-in (§4 Microsoft Teams). Live verification against a real tenant is pending. See `docs/superpowers/specs/2026-10-28-teams-chat-provider-design.md`.
 - **Reports** — Daily Scrum and Weekly Review generators. Rust (`generators/facts.rs`) builds a deterministic fact sheet from the local cache (Linear issues + GitHub PRs); an optional OpenAI-compatible endpoint (`generators/llm.rs`, streamed) turns it into prose, with the fact sheet as the offline/no-endpoint fallback.
@@ -65,7 +65,7 @@ When the Linear or GitHub API shape in this doc disagrees with reality, **the li
 
 **Astryn** is a local-first desktop app that acts as a **power client for Linear** — covering workflows Linear's own UI and existing third-party tools (LinCal, Morgen, Reclaim) don't. It is Phase 1 of a larger personal "command center". Phase 2 iteration 1 ships a read-only Slack catch-up board (unread mentions, DMs, threads, and channels for one workspace). The data layer does not assume Linear is the only source forever.
 
-The user already lives in Linear for issue tracking at work. The point of this app is a faster, richer, single-pane view: a real calendar, inline detail editing, a due-date "This Week" agenda, and GitHub PR status tied to issues.
+The user already lives in Linear for issue tracking at work. The point of this app is a faster, richer, single-pane view: a real calendar, inline detail editing, and GitHub PR status tied to issues.
 
 ---
 
@@ -77,7 +77,7 @@ The user already lives in Linear for issue tracking at work. The point of this a
 2. **Side-drawer issue details** (ClickUp-style) opened on click, with inline editing.
 3. **Draggable calendar tasks** — drag an issue to a new day to reschedule its due date.
 4. **"My activity" timeline** — a chronological feed of the user's own actions/changes.
-5. **"This Week" agenda** — viewer's issues organized by due date for the current work week (replaces the original standup and weekly-review generators).
+5. ~~"This Week" agenda~~ — removed on 2026-12-31 at the owner's request; the assistant covers it (get_week, reschedule_task).
 6. **GitHub PR workspace** — a standalone view of My PRs, Assigned to Me, Needs My Review, and all open PRs in locally favorited repositories, with a read-only on-demand detail drawer.
 8. **Related docs & link storage** per issue (local-first).
 
@@ -106,7 +106,7 @@ Assistant rules:
 - Slack huddles (live socket), reply/compose, mark-as-read, multi-workspace Slack, and Slack/Discord OAuth.
 - Discord integration.
 - Multi-user / team sharing. This is a single-user personal tool.
-- Posting agenda/standup text to Slack/Discord (the M3 "This Week" view is in-app only).
+- Posting agenda/standup text to Slack/Discord (in-app only).
 - OAuth-based Linear auth (Phase 1 uses a personal API key — see §4).
 
 ---
@@ -152,7 +152,7 @@ Use the `impeccable` skill to execute this direction; this section is the *inten
 Requirements to design for (details undecided; brainstorm a spec in `docs/superpowers/specs/` before building):
 
 - A disabled module disappears from navigation, the sidebar, the command palette, Today, and Settings sections, and stops all of its sync/polling; the rest of the app keeps working.
-- Cross-cutting surfaces (Dashboard, Calendar, This Week, Reports, Linear chips on PRs/messages) consume **capabilities** (tracker, code host, chat, docs source, LLM) rather than a hard-coded provider.
+- Cross-cutting surfaces (Dashboard, Calendar, Reports, Linear chips on PRs/messages) consume **capabilities** (tracker, code host, chat, docs source, LLM) rather than a hard-coded provider.
 - Each module owns its Rust client, credential provider, keychain accounts, migrations/tables, Tauri commands, and frontend feature folder. Defined behavior is needed for credentials and cached data when a module is disabled or removed.
 - The existing seams (`*CredentialProvider` traits, per-provider `commands/` and `db/` modules, `src/features/<feature>/`) are the starting point; the Rust-only network rule and keychain-only secrets still apply to every module.
 - Single-user only; modules are compiled into the app, not third-party plugins, unless the owner decides otherwise.
@@ -163,8 +163,8 @@ The app icon is drawn in **`src-tauri/icons/source/`** (`app-icon.svg` for the d
 
 ### Time, locale & clock `[REQ]`
 
-- **Base timezone is `Asia/Dhaka` (UTC+6).** All date/time logic — due-date bucketing, the "This Week" agenda week window, and activity-feed grouping ("Today/Yesterday") — is computed in Bangladesh local time, not UTC and not the machine's locale.
-- **Week starts on Sunday** (drives the This Week agenda window and any calendar week view).
+- **Base timezone is `Asia/Dhaka` (UTC+6).** All date/time logic — due-date bucketing and activity-feed grouping ("Today/Yesterday") — is computed in Bangladesh local time, not UTC and not the machine's locale.
+- **Week starts on Sunday** (drives report windows and any calendar week view).
 - ~~**Home view shows a live dual clock**~~ — *removed 2026-10-27 by the owner's decision* (the Dhaka/Germany badges in the tab strip and Dashboard header are gone). If a Germany time display returns, use the `Europe/Berlin` IANA zone, never a fixed offset.
 
 ---
@@ -561,25 +561,8 @@ Each feature lists **data source → behavior → acceptance criteria (AC)**.
 - **Behavior:** chronological feed grouped by day ("Today / Yesterday / earlier"), each entry deep-links to the issue (opens F2 drawer). Entry types: created, state change, reassigned, due date changed, commented, completed.
 - **AC:** the feed reflects actions the user took in Linear (verify with a real state change), newest first, grouped by day; clicking an entry opens that issue.
 
-### F5 + F6 — "This Week" agenda (replaces original standup + weekly generators) `[REQ]` ✅ Done (M3)
-
-> Design doc: `docs/superpowers/specs/2026-06-21-this-week-agenda-design.md`
-
-The original F5 (daily standup: Done / In-progress / Blocked buckets) and F6 (weekly review: Completed / Carried / New buckets) are **replaced** by a single in-app structured view called **"This Week"**. Markdown export and the no-op `polish()` seam are dropped — output is an interactive view, not generated text.
-
-- **Data:** viewer's issues (assignee = me, via cached `viewer_id` from `settings`) where `due_date` falls within the current work week or is overdue, computed in **`Asia/Dhaka`**, week starting **Sunday**. Issues without a due date are omitted.
-- **Day groups (render order):**
-  1. **Overdue** — `due_date` < this Sunday **and** `state_type` not `completed`/`canceled`. Shown only when non-empty. Sorted by due date ascending.
-  2. **Sunday → Thursday** — one section per weekday; issues whose `due_date` equals that calendar day (any state). Each weekday section always renders even when empty, showing a quiet "Nothing due" line.
-  3. **Weekend** — Friday/Saturday of this week. Shown only when non-empty.
-  - Within a day group: sorted by priority (high→low), then identifier. Group headers are **sticky** while scrolling and show day name · date · muted count badge.
-- **Threaded content** under each top-level row: sub-issues (children via `parent_id`, rendered as compact `IssueRow`s, expanded by default) and related issues (from the `relations` cache: relation type · identifier · title · state chip). **Dedup rule:** if a sub-issue is itself one of *my* issues due this week, it appears only nested — not also as a standalone row.
-- **Navigation:** a **"This Week"** screen under the Calendar sidebar place + a command-palette **"Go to This Week"** action. Clicking any issue (top-level or sub-issue) opens the existing **F2 drawer**.
-- **Offline-first:** reads cache only — shows data without network; manual resync updates via existing sync path.
-- **States:** loading → skeleton rows; whole-week empty → calm centered empty state.
-- **Reuse:** top-level and sub-issue rows use the shared `IssueRow` component (compact variant for sub-issues).
-- **Frontend:** `src/features/agenda/`. Week-window math via the `weekWindow(now)` helper in `src/lib/dates.ts` (Sunday-started, `Asia/Dhaka`). The agenda is assembled and rendered in the frontend (`agenda.ts`) from the cached issue queries; there is no dedicated Rust command.
-- **AC:** groups match due dates in Dhaka time; Sunday week start; Overdue/Weekend sections shown only when non-empty; sub-issues threaded and deduped; relations shown per issue; clicking any row opens the F2 drawer; cache-only reads keep the view available offline.
+### F5 + F6 — "This Week" agenda `[REQ]` Removed
+Removed on 2026-12-31 at the owner's request; the assistant covers it (get_week, reschedule_task).
 
 ### F7 — GitHub PR workspace `[REQ]` ✅ Done (M4)
 - A standalone master-detail view with My PRs, Assigned to Me, Needs My Review, and favorite-repository scopes. Each row shows title, #number, author, comments, repo, updated time, branch/diff information, status/CI/conflict/review badges, and a Linear chip when the branch/title identifier matches a cached issue. The compact header band shows the viewer's real GitHub contribution heatmap (last year) plus Open / Needs-review / Changes-requested / Conflict metrics (see §8).
@@ -626,7 +609,7 @@ src-tauri/
   migrations/
 src/                 # React frontend
   features/
-    dashboard/  calendar/  issues/  drawer/  agenda/ (This Week)
+    dashboard/  calendar/  issues/  drawer/
     prs/  slack/  docs/  reports/  inbox/  command/  settings/  home/
   lib/               # commands.ts (typed IPC), queries.ts (TanStack hooks), date/workweek helpers
   components/        # shared shell, panes, tabs; ui/ = shadcn primitives
@@ -639,7 +622,7 @@ src/                 # React frontend
 - **M0 — Scaffold. ✅ Done.** Tauri v2 + React + Tailwind v4 + shadcn/ui + SQLite migrations + keychain + Linear GraphQL proxy in Rust. App shell/home view with the Dhaka + Germany dual clock. App/web icons wired from `public/icons/`. Smoke test: `viewer` query returns the user's name in the UI. Settings screen to enter/store the Linear key.
 - **M1 — Calendar + Drawer + Drag (F1–F3). ✅ Done.** The core loop: see issues, open details, edit, reschedule. Shipped with extensions: list/board views, the full-page issue tab, the two-pane split workspace, the command palette + shortcuts, the inbox, sub-issues, and label create (see *Implementation status* near the top).
 - **M2 — Activity timeline (F4). ✅ Done.**
-- **M3 — This Week agenda (replaces F5/F6 generators). ✅ Done.** Single in-app view of the viewer's issues by due date (Sunday-started week, `Asia/Dhaka`), with Overdue/weekday/Weekend groups, threaded sub-issues and related issues, and a new `relations` cache table. Markdown export and the `polish` seam are dropped. See `docs/superpowers/specs/2026-06-21-this-week-agenda-design.md`.
+- **M3 — This Week agenda (F5 + F6). Removed.** Removed on 2026-12-31 at the owner's request; the assistant covers it (get_week, reschedule_task).
 - **M4 — GitHub PR workspace (F7). ✅ Done.** Three visible `@me` queues, favorite-repository scopes, default grouping, row actions, a cached-first read-only Linear-style Overview/Diff drawer with lazy in-app unified patches, status/CI/conflict/review badges, the real GitHub contribution heatmap + viewer metrics, and the optional Linear chip; classic-PAT auth; offline-first per-scope cache. See `docs/superpowers/specs/2026-07-26-github-pr-page-revamp-design.md` and `docs/superpowers/specs/2026-07-26-github-pr-linear-drawer-diff-design.md`.
 - **M5 — Dependency graph (F8). Removed.** Removed on 2026-12-31 at the owner's request.
 - **M6 — Doc links (F9). ✅ Done.** Per-task "Docs & links" for every tracker; web links and documents from GitHub, local-folder and ClickUp sources; local only (the optional Linear attachment push is not built). See `docs/superpowers/specs/2026-10-29-f9-doc-links-design.md`.
@@ -649,7 +632,7 @@ src/                 # React frontend
 - **Slack catch-up board (Phase 2 iter 1). ✅ Done.** Read-only unread board: mentions, DMs, threads, and channels for one workspace. Rust `slack/` module (client, parsers, `replace_catchup` sync, credential provider, `SlackCredentialProvider` seam); four SQLite tables (`slack_conversations`, `slack_messages`, `slack_users`, `slack_sync_meta`); React `SlackPage` with stacked sections (Mentions / DMs / Threads / Channels) rendered via a `Section` component and a `SlackReader` message pane, Linear chip, "Open in Slack" deep links, and Settings token entry + connection test; on-open + 5-min poll; offline-first cache reads; credential isolation.
 - **Bitbucket code host (module spec 2a). ✅ Done (live verification pending).** `bitbucket` module, migration 0030 (`bitbucket_prs`, `bitbucket_sync_meta`), provider-neutral PR workspace. See `docs/superpowers/specs/2026-10-28-bitbucket-code-host-design.md`.
 - **Module system (spec 1). ✅ Done.** Module registry plus enable/disable in Settings → Modules, with Rust-enforced guards on every command. See `docs/superpowers/specs/2026-10-27-module-system-design.md` and `docs/superpowers/plans/2026-10-27-module-system.md`.
-- **Module system (spec 3) — swappable tracker. ✅ Done.** Calendar, This Week, Dependencies, the task drawer/tab, Reports and the Dashboard read a tracker-neutral task model (`src/lib/tracker.ts`, merged hooks in `src/lib/taskQueries.ts`, per-tracker report fact sources) that merges every active tracker; Linear is the first `tracker` provider. See `docs/superpowers/specs/2026-10-28-swappable-tracker-design.md`.
+- **Module system (spec 3) — swappable tracker. ✅ Done.** Calendar, Dependencies, the task drawer/tab, Reports and the Dashboard read a tracker-neutral task model (`src/lib/tracker.ts`, merged hooks in `src/lib/taskQueries.ts`, per-tracker report fact sources) that merges every active tracker; Linear is the first `tracker` provider. See `docs/superpowers/specs/2026-10-28-swappable-tracker-design.md`.
 - **Local tasks (backlog item 3). ✅ Done.** A `local-tasks` provider module (SQLite is the source of truth, migration 0020): spaces → lists → tasks with subtasks, custom workflows per space with per-list overrides, sprints, labels, checklists, dependencies, comments and links; List/Board/Table/Calendar/Timeline views; daily automatic JSON backups (14 kept) plus export/restore; one-way Linear team import. Projects, file attachments and the ClickUp provider are deferred. See `docs/superpowers/specs/2026-10-28-local-tasks-design.md`.
 - **Slack session-token auth (local-app auto-extraction, macOS). ✅ Done.** `SlackAuth { authorization, cookie }` credential struct + `PersonalTokenProvider` with two keychain accounts (`slack_user_token` / `slack_cookie_d`); `slack/extract.rs` (LevelDB `xoxc` scan + Chromium AES-128-CBC `xoxd` cookie decryption using "Slack Safe Storage" keychain key); `detect_slack_credentials` Tauri command with self-healing rotation; Settings "Detect from Slack app" button; dual-header transport (`Authorization: Bearer <xoxc>` + `Cookie: d=<xoxd>`). macOS real-app smoke (live cookie decryption + xoxc transport) deferred to user.
 - **Microsoft Teams chat provider + provider-neutral chat board (module spec 2, chat part). ✅ Built; live tenant verification pending.** `teams` module, `teams/` Rust module, migration 0035 (`teams_chats`, `teams_messages`), `features/chat/` board shared with Slack, Settings → Teams device-code sign-in. See `docs/superpowers/specs/2026-10-28-teams-chat-provider-design.md`.
@@ -676,8 +659,8 @@ Resolved (locked):
 2. **Frontend:** React + TypeScript + Vite, Tailwind v4, shadcn/ui. ✅
 3. **Week start:** Sunday. ✅
 4. **Base timezone:** `Asia/Dhaka` for all date/time logic. ✅ (The live `Europe/Berlin` clock was removed on 2026-10-27.)
-5. **F5/F6 output (M3 revision):** the original standup/weekly markdown generators and the no-op `polish` seam are **dropped**. F5 + F6 are replaced by the "This Week" structured in-app view (due-date agenda, Sunday-started week, any state). Owner redefined these `[REQ]` items. ✅
-6. **Local LLM polish:** dropped along with the markdown generators in M3 — no `polish` seam exists in the shipped design. ✅ *Superseded in v0.4.0:* the separate **Reports** feature reintroduced daily/weekly text output with an optional OpenAI-compatible LLM pass (§4 LLM endpoint). The This Week agenda itself stays a structured in-app view.
+5. **F5/F6 output (M3 revision):** the original standup/weekly markdown generators and the no-op `polish` seam were dropped in M3, and the replacement "This Week" screen was removed on 2026-12-31 at the owner's request; the assistant covers it (`get_week`, `reschedule_task`).
+6. **Local LLM polish:** dropped along with the markdown generators in M3 — no `polish` seam exists in the shipped design. ✅ *Superseded in v0.4.0:* the separate **Reports** feature reintroduced daily/weekly text output with an optional OpenAI-compatible LLM pass (§4 LLM endpoint).
 
 Resolved during build:
 

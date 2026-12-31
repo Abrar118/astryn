@@ -6,7 +6,7 @@ import { isOverdue } from "@/lib/dates";
 import { startDateOf } from "@/lib/tracker";
 import { cn } from "@/lib/utils";
 import { sortTasks, type SortDir, type SortKey } from "@/features/local-tasks/localTaskModel";
-import { LampMessage } from "@/features/agenda/LampMessage";
+import { LampMessage } from "@/components/LampMessage";
 import { PriorityLamp, priorityLabel } from "@/features/local-tasks/LocalFields";
 import type { ViewProps } from "./ViewProps";
 

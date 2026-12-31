@@ -303,7 +303,7 @@ All themes share the exact same token contract in `src/styles/themes.css`, selec
 **Character:** One neutral grotesque carries everything, as on a faceplate: semibold for headings, light tabular numerals for readings, small lowercase for control legends. Mono is reserved for identifiers.
 
 ### Hierarchy
-- **Headline** (600, 20px, tracking -0.025em): the page heading on every screen (the Dhaka date on the Dashboard, the week or month on This Week and Calendar), the issue/task title in a panel, the create-modal title field.
+- **Headline** (600, 20px, tracking -0.025em): the page heading on every screen (the Dhaka date on the Dashboard, the month or week on Calendar), the issue/task title in a panel, the create-modal title field.
 - **Numerals** (300, 32px / 28px / 22px, line-height 1, tracking -0.02em, tabular): readings only. 32px for the overdue count, 28px for readouts, 22px for per-day counts on the dial. A count beside a heading (Issues) is a numeral at heading size in muted-foreground.
 - **Title** (600, 15px; 13px for secondary panels, group bands and the setup row; tight tracking): section headings ("Needs you", "Integrations").
 - **Body** (400, 14px; 500 for queue titles, 13px in dense rows and menu items): rows, settings labels, buttons.
@@ -368,7 +368,7 @@ A screen whose source is not connected shows its page header and one row on the 
 - **Use:** source status, header status, list rows (status and priority), readout legends, empty messages, and repeated small lamps (up to four) to count items on the dial.
 
 ### Readout Strip
-A row of live counts across a faceplate zone, used on the Dashboard, This Week, PRs and chat: a 28px light numeral (or an underlined "set up" when the source is not connected) over a lowercase 12px legend with its lamp, 14px top and 12px bottom padding, separated by vertical hairlines. Interactive readouts hover to accent; read-only readings (PRs) drop hover and size to their legend; This Week's wrap with clipped edge hairlines.
+A row of live counts across a faceplate zone, used on the Dashboard, PRs and chat: a 28px light numeral (or an underlined "set up" when the source is not connected) over a lowercase 12px legend with its lamp, 14px top and 12px bottom padding, separated by vertical hairlines. Interactive readouts hover to accent; read-only readings (PRs) drop hover and size to their legend.
 
 ### Hairline Lists and Group Bands
 Lists sit straight on the faceplate: rows at the 16px inset, divided by the border token at 70%, hovering to accent, with no per-row cards. Rows align their columns on one grid (lamp, identifier, title, meta, due, assignee) and drop columns by container width. Groups open with a sticky band: 13px semibold label and a muted count, over a hairline, on the tone of the surface it heads. Lists are keyboard lists (j/k or arrows, Enter).
@@ -380,7 +380,7 @@ The ranked list the Dashboard is built around: lamp, lowercase source, mono iden
 The Dashboard week reads like a tuning dial: the overdue reading (32px light numeral, destructive when non-zero) left of seven day columns with 22px counts, neutral count lamps, an SVG tick scale and lowercase day legends ("today" semibold). "Today" is marked the same way wherever time runs across the face: one 2px needle in the key, capped by an 8px circle, standing at the start of today on the Dashboard dial, in the Calendar's today cell and on the Tasks timeline. The Dashboard's rises in 600ms (`cubic-bezier(0.16, 1, 0.3, 1)`); reduced motion removes it. One needle per view; nothing else on the face is a key-colored rule except a selection pointer.
 
 ### Heatmap
-This Week's activity map and the PR contribution year share one convention: 2px-radius square cells, muted for zero, then a ramp from muted into foreground (no hue); lowercase weekday marks "mon", "wed", "fri"; month marks where a month begins; and an 11px "less … more" legend with 10px swatches. Only "today" (a 1.5px key ring) or the selected week (a 2px key pointer beneath it) takes the key.
+The PR contribution year uses one convention: 2px-radius square cells, muted for zero, then a ramp from muted into foreground (no hue); lowercase weekday marks "mon", "wed", "fri"; month marks where a month begins; and an 11px "less … more" legend with 10px swatches. Only "today" (a 1.5px key ring) takes the key.
 
 ### View Switchers
 - **Band selector** (Tasks views and filters): a row of 28px lowercase 12px keys, each with a 7px lamp. The one selection lights its lamp in the key; a toggle that is on lights it in foreground; unselected keys show an unlit ring. Hover fills accent.

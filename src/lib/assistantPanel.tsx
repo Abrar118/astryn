@@ -12,6 +12,9 @@ export type AssistantPanelContext = {
   open: boolean;
   setOpen: (open: boolean) => void;
   toggle: () => void;
+  ask: (text: string) => void;
+  takeSeed: () => string | null;
+  seedVersion: number;
 };
 
 const AssistantPanelCtx = createContext<AssistantPanelContext | null>(null);
@@ -30,8 +33,10 @@ function restoreFocus(opener: HTMLElement | null) {
 
 export function AssistantPanelProvider({ children }: { children: ReactNode }) {
   const [open, setOpenState] = useState(false);
+  const [seedVersion, setSeedVersion] = useState(0);
   const openRef = useRef(false);
   const openerRef = useRef<HTMLElement | null>(null);
+  const seedRef = useRef<string | null>(null);
 
   const setOpen = useCallback((next: boolean) => {
     if (next === openRef.current) return;
@@ -52,9 +57,21 @@ export function AssistantPanelProvider({ children }: { children: ReactNode }) {
     setOpen(!openRef.current);
   }, [setOpen]);
 
+  const ask = useCallback((text: string) => {
+    seedRef.current = text;
+    setSeedVersion((v) => v + 1);
+    setOpen(true);
+  }, [setOpen]);
+
+  const takeSeed = useCallback((): string | null => {
+    const next = seedRef.current;
+    seedRef.current = null;
+    return next;
+  }, []);
+
   const value = useMemo<AssistantPanelContext>(
-    () => ({ open, setOpen, toggle }),
-    [open, setOpen, toggle],
+    () => ({ open, setOpen, toggle, ask, takeSeed, seedVersion }),
+    [open, setOpen, toggle, ask, takeSeed, seedVersion],
   );
 
   return (
@@ -68,4 +85,8 @@ export function useAssistantPanel(): AssistantPanelContext {
   const ctx = useContext(AssistantPanelCtx);
   if (!ctx) throw new Error("useAssistantPanel must be used within AssistantPanelProvider");
   return ctx;
+}
+
+export function useOptionalAssistantPanel(): AssistantPanelContext | null {
+  return useContext(AssistantPanelCtx);
 }

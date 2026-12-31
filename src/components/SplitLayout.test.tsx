@@ -100,10 +100,10 @@ describe("SplitLayout", () => {
 
   it("shows group tabs inside a pane and routes selection to that pane", () => {
     render(<SplitLayout />);
-    const calTablist = screen.getByRole("tablist", { name: "Calendar views" });
-    expect(calTablist).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "This Week" }));
-    expect(ws.setPaneView).toHaveBeenCalledWith("pane-0", "this-week");
+    const workTablist = screen.getByRole("tablist", { name: "Work views" });
+    expect(workTablist).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "GitHub PRs" }));
+    expect(ws.setPaneView).toHaveBeenCalledWith("pane-1", "prs");
   });
 
   it("ArrowRight on the divider nudges the ratio up", () => {

@@ -37,7 +37,7 @@ function accountLabel(a: GoogleAccountStatus): string {
   return a.email ?? "Signed in — email unknown";
 }
 
-/** Pick which calendars from each Calendar-assigned account appear on Calendar and This Week. */
+/** Pick which calendars from each Calendar-assigned account appear on Calendar. */
 function CalendarPicker({ accounts }: { accounts: GoogleAccountStatus[] }) {
   const qc = useQueryClient();
   const { data } = useGoogleCalendars();
@@ -104,7 +104,7 @@ function CalendarPicker({ accounts }: { accounts: GoogleAccountStatus[] }) {
   return (
     <SettingsZone
       title="Calendars"
-      hint="Events from the calendars you tick appear on Calendar and This Week. Your primary calendar starts selected."
+      hint="Events from the calendars you tick appear on Calendar. Your primary calendar starts selected."
       aside={
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>
           {busy ? "Syncing…" : "Sync now"}

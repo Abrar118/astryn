@@ -19,6 +19,7 @@ const invalidateQueries = vi.hoisted(() => vi.fn());
 const labelAttentionMock = vi.hoisted(() => vi.fn());
 const runAssistantBriefMock = vi.hoisted(() => vi.fn());
 const listAttentionMock = vi.hoisted(() => vi.fn());
+const askAssistant = vi.hoisted(() => vi.fn());
 const moduleOn = vi.hoisted(() => ({ current: (_id: string): boolean => true }));
 const screensOff = vi.hoisted(() => ({ current: [] as string[] }));
 
@@ -311,6 +312,17 @@ vi.mock("@/lib/assistantQueries", async (orig) => ({
   useBrief: () => assistantState.brief,
 }));
 
+vi.mock("@/lib/assistantPanel", () => ({
+  useAssistantPanel: () => ({
+    open: false,
+    setOpen: vi.fn(),
+    toggle: vi.fn(),
+    ask: askAssistant,
+    takeSeed: vi.fn(() => null),
+    seedVersion: 0,
+  }),
+}));
+
 vi.mock("@/lib/modules", async (orig) => ({
   ...(await orig<typeof import("@/lib/modules")>()),
   useModules: () => ({ isActive: (id: string) => moduleOn.current(id), hasCapability: () => true, disabledScreens: screensOff.current, ready: true }),
@@ -357,6 +369,7 @@ beforeEach(() => {
   labelAttentionMock.mockReset().mockResolvedValue(undefined);
   runAssistantBriefMock.mockReset();
   listAttentionMock.mockReset();
+  askAssistant.mockReset();
   assistantState.status = {
     data: {
       enabled: false,
@@ -413,16 +426,21 @@ describe("DashboardPage module gating", () => {
     expect(labels()).toEqual(["Reviews"]);
   });
 
-  it("links Overdue to the first shown of This Week, Issues, Calendar", () => {
-    screensOff.current = ["this-week"];
+  it("links Overdue to Issues when shown, else Calendar", () => {
     const { unmount } = render(<DashboardPage />);
     fireEvent.click(readout("Overdue")!);
     expect(setActiveView).toHaveBeenLastCalledWith("list");
     unmount();
-    screensOff.current = ["this-week", "list"];
+    screensOff.current = ["list"];
     render(<DashboardPage />);
     fireEvent.click(readout("Overdue")!);
     expect(setActiveView).toHaveBeenLastCalledWith("calendar");
+  });
+
+  it("always opens Calendar from the This week section link", () => {
+    render(<DashboardPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Open calendar" }));
+    expect(setActiveView).toHaveBeenCalledWith("calendar");
   });
 
   it("drops the readouts, dial and agenda of modules that are off", () => {
@@ -952,6 +970,37 @@ describe("DashboardPage assistant integration", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByText(/<img src=x onerror=alert\(1\)><b>bold<\/b>/)).toBeTruthy();
     expect(screen.getByText("<script>alert(1)</script> urgent · <i>Check</i>")).toBeTruthy();
+  });
+
+  it("hides Plan my week when the assistant is off or the llm module is off", () => {
+    const { unmount } = render(<DashboardPage />);
+    expect(screen.queryByRole("button", { name: "Plan my week" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open calendar" })).toBeTruthy();
+    unmount();
+
+    enableAssistant();
+    moduleOn.current = (id) => id !== "llm" && !LATER.includes(id);
+    render(<DashboardPage />);
+    expect(screen.queryByRole("button", { name: "Plan my week" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open calendar" })).toBeTruthy();
+  });
+
+  it("shows Plan my week next to Open calendar when enabled and seeds the assistant", () => {
+    enableAssistant();
+    render(<DashboardPage />);
+    const planBtn = screen.getByRole("button", { name: "Plan my week" });
+    const calBtn = screen.getByRole("button", { name: "Open calendar" });
+    expect(planBtn).toBeTruthy();
+    expect(calBtn).toBeTruthy();
+
+    fireEvent.click(planBtn);
+    expect(askAssistant).toHaveBeenCalledTimes(1);
+    expect(askAssistant).toHaveBeenCalledWith(
+      "Show my week and suggest a plan: what is overdue, which days are too full, and what I should move.",
+    );
+
+    fireEvent.click(calBtn);
+    expect(setActiveView).toHaveBeenCalledWith("calendar");
   });
 
   it("hides the order label when no row has a priority", () => {

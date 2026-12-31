@@ -134,10 +134,11 @@ describe("CommandPalette navigation + shortcuts", () => {
     expect(ws.splitTabRight).toHaveBeenCalledWith("tab-1");
   });
 
-  it("labels the existing agenda command as This Week", async () => {
+  it("navigates to Calendar and no longer lists This Week", async () => {
     await openPalette();
-    fireEvent.click(screen.getByText("Go to This Week"));
-    expect(ws.setActiveView).toHaveBeenCalledWith("this-week");
+    expect(screen.queryByText("Go to This Week")).toBeNull();
+    fireEvent.click(screen.getByText("Go to Calendar"));
+    expect(ws.setActiveView).toHaveBeenCalledWith("calendar");
   });
 
   it("the 'Go to Inbox' command switches the view and closes", async () => {
@@ -198,7 +199,7 @@ describe("CommandPalette module gating", () => {
   });
 
   it("omits switched-off screens from Go to", async () => {
-    screensOff.current = ["inbox", "this-week"];
+    screensOff.current = ["inbox"];
     await openPalette();
     expect(screen.queryByText("Go to Inbox")).toBeNull();
     expect(screen.queryByText("Go to This Week")).toBeNull();

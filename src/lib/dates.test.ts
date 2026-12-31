@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dhakaDateFromTimestamp, dhakaToday, isOverdue, toDateStr, rangeFromDates, addDays, weekWindow, isoWeek } from "./dates";
+import { dhakaDateFromTimestamp, dhakaToday, isOverdue, toDateStr, rangeFromDates, addDays, weekWindow } from "./dates";
 
 describe("dhakaToday", () => {
   it("rolls into the next day in Dhaka (UTC+6)", () => {
@@ -106,20 +106,5 @@ describe("weekWindow with offsetWeeks", () => {
       "2026-06-14", "2026-06-15", "2026-06-16", "2026-06-17", "2026-06-18",
     ]);
     expect(prev.weekend).toEqual(["2026-06-19", "2026-06-20"]);
-  });
-});
-
-describe("isoWeek", () => {
-  it("2026-01-01 is a Thursday → ISO week 1 of 2026", () => {
-    expect(isoWeek("2026-01-01")).toEqual({ week: 1, year: 2026 });
-  });
-
-  it("2027-01-01 is a Friday → ISO week 53 of 2026 (previous ISO year)", () => {
-    // 2027-01-01 is a Friday; the Thursday of that week falls in 2026 → ISO year 2026.
-    expect(isoWeek("2027-01-01")).toEqual({ week: 53, year: 2026 });
-  });
-
-  it("2026-06-24 is a Wednesday → ISO week 26 of 2026", () => {
-    expect(isoWeek("2026-06-24")).toEqual({ week: 26, year: 2026 });
   });
 });

@@ -4,7 +4,7 @@ import { Draggable } from "@fullcalendar/interaction";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import type { CalendarIssue } from "@/lib/commands";
 import { Button } from "@/components/ui/button";
-import { LampMessage } from "@/features/agenda/LampMessage";
+import { LampMessage } from "@/components/LampMessage";
 
 const COLLAPSE_KEY = "astryn.unscheduled.collapsed";
 

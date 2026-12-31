@@ -21,7 +21,7 @@ describe("view registry", () => {
     expect(visibleViews(active)).toEqual(["dashboard", "prs", "settings"]);
   });
   it("shows tracker views while any tracker module is on", () => {
-    expect(visibleViews((id) => id === "linear")).toEqual(expect.arrayContaining(["calendar", "this-week", "list", "inbox"]));
+    expect(visibleViews((id) => id === "linear")).toEqual(expect.arrayContaining(["calendar", "list", "inbox"]));
     expect(viewActive("calendar", () => false)).toBe(false);
   });
   it("shows the Inbox while any notification or chat module is on", () => {
@@ -31,7 +31,7 @@ describe("view registry", () => {
   });
   it("shows tracker screens for any tracker, including local tasks", () => {
     const local = (id: ModuleId) => id === "local-tasks";
-    expect(visibleViews(local)).toEqual(["dashboard", "calendar", "list", "this-week", "settings"]);
+    expect(visibleViews(local)).toEqual(["dashboard", "calendar", "list", "settings"]);
     expect(viewActive("inbox", local)).toBe(false);
   });
   it("lists a capability-owned screen under every module that provides one of its capabilities", () => {
@@ -56,7 +56,7 @@ describe("view registry", () => {
   });
   it("hides switched-off screens but never Calendar, Dashboard or Settings", () => {
     const linear = (id: ModuleId) => id === "linear";
-    expect(visibleViews(linear, ["inbox", "this-week"])).toEqual(["dashboard", "calendar", "list", "settings"]);
+    expect(visibleViews(linear, ["inbox"])).toEqual(["dashboard", "calendar", "list", "settings"]);
     expect(visibleViews(linear, SWITCHABLE_SCREENS)).toEqual(["dashboard", "calendar", "settings"]);
     expect(viewActive("inbox", linear, ["inbox"])).toBe(false);
     expect(viewActive("inbox", linear, [])).toBe(true);

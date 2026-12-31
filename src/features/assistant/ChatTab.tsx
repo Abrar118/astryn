@@ -14,6 +14,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ArrowUp, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useOptionalAssistantPanel } from "@/lib/assistantPanel";
 import { cn } from "@/lib/utils";
 import {
   ASSISTANT_KEYS,
@@ -111,6 +112,9 @@ export function ChatTab({
   visible?: boolean;
 }) {
   const qc = useQueryClient();
+  const panel = useOptionalAssistantPanel();
+  const seedVersion = panel?.seedVersion ?? 0;
+  const takeSeed = panel?.takeSeed;
   const { data: status } = useAssistantStatus();
   const { data: channelsData } = useAssistantChannels();
   const channels = channelsData ?? [];
@@ -157,6 +161,16 @@ export function ChatTab({
       setChannelId(MAIN_CHANNEL_ID);
     }
   }, [channelsData, channelId]);
+
+  // Put a one-time ask() prompt into Main's draft without sending it.
+  useEffect(() => {
+    if (!visible || !takeSeed) return;
+    const seed = takeSeed();
+    if (!seed) return;
+    setChannelId(MAIN_CHANNEL_ID);
+    setDrafts((prev) => (prev[MAIN_CHANNEL_ID] ? prev : { ...prev, [MAIN_CHANNEL_ID]: seed }));
+    inputRef.current?.focus();
+  }, [visible, seedVersion, takeSeed, inputRef]);
 
   // Mark the shown channel read once per unread transition while visible.
   useEffect(() => {

@@ -94,7 +94,7 @@ fn version_hash(fields: &[&str]) -> String {
     out
 }
 
-fn truncate_chars(s: &str, max: usize) -> String {
+pub(crate) fn truncate_chars(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((idx, _)) => s[..idx].to_string(),
         None => s.to_string(),
@@ -239,6 +239,100 @@ fn chat_item(module: &str, conversation_id: &str, entry: ChatEntry) -> Item {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ViewerTask {
+    pub source: &'static str,
+    pub id: String,
+    pub identifier: String,
+    pub title: String,
+    pub due_date: Option<String>,
+    pub state_type: String,
+    pub state_name: Option<String>,
+}
+
+/// Loads all cached tasks assigned to the viewer across active task modules.
+pub(crate) async fn load_viewer_tasks(state: &AppState) -> Result<Vec<ViewerTask>, String> {
+    let pool = &state.pool;
+    let mut out = Vec::new();
+
+    if state.module_active(ModuleId::Linear) {
+        if let Some((viewer_id, _)) = db::load_me(pool).await.map_err(db_err)? {
+            for row in issues_db::load_issues(pool, None, Some(viewer_id), None)
+                .await
+                .map_err(db_err)?
+            {
+                let i = row.issue;
+                out.push(ViewerTask {
+                    source: "linear",
+                    id: i.id,
+                    identifier: i.identifier,
+                    title: i.title,
+                    due_date: i.due_date,
+                    state_type: i.state_type,
+                    state_name: i.state_name,
+                });
+            }
+        }
+    }
+
+    if state.module_active(ModuleId::Jira) {
+        if let Some((viewer_id, _)) = jira_db::load_viewer(pool).await.map_err(db_err)? {
+            let filters = jira_db::Filters {
+                assignee_id: Some(viewer_id),
+                ..Default::default()
+            };
+            for row in jira_db::list_tasks(pool, &filters).await.map_err(db_err)? {
+                let i = row.issue;
+                out.push(ViewerTask {
+                    source: "jira",
+                    id: i.id,
+                    identifier: i.identifier,
+                    title: i.title,
+                    due_date: i.due_date,
+                    state_type: i.state_type,
+                    state_name: i.state_name,
+                });
+            }
+        }
+    }
+
+    if state.module_active(ModuleId::GoogleTasks) {
+        for t in gtasks_db::list_tasks(pool, &gtasks_db::Filters::default())
+            .await
+            .map_err(db_err)?
+        {
+            out.push(ViewerTask {
+                source: "google-tasks",
+                id: t.id,
+                identifier: t.identifier,
+                title: t.title,
+                due_date: t.due_date,
+                state_type: t.state_type,
+                state_name: t.state_name,
+            });
+        }
+    }
+
+    if state.module_active(ModuleId::LocalTasks) {
+        for t in lt_db::list_tasks(pool, &lt_db::Filters::default())
+            .await
+            .map_err(db_err)?
+        {
+            out.push(ViewerTask {
+                source: "local-tasks",
+                id: t.id,
+                identifier: t.identifier,
+                title: t.title,
+                due_date: t.due_date,
+                state_type: t.state_type,
+                state_name: t.state_name,
+            });
+        }
+    }
+
+    Ok(out)
+}
+
 pub async fn collect(state: &AppState, now: OffsetDateTime) -> Result<Vec<Item>, String> {
     let pool = &state.pool;
     let today = calendar::dhaka_day(now);
@@ -256,90 +350,18 @@ pub async fn collect(state: &AppState, now: OffsetDateTime) -> Result<Vec<Item>,
     };
 
     // Tickets: Linear, Jira, Google Tasks, local tasks.
-    if state.module_active(ModuleId::Linear) {
-        if let Some((viewer_id, _)) = db::load_me(pool).await.map_err(db_err)? {
-            for row in issues_db::load_issues(pool, None, Some(viewer_id), None)
-                .await
-                .map_err(db_err)?
-            {
-                let i = row.issue;
-                if let Some(item) = ticket_item(
-                    "linear",
-                    &i.id,
-                    &i.identifier,
-                    &i.title,
-                    i.due_date.as_deref(),
-                    &i.state_type,
-                    i.state_name.as_deref(),
-                    &today,
-                ) {
-                    push_unique(item);
-                }
-            }
-        }
-    }
-
-    if state.module_active(ModuleId::Jira) {
-        if let Some((viewer_id, _)) = jira_db::load_viewer(pool).await.map_err(db_err)? {
-            let filters = jira_db::Filters {
-                assignee_id: Some(viewer_id),
-                ..Default::default()
-            };
-            for row in jira_db::list_tasks(pool, &filters).await.map_err(db_err)? {
-                let i = row.issue;
-                if let Some(item) = ticket_item(
-                    "jira",
-                    &i.id,
-                    &i.identifier,
-                    &i.title,
-                    i.due_date.as_deref(),
-                    &i.state_type,
-                    i.state_name.as_deref(),
-                    &today,
-                ) {
-                    push_unique(item);
-                }
-            }
-        }
-    }
-
-    if state.module_active(ModuleId::GoogleTasks) {
-        for t in gtasks_db::list_tasks(pool, &gtasks_db::Filters::default())
-            .await
-            .map_err(db_err)?
-        {
-            if let Some(item) = ticket_item(
-                "google-tasks",
-                &t.id,
-                &t.identifier,
-                &t.title,
-                t.due_date.as_deref(),
-                &t.state_type,
-                t.state_name.as_deref(),
-                &today,
-            ) {
-                push_unique(item);
-            }
-        }
-    }
-
-    if state.module_active(ModuleId::LocalTasks) {
-        for t in lt_db::list_tasks(pool, &lt_db::Filters::default())
-            .await
-            .map_err(db_err)?
-        {
-            if let Some(item) = ticket_item(
-                "local-tasks",
-                &t.id,
-                &t.identifier,
-                &t.title,
-                t.due_date.as_deref(),
-                &t.state_type,
-                t.state_name.as_deref(),
-                &today,
-            ) {
-                push_unique(item);
-            }
+    for t in load_viewer_tasks(state).await? {
+        if let Some(item) = ticket_item(
+            t.source,
+            &t.id,
+            &t.identifier,
+            &t.title,
+            t.due_date.as_deref(),
+            &t.state_type,
+            t.state_name.as_deref(),
+            &today,
+        ) {
+            push_unique(item);
         }
     }
 

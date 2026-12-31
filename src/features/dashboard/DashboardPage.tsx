@@ -17,6 +17,8 @@ import {
 } from "@/lib/queries";
 import { labelAttention, openWhatsappAccount, errorText, type IssueListItem } from "@/lib/commands";
 import { ASSISTANT_KEYS, useAssistantStatus, useAttention, useBrief } from "@/lib/assistantQueries";
+import { useAssistantPanel } from "@/lib/assistantPanel";
+import { Button } from "@/components/ui/button";
 import { useGitlabMrs, useGitlabStatus } from "@/lib/gitlabQueries";
 import { useGoogleChatCatchup, useGoogleEvents, useGoogleReady } from "@/lib/googleQueries";
 import { useWhatsappAccounts } from "@/lib/whatsappQueries";
@@ -629,12 +631,16 @@ const QUEUE_LINK = "dash-control rounded-md px-1.5 py-0.5 text-[12px] font-mediu
 
 // ── This week: the agenda below the fold ─────────────────────────────────────
 
+const PLAN_WEEK_PROMPT =
+  "Show my week and suggest a plan: what is overdue, which days are too full, and what I should move.";
+
 function WeekAgenda({
   issues,
   workload,
   today,
   onOpenIssue,
   onOpenWeek,
+  onPlanWeek,
   available,
 }: {
   issues: ReturnType<typeof weekPreview>;
@@ -642,22 +648,28 @@ function WeekAgenda({
   today: string;
   onOpenIssue: (id: string) => void;
   onOpenWeek: () => void;
+  onPlanWeek?: () => void;
   available: boolean;
 }) {
   const headingId = useId();
   const plate = workload.map((b) => `${b.count} ${b.label.toLowerCase()}`).join(" · ");
   return (
     <section aria-labelledby={headingId} className="dash-panel p-1">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pt-3 pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 pt-3 pb-2">
         <SectionTitle id={headingId}>This week</SectionTitle>
-        <div className="flex items-baseline gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {available && <span className="text-[12px] tabular-nums text-muted-foreground">{plate}</span>}
+          {onPlanWeek && (
+            <Button type="button" variant="outline" size="xs" onClick={onPlanWeek}>
+              Plan my week
+            </Button>
+          )}
           <button
             type="button"
             onClick={onOpenWeek}
             className="dash-control flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-foreground underline-offset-4 hover:underline"
           >
-            Full agenda
+            Open calendar
             <ChevronRight className="size-3.5 text-muted-foreground" />
           </button>
         </div>
@@ -831,6 +843,7 @@ function useDashboardNow(): Date {
 export function DashboardPage() {
   const qc = useQueryClient();
   const { setActiveView } = useWorkspace();
+  const { ask } = useAssistantPanel();
   const [, setParams] = useSearchParams();
   const now = useDashboardNow();
   const today = dhakaToday(now);
@@ -850,7 +863,7 @@ export function DashboardPage() {
   const shown = (view: ViewKind) => viewActive(view, isActive, disabledScreens);
   const inboxOn = shown("inbox");
   // Links to switchable screens open the first one still shown; Calendar stays on with Linear.
-  const weekView = (["this-week", "list"] as const).find(shown) ?? "calendar";
+  const weekView = shown("list") ? "list" : "calendar";
   const issuesView = shown("list") ? "list" : "calendar";
 
   const issuesQuery = useTasks({});
@@ -1236,7 +1249,8 @@ export function DashboardPage() {
               workload={workload}
               today={today}
               onOpenIssue={(id) => setParams({ issue: id })}
-              onOpenWeek={() => setActiveView(weekView)}
+              onOpenWeek={() => setActiveView("calendar")}
+              onPlanWeek={assistantOn ? () => ask(PLAN_WEEK_PROMPT) : undefined}
               available={taskDataAvailable}
             />
           )}

@@ -14,7 +14,7 @@ type AssistantTabId = "chat" | "approvals" | "reminders" | "sessions";
 const TAB_ORDER: readonly AssistantTabId[] = ["chat", "approvals", "reminders", "sessions"];
 
 export function AssistantDrawer() {
-  const { open, setOpen } = useAssistantPanel();
+  const { open, setOpen, seedVersion } = useAssistantPanel();
   const { data: approvals } = useApprovals();
   const pendingCount = (approvals ?? []).filter((a) => a.status === "pending").length;
 
@@ -23,6 +23,7 @@ export function AssistantDrawer() {
   const tabRefs = useRef<Partial<Record<AssistantTabId, HTMLButtonElement | null>>>({});
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const prevOpenRef = useRef(false);
+  const prevSeedVersionRef = useRef(seedVersion);
   const pendingFocusRef = useRef(false);
 
   // When opening, reset to Chat and queue focus for the message box once visible.
@@ -36,6 +37,16 @@ export function AssistantDrawer() {
       pendingFocusRef.current = false;
     }
   }, [open]);
+
+  // When ask() fires while the drawer is already open on another tab, switch to Chat.
+  useEffect(() => {
+    if (seedVersion === prevSeedVersionRef.current) return;
+    prevSeedVersionRef.current = seedVersion;
+    if (open) {
+      pendingFocusRef.current = true;
+      setTab("chat");
+    }
+  }, [open, seedVersion]);
 
   useEffect(() => {
     if (open && tab === "chat" && pendingFocusRef.current) {

@@ -52,6 +52,7 @@ pub(crate) const JIRA_MAY_HAVE_BEEN_SENT_MSG: &str = "May have been sent. Check 
 pub(crate) const JIRA_TICKET_CHANGED_MSG: &str = "The ticket changed. Ask again.";
 pub(crate) const JIRA_UNKNOWN_KEY_MSG: &str = "No synced Jira ticket has that key.";
 pub(crate) const JIRA_NOT_CONNECTED_MSG: &str = "Jira is not connected.";
+pub(crate) const TASK_NOT_FOUND_MSG: &str = "That task is not in Astryn's cache.";
 const MEMORY_FULL_MSG: &str = "Memory is full (50 items). Remove one in Settings first.";
 
 /// Hex SHA-256 of `kind`, `"\n"`, and `payload`.
@@ -380,6 +381,118 @@ fn summarize_open_pull_request(obj: &Map<String, Value>) -> Result<String, Strin
     Ok(out)
 }
 
+fn short_weekday(w: time::Weekday) -> &'static str {
+    match w {
+        time::Weekday::Monday => "Mon",
+        time::Weekday::Tuesday => "Tue",
+        time::Weekday::Wednesday => "Wed",
+        time::Weekday::Thursday => "Thu",
+        time::Weekday::Friday => "Fri",
+        time::Weekday::Saturday => "Sat",
+        time::Weekday::Sunday => "Sun",
+    }
+}
+
+fn short_month(m: time::Month) -> &'static str {
+    match m {
+        time::Month::January => "Jan",
+        time::Month::February => "Feb",
+        time::Month::March => "Mar",
+        time::Month::April => "Apr",
+        time::Month::May => "May",
+        time::Month::June => "Jun",
+        time::Month::July => "Jul",
+        time::Month::August => "Aug",
+        time::Month::September => "Sep",
+        time::Month::October => "Oct",
+        time::Month::November => "Nov",
+        time::Month::December => "Dec",
+    }
+}
+
+fn format_short_date(d: Date) -> String {
+    format!(
+        "{} {} {} {}",
+        short_weekday(d.weekday()),
+        d.day(),
+        short_month(d.month()),
+        d.year()
+    )
+}
+
+fn summarize_reschedule_task(obj: &Map<String, Value>) -> Result<String, String> {
+    let due_raw = obj
+        .get("dueDate")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Missing field \"dueDate\".".to_string())?;
+    let label = Date::parse(due_raw, &Iso8601::DATE)
+        .ok()
+        .filter(|_| due_raw.len() == 10)
+        .map(format_short_date)
+        .unwrap_or_else(|| clean_text(due_raw));
+    Ok(format!("Move task to {label}"))
+}
+
+#[derive(Debug, Clone)]
+struct RescheduleTarget {
+    identifier: String,
+    title: String,
+    due_date: Option<String>,
+    state_type: String,
+}
+
+async fn lookup_reschedule_target(
+    pool: &SqlitePool,
+    source: &str,
+    id: &str,
+) -> Result<Option<RescheduleTarget>, sqlx::Error> {
+    let row: Option<(String, String, Option<String>, String)> = match source {
+        "linear" => {
+            sqlx::query_as(
+                "SELECT identifier, title, due_date, COALESCE(state_type, '')
+                 FROM issues
+                 WHERE id = ?1 AND archived_at IS NULL",
+            )
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+        }
+        "google-tasks" => {
+            sqlx::query_as(
+                "SELECT 'GT-' || number, title, due_date,
+                        CASE completed WHEN 1 THEN 'completed' ELSE 'unstarted' END
+                 FROM google_tasks
+                 WHERE id = ?1",
+            )
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+        }
+        "local-tasks" => {
+            sqlx::query_as(
+                "SELECT l.key || '-' || t.number, t.title, t.due_date,
+                        COALESCE(s.category, 'unstarted')
+                 FROM lt_tasks t
+                 JOIN lt_lists l ON l.id = t.list_id
+                 LEFT JOIN lt_statuses s ON s.id = t.status_id
+                 WHERE t.id = ?1",
+            )
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+        }
+        _ => return Ok(None),
+    };
+    Ok(row.map(
+        |(identifier, title, due_date, state_type)| RescheduleTarget {
+            identifier,
+            title,
+            due_date,
+            state_type,
+        },
+    ))
+}
+
 /// Build a plain-text summary directly from `args`. Any Write tool without a
 /// dedicated arm returns `Err` so it cannot be proposed.
 pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
@@ -413,6 +526,7 @@ pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
             req_str(obj, "key")?.to_ascii_uppercase(),
             req_str(obj, "toStatus")?
         )),
+        "reschedule_task" => summarize_reschedule_task(obj),
         "start_coding_session" => {
             let tool = req_str(obj, "tool")?;
             let project_id = obj
@@ -615,6 +729,10 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
         pull_request::validate_payload(args)?;
         return Ok(());
     }
+    if kind == "reschedule_task" {
+        tools::validate_reschedule(args, now)?;
+        return Ok(());
+    }
     let tool = mcp::tools::TOOLS
         .iter()
         .find(|t| t.name == kind)
@@ -677,6 +795,35 @@ async fn target_name(
             ("move_jira_issue", Some(status)) => format!("{}, currently {status}", ticket.title),
             (_, Some(status)) => format!("{}, status {status}", ticket.title),
             (_, None) => ticket.title,
+        }));
+    }
+    if kind == "reschedule_task" {
+        let Some(source) = args.get("source").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let Some(id) = args.get("id").and_then(Value::as_str).map(str::trim) else {
+            return Ok(None);
+        };
+        let Some(target) = lookup_reschedule_target(pool, source, id).await? else {
+            return Ok(None);
+        };
+        let due = target
+            .due_date
+            .as_deref()
+            .filter(|d| !d.is_empty())
+            .map(|d| {
+                Date::parse(d, &Iso8601::DATE)
+                    .ok()
+                    .filter(|_| d.len() == 10)
+                    .map(format_short_date)
+                    .unwrap_or_else(|| d.to_string())
+            });
+        return Ok(Some(match due {
+            Some(d) => format!("{}: {}, currently due {d}", target.identifier, target.title),
+            None => format!(
+                "{}: {}, currently no due date",
+                target.identifier, target.title
+            ),
         }));
     }
     if matches!(kind, "start_coding_session" | "open_pull_request") {
@@ -747,6 +894,16 @@ pub async fn propose(
                 .await
                 .map_err(|_| "Internal error.".to_string())?
                 .ok_or_else(|| JIRA_UNKNOWN_KEY_MSG.to_string())?;
+        }
+        "reschedule_task" => {
+            let (source, id, _day) = tools::validate_reschedule(args, now_dt)?;
+            let target = lookup_reschedule_target(pool, &source, &id)
+                .await
+                .map_err(|_| "Internal error.".to_string())?
+                .ok_or_else(|| TASK_NOT_FOUND_MSG.to_string())?;
+            if matches!(target.state_type.as_str(), "completed" | "canceled") {
+                return Err(TASK_NOT_FOUND_MSG.to_string());
+            }
         }
         "start_coding_session" => {
             let start = sessions::validate_start_args(args)?;
@@ -1048,6 +1205,36 @@ where
     ))
 }
 
+pub(crate) async fn run_reschedule_task<M, F, Fut>(
+    pool: &SqlitePool,
+    args: &Value,
+    now: OffsetDateTime,
+    source_active: M,
+    apply: F,
+) -> Result<String, String>
+where
+    M: FnOnce(ModuleId) -> bool,
+    F: FnOnce(String, String, String) -> Fut,
+    Fut: Future<Output = Result<String, String>>,
+{
+    let (source, id, day) = tools::validate_reschedule(args, now)?;
+    let module =
+        tools::reschedule_source_module(&source).ok_or_else(|| "Invalid arguments.".to_string())?;
+    if !source_active(module) {
+        return Err(MODULE_OFF_MSG.to_string());
+    }
+    let target = lookup_reschedule_target(pool, &source, &id)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .ok_or_else(|| TASK_NOT_FOUND_MSG.to_string())?;
+    if matches!(target.state_type.as_str(), "completed" | "canceled") {
+        return Err(TASK_NOT_FOUND_MSG.to_string());
+    }
+    let date_str = day.to_string();
+    let identifier = apply(source, id, date_str.clone()).await?;
+    Ok(format!("Moved {} to {date_str}.", clean_text(&identifier)))
+}
+
 pub async fn approve(
     app: &AppHandle,
     id: i64,
@@ -1062,6 +1249,7 @@ pub async fn approve(
     let pool_for_jira = state.pool.clone();
     let pool_for_session = state.pool.clone();
     let pool_for_pr = state.pool.clone();
+    let pool_for_reschedule = state.pool.clone();
     let now_for_mem = calendar::format_instant(now);
     let calendar_write_on = engine::load_settings(&state.pool)
         .await
@@ -1078,6 +1266,7 @@ pub async fn approve(
             "propose_memory" => true,
             "start_coding_session" => true,
             "open_pull_request" => true,
+            "reschedule_task" => true,
             "create_calendar_event" => cal_enabled,
             "add_jira_comment" | "move_jira_issue" => jira_ready,
             _ => mcp::tools::find(&state, kind).is_some(),
@@ -1188,6 +1377,76 @@ pub async fn approve(
                 Ok(msg)
             } else if kind == "open_pull_request" {
                 pull_request::run_open_pull_request(&pool_for_pr, &value).await
+            } else if kind == "reschedule_task" {
+                let app_for_emit = app_for_run.clone();
+                let app_for_apply = app_for_run.clone();
+                let active_flags = {
+                    let st = app_for_run.state::<AppState>();
+                    (
+                        st.module_active(ModuleId::Linear),
+                        st.module_active(ModuleId::GoogleTasks),
+                        st.module_active(ModuleId::LocalTasks),
+                    )
+                };
+                let msg = run_reschedule_task(
+                    &pool_for_reschedule,
+                    &value,
+                    now,
+                    |m| match m {
+                        ModuleId::Linear => active_flags.0,
+                        ModuleId::GoogleTasks => active_flags.1,
+                        ModuleId::LocalTasks => active_flags.2,
+                        _ => false,
+                    },
+                    |source, task_id, date_str| async move {
+                        let patch_val = json!({ "dueDate": date_str });
+                        match source.as_str() {
+                            "linear" => {
+                                let patch: crate::linear::issues::UpdateIssuePatch =
+                                    serde_json::from_value(patch_val)
+                                        .map_err(|_| "Internal error.".to_string())?;
+                                let updated = crate::commands::update_issue(
+                                    app_for_apply.state(),
+                                    task_id,
+                                    patch,
+                                )
+                                .await
+                                .map_err(|e| e.to_string())?;
+                                Ok(updated.identifier)
+                            }
+                            "google-tasks" => {
+                                let patch: crate::google::tasks::TaskPatch =
+                                    serde_json::from_value(patch_val)
+                                        .map_err(|_| "Internal error.".to_string())?;
+                                let updated = crate::commands::google_tasks::update_google_task(
+                                    app_for_apply.state(),
+                                    task_id,
+                                    patch,
+                                )
+                                .await
+                                .map_err(|e| e.to_string())?;
+                                Ok(updated.identifier)
+                            }
+                            "local-tasks" => {
+                                let patch: crate::local_tasks::db::TaskPatch =
+                                    serde_json::from_value(patch_val)
+                                        .map_err(|_| "Internal error.".to_string())?;
+                                let updated = crate::commands::local_tasks::update_local_task(
+                                    app_for_apply.state(),
+                                    task_id,
+                                    patch,
+                                )
+                                .await
+                                .map_err(|e| e.to_string())?;
+                                Ok(updated.identifier)
+                            }
+                            _ => Err("Invalid arguments.".to_string()),
+                        }
+                    },
+                )
+                .await?;
+                let _ = app_for_emit.emit("agent-data-changed", ());
+                Ok(msg)
             } else {
                 mcp::tools::execute(&app_for_run, &kind, value).await
             }
@@ -2947,5 +3206,152 @@ mod tests {
             .unwrap_err(),
             pull_request::BAD_REMOTE_MSG
         );
+    }
+
+    #[tokio::test]
+    async fn reschedule_task_propose_summary_refuses_unknown_or_closed_reuses_pending_and_updates_local(
+    ) {
+        let (_d, pool) = temp_pool().await;
+        crate::local_tasks::db::ensure_seeded(&pool).await.unwrap();
+        let tree = crate::local_tasks::db::load_tree(&pool).await.unwrap();
+        let list_id = tree.lists[0].id.clone();
+        let done_status = tree
+            .statuses
+            .iter()
+            .find(|s| s.category == "completed")
+            .unwrap()
+            .id
+            .clone();
+
+        let open_task = crate::local_tasks::db::create_task(
+            &pool,
+            &crate::local_tasks::db::CreateTaskInput {
+                list_id: list_id.clone(),
+                title: "Ship week tool".into(),
+                due_date: Some("2026-12-30".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let closed_task = crate::local_tasks::db::create_task(
+            &pool,
+            &crate::local_tasks::db::CreateTaskInput {
+                list_id,
+                title: "Already done".into(),
+                due_date: Some("2026-12-30".into()),
+                status_id: Some(done_status),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let now_str = "2026-12-30T10:00:00Z";
+        let now = calendar::parse_instant(now_str).unwrap();
+
+        // Unknown and closed tasks are refused.
+        assert_eq!(
+            propose(
+                &pool,
+                "reschedule_task",
+                &json!({ "source": "local-tasks", "id": "missing", "dueDate": "2027-01-01" }),
+                now_str,
+            )
+            .await
+            .unwrap_err(),
+            TASK_NOT_FOUND_MSG
+        );
+        assert_eq!(
+            propose(
+                &pool,
+                "reschedule_task",
+                &json!({ "source": "local-tasks", "id": closed_task.id, "dueDate": "2027-01-01" }),
+                now_str,
+            )
+            .await
+            .unwrap_err(),
+            TASK_NOT_FOUND_MSG
+        );
+
+        // Propose builds summary with target date, identifier, title, and old date.
+        let args = json!({
+            "source": "local-tasks",
+            "id": open_task.id,
+            "dueDate": "2027-01-02",
+        });
+        let (id1, s1) = propose(&pool, "reschedule_task", &args, now_str)
+            .await
+            .unwrap();
+        assert_eq!(
+            s1,
+            format!(
+                "Move task to Sat 2 Jan 2027 ({}: Ship week tool, currently due Wed 30 Dec 2026)",
+                open_task.identifier
+            )
+        );
+
+        // Reuses existing pending row for identical kind + payload.
+        let (id2, s2) = propose(&pool, "reschedule_task", &args, now_str)
+            .await
+            .unwrap();
+        assert_eq!(id1, id2);
+        assert_eq!(s1, s2);
+
+        // Refuses when the source module is turned off at approval time.
+        let err = run_reschedule_task(
+            &pool,
+            &args,
+            now,
+            |_| false,
+            |_, _, _| async { panic!("must not run when module is off") },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, MODULE_OFF_MSG);
+
+        // Refuses if the approval waited overnight and the target date is now in the past.
+        let late = calendar::parse_instant("2027-01-03T00:00:00Z").unwrap();
+        let err = run_reschedule_task(
+            &pool,
+            &args,
+            late,
+            |_| true,
+            |_, _, _| async { panic!("must not move to a past date") },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, tools::PAST_DATE_MSG);
+
+        // Applies real local-task update via dueDate-only TaskPatch.
+        let p = pool.clone();
+        let msg = run_reschedule_task(
+            &pool,
+            &args,
+            now,
+            |m| m == ModuleId::LocalTasks,
+            |source, task_id, date_str| async move {
+                assert_eq!(source, "local-tasks");
+                let patch: crate::local_tasks::db::TaskPatch =
+                    serde_json::from_value(json!({ "dueDate": date_str }))
+                        .map_err(|_| "Internal error.".to_string())?;
+                let updated = crate::local_tasks::db::update_task(&p, &task_id, &patch)
+                    .await
+                    .map_err(|e| crate::commands::CmdError::from(e).to_string())?;
+                Ok(updated.identifier)
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            msg,
+            format!("Moved {} to 2027-01-02.", open_task.identifier)
+        );
+
+        let reloaded = crate::local_tasks::db::get_task(&pool, &open_task.id)
+            .await
+            .unwrap();
+        assert_eq!(reloaded.due_date.as_deref(), Some("2027-01-02"));
+        assert_eq!(reloaded.title, "Ship week tool");
     }
 }

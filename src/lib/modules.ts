@@ -19,7 +19,6 @@ import {
   BookText,
   BrainCircuit,
   Calendar,
-  CalendarRange,
   Inbox,
   LayoutDashboard,
   Link2,
@@ -48,7 +47,7 @@ export type IconComponent = ComponentType<{ className?: string }>;
 export type ViewOwner = ModuleId | ModuleId[] | "core" | { anyOf: Capability[] };
 
 const TRACKER: ViewOwner = { anyOf: ["tracker"] };
-/** Tasks and Google Calendar events share the Calendar and This Week screens. */
+/** Tasks and Google Calendar events share the Calendar screen. */
 const PLANNER: ViewOwner = { anyOf: ["tracker", "calendar"] };
 
 /** The one view registry: label, icon and owner for every navigable view. */
@@ -57,7 +56,6 @@ export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; mo
   calendar: { label: "Calendar", icon: Calendar, module: PLANNER },
   list: { label: "Tickets", icon: List, module: TRACKER },
   "google-tasks": { label: "Google Tasks", icon: GoogleTasksIcon, module: "google-tasks" },
-  "this-week": { label: "This Week", icon: CalendarRange, module: PLANNER },
   inbox: { label: "Inbox", icon: Inbox, module: { anyOf: ["notifications", "chat", "mail"] } },
   prs: { label: "GitHub PRs", icon: GitHubIcon, module: "github" },
   "bitbucket-prs": { label: "Bitbucket PRs", icon: BitbucketIcon, module: "bitbucket" },
@@ -70,7 +68,7 @@ export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; mo
 export const NAV_VIEWS = Object.keys(VIEW_META) as NavView[];
 
 /** Screens the owner can switch off on top of their module. Calendar, Dashboard and Settings always stay on. */
-export const SWITCHABLE_SCREENS: ScreenId[] = ["list", "this-week", "inbox"];
+export const SWITCHABLE_SCREENS: ScreenId[] = ["list", "inbox"];
 
 export type IsActive = (id: ModuleId) => boolean;
 
@@ -98,7 +96,7 @@ export const NAV_PLACES: readonly NavPlace[] = [
   { id: "today", label: "Today", icon: LayoutDashboard, views: ["dashboard", "reports"], section: "main" },
   { id: "inbox", label: "Inbox", icon: Inbox, views: ["inbox"], section: "main" },
   { id: "work", label: "Work", icon: SquareCheck, views: ["list", "google-tasks", "prs", "gitlab-mrs", "bitbucket-prs"], section: "main" },
-  { id: "calendar", label: "Calendar", icon: Calendar, views: ["calendar", "this-week"], section: "main" },
+  { id: "calendar", label: "Calendar", icon: Calendar, views: ["calendar"], section: "main" },
   { id: "docs", label: "Docs", icon: BookText, views: ["docs"], section: "main" },
   { id: "settings", label: "Settings", icon: SettingsIcon, views: ["settings"], section: "footer" },
 ];
@@ -182,8 +180,8 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   gitlab: { kind: "provider", provides: ["code-host"], requires: [], optional: [], name: "GitLab", icon: GitLabIcon, description: "Merge requests from GitLab, read through the glab CLI.", removes: ["favorite repositories", "cached merge requests", "the chosen GitLab host (glab keeps its own login)"] },
   clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "ClickUp", icon: ClickUpIcon, description: "ClickUp Docs as a documentation source.", removes: ["ClickUp token", "cached ClickUp Doc pages"] },
   teams: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Microsoft Teams", icon: TeamsIcon, description: "Unread chats and mentions from Teams.", removes: ["Teams sign-in", "app registration settings", "cached Teams messages"] },
-  "google-tasks": { kind: "provider", provides: ["tracker"], requires: [], optional: [], name: "Google Tasks", icon: GoogleTasksIcon, description: "Your Google Tasks lists as an editable tracker: Issues, Calendar and This Week.", removes: ["cached task lists and tasks (they stay in Google; your Google sign-in is kept, sign out in Settings, Google)"] },
-  "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [], name: "Google Calendar", icon: GoogleCalendarIcon, description: "Your Google Calendar events beside tasks on Calendar and This Week.", removes: ["cached events", "which calendars are shown (your Google sign-in is kept; sign out in Settings, Google)"] },
+  "google-tasks": { kind: "provider", provides: ["tracker"], requires: [], optional: [], name: "Google Tasks", icon: GoogleTasksIcon, description: "Your Google Tasks lists as an editable tracker: Issues and Calendar.", removes: ["cached task lists and tasks (they stay in Google; your Google sign-in is kept, sign out in Settings, Google)"] },
+  "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [], name: "Google Calendar", icon: GoogleCalendarIcon, description: "Your Google Calendar events beside tasks on Calendar.", removes: ["cached events", "which calendars are shown (your Google sign-in is kept; sign out in Settings, Google)"] },
   "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "Google Drive", icon: GoogleDriveIcon, description: "Google Docs in the Drive folders you pick, as a documentation source.", removes: ["cached Google Docs and their search index (the folders you picked stay; your Google sign-in is kept)"] },
   "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Google Chat", icon: GoogleChatIcon, description: "Unread spaces, DMs, mentions and threads from Google Chat.", removes: ["cached Google Chat messages (your Google sign-in is kept; sign out in Settings, Google)"] },
   gmail: { kind: "provider", provides: ["mail"], requires: [], optional: [], name: "Gmail", icon: GmailIcon, description: "Your unread inbox, grouped by category. Keeps the text of the last 30 days of inbox and sent mail on this computer.", removes: ["cached mail, including the message text of the last 30 days (your Google sign-in is kept; sign out in Settings, Google)"] },
