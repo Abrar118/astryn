@@ -16,6 +16,9 @@ const commands = vi.hoisted(() => ({
   listAssistantApprovals: vi.fn(),
   listAssistantReminders: vi.fn(),
   listAssistantMemories: vi.fn(),
+  getKnowledgeStatus: vi.fn(),
+  chooseKnowledgeFolder: vi.fn(),
+  clearKnowledgeFolder: vi.fn(),
   assistantHistory: vi.fn(),
   getLabelStats: vi.fn(),
   deleteAssistantMemory: vi.fn(),
@@ -72,6 +75,13 @@ beforeEach(() => {
     Promise.resolve(settings),
   );
   commands.listAssistantMemories.mockResolvedValue([]);
+  commands.getKnowledgeStatus.mockResolvedValue({
+    dataDir: null,
+    available: false,
+    pages: 0,
+  });
+  commands.chooseKnowledgeFolder.mockResolvedValue(null);
+  commands.clearKnowledgeFolder.mockResolvedValue(undefined);
   commands.getLabelStats.mockResolvedValue({
     labelled: 0,
     missedUrgent: 0,
@@ -97,6 +107,7 @@ describe("AssistantPanel", () => {
     expect(container.firstChild).toBeNull();
     expect(commands.assistantStatus).not.toHaveBeenCalled();
     expect(commands.getAssistantSettings).not.toHaveBeenCalled();
+    expect(commands.getKnowledgeStatus).not.toHaveBeenCalled();
     expect(commands.listAssistantMemories).not.toHaveBeenCalled();
     expect(commands.getLabelStats).not.toHaveBeenCalled();
   });
@@ -363,5 +374,121 @@ describe("AssistantPanel", () => {
     });
     expect(screen.getByRole("button", { name: "Clear all chats" })).toBeInTheDocument();
     expect(commands.assistantClearHistory).not.toHaveBeenCalled();
+  });
+
+  it("shows Knowledge folder directly above Memory and handles all three folder states", async () => {
+    renderPanel();
+
+    const knowledgeHeading = await screen.findByRole("heading", { name: "Knowledge folder" });
+    const memoryHeading = screen.getByRole("heading", { name: "Memory" });
+    expect(
+      knowledgeHeading.compareDocumentPosition(memoryHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Pages the assistant can search and, with your OK, write. They are plain Markdown files you can open and edit.",
+      ),
+    ).toBeInTheDocument();
+
+    // No folder: Choose folder button; cancelling picker changes nothing.
+    const chooseBtn = await screen.findByRole("button", { name: "Choose folder" });
+    commands.chooseKnowledgeFolder.mockResolvedValueOnce(null);
+    fireEvent.click(chooseBtn);
+    await waitFor(() => {
+      expect(commands.chooseKnowledgeFolder).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByRole("button", { name: "Choose folder" })).toBeInTheDocument();
+
+    // Choosing a folder updates to available state (1 page singular).
+    commands.chooseKnowledgeFolder.mockResolvedValueOnce({
+      dataDir: "/notes/knowledge-base",
+      available: true,
+      pages: 1,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
+    expect(await screen.findByText("/notes/knowledge-base")).toBeInTheDocument();
+    expect(screen.getByText("1 page")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop using" })).toBeInTheDocument();
+
+    // Stop using removes folder and shows success toast.
+    fireEvent.click(screen.getByRole("button", { name: "Stop using" }));
+    await waitFor(() => {
+      expect(commands.clearKnowledgeFolder).toHaveBeenCalledTimes(1);
+    });
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Folder removed from Astryn. Your files are still there.",
+    );
+    expect(await screen.findByRole("button", { name: "Choose folder" })).toBeInTheDocument();
+    cleanup();
+
+    // Plural page count.
+    commands.getKnowledgeStatus.mockResolvedValue({
+      dataDir: "/notes/team",
+      available: true,
+      pages: 12,
+    });
+    renderPanel();
+    expect(await screen.findByText("/notes/team")).toBeInTheDocument();
+    expect(screen.getByText("12 pages")).toBeInTheDocument();
+    cleanup();
+
+    // Unavailable folder state.
+    commands.getKnowledgeStatus.mockResolvedValue({
+      dataDir: "/Volumes/OfflineDrive/notes",
+      available: false,
+      pages: 0,
+    });
+    renderPanel();
+    expect(await screen.findByText("/Volumes/OfflineDrive/notes")).toBeInTheDocument();
+    expect(
+      screen.getByText("This folder isn't available. Check that its drive is connected."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("0 pages")).toBeNull();
+    expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop using" })).toBeInTheDocument();
+  });
+
+  it("disables Knowledge folder buttons while busy and shows toast on errors", async () => {
+    commands.getKnowledgeStatus.mockResolvedValue({
+      dataDir: "/notes/team",
+      available: true,
+      pages: 3,
+    });
+    let rejectChoose: ((err: string) => void) | null = null;
+    commands.chooseKnowledgeFolder.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectChoose = reject;
+        }),
+    );
+
+    renderPanel();
+    const changeBtn = await screen.findByRole("button", { name: "Change" });
+    const stopBtn = screen.getByRole("button", { name: "Stop using" });
+
+    fireEvent.click(changeBtn);
+    expect(changeBtn).toBeDisabled();
+    expect(stopBtn).toBeDisabled();
+
+    await act(async () => {
+      rejectChoose?.("Folder picker failed");
+    });
+
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith("Couldn't choose the knowledge folder", {
+        description: "Folder picker failed",
+      });
+    });
+    expect(changeBtn).toBeEnabled();
+    expect(stopBtn).toBeEnabled();
+
+    commands.clearKnowledgeFolder.mockRejectedValueOnce("Could not clear");
+    fireEvent.click(stopBtn);
+    await waitFor(() => {
+      expect(toastError).toHaveBeenCalledWith("Couldn't stop using the knowledge folder", {
+        description: "Could not clear",
+      });
+    });
   });
 });

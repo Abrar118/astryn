@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { gooeyToast } from "goey-toast";
-import type { Lamp } from "@/components/IndicatorLamp";
+import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,11 +9,14 @@ import {
   ASSISTANT_KEYS,
   useAssistantSettings,
   useAssistantStatus,
+  useKnowledgeStatus,
   useLabelStats,
   useMemories,
 } from "@/lib/assistantQueries";
 import {
   assistantClearHistory,
+  chooseKnowledgeFolder,
+  clearKnowledgeFolder,
   deleteAssistantMemory,
   errorText,
   setAssistantSettings,
@@ -87,6 +90,7 @@ export function AssistantPanel() {
   const { data: status } = useAssistantStatus();
   const { data: settings } = useAssistantSettings();
   const { data: labelStats } = useLabelStats();
+  const { data: knowledge } = useKnowledgeStatus();
   const { data: memories = [] } = useMemories();
 
   const [draftTimes, setDraftTimes] = useState<string[] | null>(null);
@@ -218,6 +222,38 @@ export function AssistantPanel() {
       gooeyToast.success("Assistant settings saved");
     } catch (err) {
       gooeyToast.error("Couldn't save assistant settings", { description: errorText(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChooseKnowledgeFolder = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const picked = await chooseKnowledgeFolder();
+      if (!picked) return; // picker cancelled
+      qc.setQueryData(ASSISTANT_KEYS.knowledge, picked);
+    } catch (err) {
+      gooeyToast.error("Couldn't choose the knowledge folder", { description: errorText(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearKnowledgeFolder = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await clearKnowledgeFolder();
+      qc.setQueryData(ASSISTANT_KEYS.knowledge, {
+        dataDir: null,
+        available: false,
+        pages: 0,
+      });
+      gooeyToast.success("Folder removed from Astryn. Your files are still there.");
+    } catch (err) {
+      gooeyToast.error("Couldn't stop using the knowledge folder", { description: errorText(err) });
     } finally {
       setBusy(false);
     }
@@ -405,6 +441,64 @@ export function AssistantPanel() {
                 </div>
               </dl>
             )}
+          </SettingsZone>
+
+          <SettingsZone
+            title="Knowledge folder"
+            hint="Pages the assistant can search and, with your OK, write. They are plain Markdown files you can open and edit."
+            aside={
+              knowledge && !knowledge.dataDir ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void handleChooseKnowledgeFolder()}
+                >
+                  Choose folder
+                </Button>
+              ) : undefined
+            }
+          >
+            {!knowledge ? (
+              <p className="text-[13px] text-muted-foreground">Loading…</p>
+            ) : knowledge.dataDir ? (
+              <div className="flex flex-col gap-2">
+                <p className="break-all font-mono text-[12px] text-foreground">
+                  {knowledge.dataDir}
+                </p>
+                {knowledge.available ? (
+                  <p className="text-[13px] tabular-nums text-muted-foreground">
+                    {knowledge.pages === 1 ? "1 page" : `${knowledge.pages} pages`}
+                  </p>
+                ) : (
+                  <p className="flex items-start gap-2 text-[12px] text-warning">
+                    <IndicatorLamp tone="warning" className="mt-1" />
+                    This folder isn&apos;t available. Check that its drive is connected.
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void handleChooseKnowledgeFolder()}
+                  >
+                    Change
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void handleClearKnowledgeFolder()}
+                  >
+                    Stop using
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </SettingsZone>
 
           <SettingsZone

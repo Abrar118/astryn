@@ -679,6 +679,59 @@ button.row:hover {
   line-height: 1.45;
 }
 
+.page-change {
+  margin-top: 14px;
+  display: grid;
+  gap: 8px;
+}
+
+.page-change-path {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.page-diff {
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 0;
+  border-radius: 10px;
+  background: var(--field);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.page-diff-line {
+  padding: 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
+
+.page-diff-add {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+.page-diff-add .page-diff-sign {
+  color: var(--success);
+  font-weight: 600;
+}
+
+.page-diff-remove {
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+}
+
+.page-diff-remove .page-diff-sign {
+  color: var(--destructive);
+  font-weight: 600;
+}
+
+.page-diff-gap {
+  padding: 2px 10px;
+  color: var(--muted-fg);
+}
+
 .decision-err {
   margin: 14px 0 0;
 }
@@ -2175,6 +2228,10 @@ input.field.code[aria-invalid="true"] {
   .wide-approvals .fields {
     margin-top: 12px;
     gap: 8px;
+  }
+
+  .wide-approvals .page-change {
+    margin-top: 12px;
   }
 
   .wide-approvals .fields > div {

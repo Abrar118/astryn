@@ -15,7 +15,7 @@ use time::format_description::well_known::{Iso8601, Rfc3339};
 use time::{Date, Duration, OffsetDateTime, UtcOffset};
 
 use super::store::{self, ApprovalRow};
-use super::{engine, pull_request, sessions, tools};
+use super::{engine, knowledge, pull_request, sessions, tools};
 use crate::agent_tools;
 use crate::agent_tools::tools::Gate;
 use crate::commands::AppState;
@@ -539,6 +539,15 @@ pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
             ))
         }
         "open_pull_request" => summarize_open_pull_request(obj),
+        "save_knowledge_page" => {
+            let path = req_str(obj, "path")?;
+            let is_new = matches!(obj.get("before"), None | Some(Value::Null));
+            if is_new {
+                Ok(format!("Create knowledge page \"{path}\""))
+            } else {
+                Ok(format!("Change knowledge page \"{path}\""))
+            }
+        }
         _ => Err(format!("Cannot summarize action \"{kind}\".")),
     }
 }
@@ -727,6 +736,10 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
     }
     if kind == "open_pull_request" {
         pull_request::validate_payload(args)?;
+        return Ok(());
+    }
+    if kind == "save_knowledge_page" {
+        knowledge::validate_payload(args)?;
         return Ok(());
     }
     if kind == "reschedule_task" {
@@ -1250,6 +1263,7 @@ pub async fn approve(
     let pool_for_session = state.pool.clone();
     let pool_for_pr = state.pool.clone();
     let pool_for_reschedule = state.pool.clone();
+    let pool_for_knowledge = state.pool.clone();
     let now_for_mem = calendar::format_instant(now);
     let calendar_write_on = engine::load_settings(&state.pool)
         .await
@@ -1267,6 +1281,7 @@ pub async fn approve(
             "start_coding_session" => true,
             "open_pull_request" => true,
             "reschedule_task" => true,
+            "save_knowledge_page" => true,
             "create_calendar_event" => cal_enabled,
             "add_jira_comment" | "move_jira_issue" => jira_ready,
             _ => agent_tools::tools::find(&state, kind).is_some(),
@@ -1467,6 +1482,16 @@ pub async fn approve(
                 .await?;
                 let _ = app_for_emit.emit("agent-data-changed", ());
                 Ok(msg)
+            } else if kind == "save_knowledge_page" {
+                let payload = knowledge::validate_payload(&value)?;
+                let msg = knowledge::save_page(&pool_for_knowledge, payload, now).await?;
+                let app_for_index = app_for_run.clone();
+                let now_for_index = now_for_mem.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = knowledge::refresh_index(&pool_for_knowledge, &now_for_index).await;
+                    crate::commands::doc_search::spawn_embedding(&app_for_index);
+                });
+                Ok(msg)
             } else {
                 agent_tools::tools::execute(&app_for_run, &kind, value).await
             }
@@ -1541,6 +1566,11 @@ mod tests {
             }
             "add_local_comment" => json!({ "taskId": "t1", "body": "Looks good" }),
             "propose_memory" => json!({ "text": "Prefers concise summaries" }),
+            "save_knowledge_page" => json!({
+                "path": "notes/test.md",
+                "before": null,
+                "content": "---\ntype: \"Note\"\ntitle: \"Test\"\n---\n\nHi\n",
+            }),
             other => panic!("add sample args for Write tool {other}"),
         }
     }
@@ -1557,6 +1587,22 @@ mod tests {
             assert!(!summary.is_empty(), "{}", tool.name);
         }
         assert!(summarize("propose_memory", &sample_args("propose_memory")).is_ok());
+        assert_eq!(
+            summarize("save_knowledge_page", &sample_args("save_knowledge_page")).unwrap(),
+            "Create knowledge page \"notes/test.md\""
+        );
+        assert_eq!(
+            summarize(
+                "save_knowledge_page",
+                &json!({
+                    "path": "notes/test.md",
+                    "before": "old",
+                    "content": "new",
+                }),
+            )
+            .unwrap(),
+            "Change knowledge page \"notes/test.md\""
+        );
         assert!(summarize("list_local_tasks", &json!({})).is_err());
         assert!(summarize("nonexistent_write_tool", &json!({})).is_err());
     }
@@ -3373,5 +3419,127 @@ mod tests {
             .unwrap();
         assert_eq!(reloaded.due_date.as_deref(), Some("2027-01-02"));
         assert_eq!(reloaded.title, "Ship week tool");
+    }
+
+    #[tokio::test]
+    async fn save_knowledge_page_propose_approve_new_page_stale_edit_and_bad_path() {
+        let (_d, pool) = temp_pool().await;
+        let data_dir = tempfile::tempdir().unwrap();
+        let now_str = "2026-12-31T15:37:22Z";
+        let now = calendar::parse_instant(now_str).unwrap();
+        knowledge::set_data_dir(&pool, data_dir.path().to_path_buf(), now_str)
+            .await
+            .unwrap();
+        let saved_data = knowledge::data_dir(&pool).await.unwrap().unwrap();
+        let kdir = knowledge::knowledge_dir(&saved_data);
+
+        // Paths outside the folder cannot be proposed.
+        for bad in ["../escape.md", "/etc/passwd", r"a\b.md"] {
+            assert!(knowledge::prepare_save(
+                &pool,
+                &json!({ "path": bad, "title": "Bad", "body": "Nope" }),
+                now_str,
+            )
+            .await
+            .is_err());
+            assert!(propose(
+                &pool,
+                "save_knowledge_page",
+                &json!({ "path": bad, "before": null, "content": "Nope" }),
+                now_str,
+            )
+            .await
+            .is_err());
+        }
+
+        // Propose and approve a new page end to end.
+        let new_payload = knowledge::prepare_save(
+            &pool,
+            &json!({
+                "path": "people/sam.md",
+                "title": "Sam",
+                "body": "Sam leads ops.",
+            }),
+            now_str,
+        )
+        .await
+        .unwrap();
+        let new_val = serde_json::to_value(&new_payload).unwrap();
+        let (id, summary) = propose(&pool, "save_knowledge_page", &new_val, now_str)
+            .await
+            .unwrap();
+        assert_eq!(summary, "Create knowledge page \"people/sam.md\"");
+        let page_file = kdir.join("people/sam.md");
+        assert!(!page_file.exists());
+
+        let row = store::get_approval(&pool, id).await.unwrap().unwrap();
+        let d = digest(&row.kind, &row.payload);
+        let p = pool.clone();
+        let done = approve_inner(
+            &pool,
+            id,
+            &d,
+            now,
+            |k| k == "save_knowledge_page",
+            |_, v| async move {
+                let payload = knowledge::validate_payload(&v)?;
+                knowledge::save_page(&p, payload, now).await
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(done.status, "done");
+        assert_eq!(
+            std::fs::read_to_string(&page_file).unwrap(),
+            new_payload.content
+        );
+
+        // A page edited after the proposal fails and keeps the external edit.
+        let edit_now_str = "2026-12-31T15:38:00Z";
+        let edit_now = calendar::parse_instant(edit_now_str).unwrap();
+        let edit_payload = knowledge::prepare_save(
+            &pool,
+            &json!({
+                "path": "people/sam.md",
+                "body": "Proposed update.",
+            }),
+            edit_now_str,
+        )
+        .await
+        .unwrap();
+        let edit_val = serde_json::to_value(&edit_payload).unwrap();
+        let (edit_id, edit_summary) =
+            propose(&pool, "save_knowledge_page", &edit_val, edit_now_str)
+                .await
+                .unwrap();
+        assert_eq!(edit_summary, "Change knowledge page \"people/sam.md\"");
+
+        std::fs::write(&page_file, "External edit").unwrap();
+
+        let edit_row = store::get_approval(&pool, edit_id).await.unwrap().unwrap();
+        let edit_d = digest(&edit_row.kind, &edit_row.payload);
+        let p2 = pool.clone();
+        let failed = approve_inner(
+            &pool,
+            edit_id,
+            &edit_d,
+            edit_now,
+            |k| k == "save_knowledge_page",
+            |_, v| async move {
+                let payload = knowledge::validate_payload(&v)?;
+                knowledge::save_page(&p2, payload, edit_now).await
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(failed.status, "failed");
+        assert_eq!(
+            failed.result.as_deref(),
+            Some("The page changed. Ask again.")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&page_file).unwrap(),
+            "External edit"
+        );
     }
 }

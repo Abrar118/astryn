@@ -8,6 +8,7 @@ import {
 } from "./api";
 import { formatDhakaDateTime } from "./events";
 import { Icon, Segmented, Sheet, StatusMark, type StatusKind } from "./ui";
+import { pageChange } from "../lib/lineDiff";
 
 const LONG_TEXT_CHARS = 240;
 const LONG_TEXT_LINES = 5;
@@ -125,7 +126,63 @@ function PayloadObject({ entries }: { entries: [string, unknown][] }) {
   );
 }
 
-function PayloadDetails({ raw }: { raw: string }) {
+function PageChangeView({
+  change,
+}: {
+  change: NonNullable<ReturnType<typeof pageChange>>;
+}) {
+  return (
+    <div className="page-change">
+      <p className="page-change-path mono">{showHidden(change.path)}</p>
+      {change.lines.length === 0 ? (
+        <p className="payload-empty">{change.isNew ? "Empty page" : "No changes"}</p>
+      ) : (
+        <div className="page-diff mono" tabIndex={0}>
+          {change.lines.map((line, idx) => {
+            if (line.op === "gap") {
+              return (
+                <div key={idx} className="page-diff-gap">
+                  {`… ${line.count} unchanged lines`}
+                </div>
+              );
+            }
+            const text = showHidden(line.text);
+            if (line.op === "add") {
+              return (
+                <div key={idx} className="page-diff-line page-diff-add">
+                  <span className="page-diff-sign">+ </span>
+                  {text}
+                </div>
+              );
+            }
+            if (line.op === "remove") {
+              return (
+                <div key={idx} className="page-diff-line page-diff-remove">
+                  <span className="page-diff-sign">- </span>
+                  {text}
+                </div>
+              );
+            }
+            return (
+              <div key={idx} className="page-diff-line">
+                {`  ${text}`}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PayloadDetails({ kind, raw }: { kind: string; raw: string }) {
+  if (kind === "save_knowledge_page") {
+    const change = pageChange(raw);
+    if (change) {
+      return <PageChangeView change={change} />;
+    }
+  }
+
   let parsed: unknown;
   let validJson = true;
   try {
@@ -373,7 +430,7 @@ export function Approvals({
                   </div>
                   <h3>{approval.summary}</h3>
 
-                  <PayloadDetails raw={approval.payload} />
+                  <PayloadDetails kind={approval.kind} raw={approval.payload} />
 
                   {error ? (
                     <p className="err decision-err" role="alert">
@@ -495,7 +552,7 @@ export function Approvals({
       {confirming ? (
         <div className="solid">
           <p className="confirm-title">{confirming.summary}</p>
-          <PayloadDetails raw={confirming.payload} />
+          <PayloadDetails kind={confirming.kind} raw={confirming.payload} />
         </div>
       ) : null}
     </Sheet>

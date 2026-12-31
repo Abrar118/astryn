@@ -185,6 +185,9 @@ pub async fn remove_module_data_logic(
             .await?;
         }
         ModuleId::Llm => {
+            crate::assistant::knowledge::clear_data_dir(pool)
+                .await
+                .map_err(|_| CmdError::Internal)?;
             sqlx::query("DELETE FROM settings WHERE key IN (?1, ?2, ?3)")
                 .bind(LLM_BASE_URL_KEY)
                 .bind(LLM_MODEL_KEY)
@@ -939,6 +942,23 @@ mod tests {
         db::save_setting(&pool, "llm_base_url", "u").await.unwrap();
         db::save_setting(&pool, "llm_model", "m").await.unwrap();
         let now = "2026-12-30T09:00:00Z";
+        let data_dir = tempfile::tempdir().unwrap();
+        crate::assistant::knowledge::set_data_dir(&pool, data_dir.path().to_path_buf(), now)
+            .await
+            .unwrap();
+        let stored_dir = crate::assistant::knowledge::data_dir(&pool)
+            .await
+            .unwrap()
+            .unwrap();
+        let knowledge_path = crate::assistant::knowledge::knowledge_dir(&stored_dir);
+        let page_path = knowledge_path.join("keep.md");
+        std::fs::write(&page_path, "# Keep").unwrap();
+        let source_id =
+            db::docs::local_source_id(&crate::local_docs::plain_path(&knowledge_path).unwrap());
+        assert!(db::docs::load_docs_source(&pool, &source_id)
+            .await
+            .unwrap()
+            .is_some());
         crate::assistant::store::save_triage(
             &pool,
             &[crate::assistant::store::TriageRow {
@@ -1004,6 +1024,17 @@ mod tests {
         assert_eq!(store.get(crate::phone::push::KEY_ACCOUNT).unwrap(), None);
         assert_eq!(db::load_setting(&pool, "llm_base_url").await.unwrap(), None);
         assert_eq!(db::load_setting(&pool, "llm_model").await.unwrap(), None);
+        assert_eq!(
+            db::load_setting(&pool, crate::assistant::knowledge::DATA_DIR_KEY)
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(db::docs::load_docs_source(&pool, &source_id)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(page_path.exists());
         for table in [
             "assistant_triage",
             "assistant_labels",

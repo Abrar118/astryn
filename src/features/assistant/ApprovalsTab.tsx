@@ -9,6 +9,7 @@ import {
   rejectAssistantAction,
   type AssistantApproval,
 } from "@/lib/commands";
+import { pageChange } from "@/lib/lineDiff";
 
 const MAX_DECIDED_SHOWN = 20;
 const LONG_TEXT_CHARS = 240;
@@ -128,7 +129,76 @@ function PayloadObject({ entries }: { entries: [string, unknown][] }) {
   );
 }
 
-function PayloadDetails({ raw }: { raw: string }) {
+function PageChangeView({
+  change,
+}: {
+  change: NonNullable<ReturnType<typeof pageChange>>;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="break-all font-mono text-[12px] text-foreground">
+        {showHidden(change.path)}
+      </p>
+      {change.lines.length === 0 ? (
+        <p className="text-[12px] italic text-muted-foreground">
+          {change.isNew ? "Empty page" : "No changes"}
+        </p>
+      ) : (
+        <div
+          tabIndex={0}
+          className="drawer-scrollbar max-h-64 overflow-y-auto rounded-lg bg-foreground/[0.04] py-1 font-mono text-[12px] leading-relaxed focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {change.lines.map((line, idx) => {
+            if (line.op === "gap") {
+              return (
+                <div key={idx} className="px-2.5 text-muted-foreground">
+                  {`… ${line.count} unchanged lines`}
+                </div>
+              );
+            }
+            const text = showHidden(line.text);
+            if (line.op === "add") {
+              return (
+                <div
+                  key={idx}
+                  className="whitespace-pre-wrap break-words bg-success/15 px-2.5 text-foreground"
+                >
+                  <span className="font-semibold text-success">+ </span>
+                  {text}
+                </div>
+              );
+            }
+            if (line.op === "remove") {
+              return (
+                <div
+                  key={idx}
+                  className="whitespace-pre-wrap break-words bg-destructive/15 px-2.5 text-foreground"
+                >
+                  <span className="font-semibold text-destructive">- </span>
+                  {text}
+                </div>
+              );
+            }
+            return (
+              <div key={idx} className="whitespace-pre-wrap break-words px-2.5 text-foreground">
+                {`  ${text}`}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PayloadDetails({ kind, raw }: { kind: string; raw: string }) {
+  if (kind === "save_knowledge_page") {
+    const change = pageChange(raw);
+    if (change) {
+      return <PageChangeView change={change} />;
+    }
+  }
+
   let parsed: unknown;
   let validJson = true;
   try {
@@ -210,7 +280,7 @@ function ApprovalCard({
         </h3>
       </div>
 
-      <PayloadDetails raw={approval.payload} />
+      <PayloadDetails kind={approval.kind} raw={approval.payload} />
 
       {result && (
         <p
@@ -301,6 +371,7 @@ export function ApprovalsTab() {
       });
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.approvals });
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.memories });
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.knowledge });
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.sessions });
     } catch (err) {
       inFlightRef.current.delete(approval.id);

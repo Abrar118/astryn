@@ -260,4 +260,40 @@ describe("Approvals", () => {
       resolveFetch(jsonResponse(200, { ...approval, status: "rejected" }));
     });
   });
+
+  it("renders readable diff with hidden chars replaced in both card and confirm dialog for save_knowledge_page", () => {
+    const approval = makeApproval({
+      id: 30,
+      kind: "save_knowledge_page",
+      summary: "Save note",
+      payload: JSON.stringify({
+        path: "notes/guide\u202E.md",
+        before: ["old line", "1", "2", "3", "4", "5", "6", "7", "tail"].join("\n"),
+        content: ["new\u200Bline", "1", "2", "3", "4", "5", "6", "7", "tail"].join("\n"),
+      }),
+    });
+
+    const { container } = render(
+      <Approvals
+        approvals={[approval]}
+        loading={false}
+        loadError={null}
+        onReload={vi.fn()}
+        onSignedOut={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("notes/guide\uFFFD.md")).toBeInTheDocument();
+    expect(container.querySelector(".page-diff")).toHaveTextContent("- old line");
+    expect(container.querySelector(".page-diff")).toHaveTextContent("+ new\uFFFDline");
+    expect(screen.getByText("… 6 unchanged lines")).toBeInTheDocument();
+    expect(container.querySelector(".page-diff")).toHaveAttribute("tabindex", "0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const dialog = screen.getByRole("dialog", { name: "Approve this request?" });
+    expect(dialog).toHaveTextContent("notes/guide\uFFFD.md");
+    expect(dialog).toHaveTextContent("- old line");
+    expect(dialog).toHaveTextContent("+ new\uFFFDline");
+    expect(dialog).toHaveTextContent("… 6 unchanged lines");
+  });
 });

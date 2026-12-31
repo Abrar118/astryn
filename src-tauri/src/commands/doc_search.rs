@@ -92,7 +92,7 @@ fn reading_progress(app: &AppHandle) -> impl FnMut(usize, usize) + '_ {
     }
 }
 
-fn active(state: &AppState) -> ActiveProviders {
+pub(crate) fn active(state: &AppState) -> ActiveProviders {
     ActiveProviders {
         github: state.module_active(ModuleId::Github),
         clickup: state.module_active(ModuleId::Clickup),

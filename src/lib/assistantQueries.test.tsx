@@ -14,6 +14,7 @@ const commands = vi.hoisted(() => ({
   listAssistantApprovals: vi.fn(),
   listAssistantReminders: vi.fn(),
   listAssistantMemories: vi.fn(),
+  getKnowledgeStatus: vi.fn(),
   assistantHistory: vi.fn(),
   getLabelStats: vi.fn(),
 }));

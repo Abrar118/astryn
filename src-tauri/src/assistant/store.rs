@@ -6,6 +6,8 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 const MAX_MEMORIES: i64 = 50;
+const MAX_SEARCH_WORDS: usize = 8;
+const SEARCH_SNIPPET_CHARS: usize = 400;
 
 const TABLES: [&str; 10] = [
     "assistant_triage",
@@ -77,6 +79,15 @@ pub struct MessageRow {
     pub role: String,
     pub content: String,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundMessage {
+    pub channel: String,
+    pub role: String,
+    pub date: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
@@ -412,6 +423,75 @@ pub async fn clear_messages(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await
+}
+
+fn snippet_around(content: &str, words_lower: &[String]) -> String {
+    let total = content.chars().count();
+    if total <= SEARCH_SNIPPET_CHARS {
+        return content.to_string();
+    }
+    let lower = content.to_lowercase();
+    let target = words_lower
+        .iter()
+        .filter_map(|w| lower.find(w.as_str()))
+        .min()
+        .map(|byte_pos| lower[..byte_pos].chars().count())
+        .unwrap_or(0)
+        .min(total);
+    let half = SEARCH_SNIPPET_CHARS / 2;
+    let mut start = target.saturating_sub(half);
+    let end = (start + SEARCH_SNIPPET_CHARS).min(total);
+    if end - start < SEARCH_SNIPPET_CHARS {
+        start = end.saturating_sub(SEARCH_SNIPPET_CHARS);
+    }
+    let prefix = if start > 0 { "…" } else { "" };
+    let suffix = if end < total { "…" } else { "" };
+    let slice: String = content.chars().skip(start).take(end - start).collect();
+    format!("{prefix}{slice}{suffix}")
+}
+
+/// Searches messages across all channels, newest first. Every whitespace-separated
+/// word (up to 8) must appear as a case-insensitive substring.
+pub async fn search_messages(
+    pool: &SqlitePool,
+    query: &str,
+    limit: i64,
+) -> Result<Vec<FoundMessage>, sqlx::Error> {
+    let words: Vec<String> = query
+        .split_whitespace()
+        .take(MAX_SEARCH_WORDS)
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        return Ok(Vec::new());
+    }
+    let clauses = (0..words.len())
+        .map(|i| format!("instr(lower(m.content), ?{}) > 0", i + 1))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let limit_param = words.len() + 1;
+    let sql = format!(
+        "SELECT c.name, m.role, m.created_at, m.content
+         FROM assistant_messages m
+         JOIN assistant_channels c ON c.id = m.channel_id
+         WHERE {clauses}
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT ?{limit_param}"
+    );
+    let mut q = sqlx::query_as::<_, (String, String, String, String)>(&sql);
+    for word in &words {
+        q = q.bind(word);
+    }
+    let rows = q.bind(limit.max(0)).fetch_all(pool).await?;
+    Ok(rows
+        .into_iter()
+        .map(|(channel, role, date, content)| FoundMessage {
+            channel,
+            role,
+            date,
+            text: snippet_around(&content, &words),
+        })
+        .collect())
 }
 
 pub async fn add_approval(
@@ -789,6 +869,40 @@ mod tests {
         assert_eq!(saved, None);
         assert!(list_messages(&pool, ch.id, 10).await.unwrap().is_empty());
         assert!(list_messages(&pool, 1, 10).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_messages_handles_empty_word_cap_and_multibyte_snippet() {
+        let (_d, pool) = pool().await;
+        let now = "2026-12-30T09:00:00Z";
+        crate::assistant::channels::ensure_main(&pool)
+            .await
+            .unwrap();
+        assert!(search_messages(&pool, "   \t\n ", 15)
+            .await
+            .unwrap()
+            .is_empty());
+
+        let long_bangla = format!("{}বাংলা %_' শেষ", "ক".repeat(500));
+        add_message(&pool, 1, "user", &long_bangla, now)
+            .await
+            .unwrap();
+        let found = search_messages(&pool, "বাংলা %_'", 15).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].text.starts_with('…'));
+        assert!(!found[0].text.ends_with('…'));
+        assert!(found[0].text.contains("বাংলা %_'"));
+        assert_eq!(found[0].text.chars().count(), SEARCH_SNIPPET_CHARS + 1);
+
+        // Words beyond the 8th are ignored.
+        add_message(&pool, 1, "user", "w1 w2 w3 w4 w5 w6 w7 w8", now)
+            .await
+            .unwrap();
+        let capped = search_messages(&pool, "w1 w2 w3 w4 w5 w6 w7 w8 w9", 15)
+            .await
+            .unwrap();
+        assert_eq!(capped.len(), 1);
+        assert_eq!(capped[0].text, "w1 w2 w3 w4 w5 w6 w7 w8");
     }
 
     #[tokio::test]
