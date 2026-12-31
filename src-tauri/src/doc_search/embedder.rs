@@ -58,6 +58,26 @@ pub(crate) fn pick_device() -> (Device, bool) {
     (Device::Cpu, false)
 }
 
+/// Load `tokenizer.json` from `dir` with the BGE truncation limit (512 tokens).
+/// Padding is enabled for batched candle tensors and disabled for llama-server.
+pub(crate) fn load_tokenizer(dir: &Path, pad: bool) -> Result<Tokenizer, String> {
+    let err = |what: &str, e: &dyn std::fmt::Display| format!("{what}: {e}");
+    let mut tokenizer = Tokenizer::from_file(dir.join("tokenizer.json"))
+        .map_err(|e| err("tokenizer.json", &e))?;
+    if pad {
+        tokenizer.with_padding(Some(PaddingParams::default()));
+    } else {
+        tokenizer.with_padding(None);
+    }
+    tokenizer
+        .with_truncation(Some(TruncationParams {
+            max_length: MAX_TOKENS,
+            ..Default::default()
+        }))
+        .map_err(|e| err("tokenizer", &e))?;
+    Ok(tokenizer)
+}
+
 impl BgeEmbedder {
     /// Loads `config.json`, `tokenizer.json` and `model.safetensors` from `dir`,
     /// onto the GPU when there is one (checked with a trial run), else the CPU.
@@ -77,15 +97,7 @@ impl BgeEmbedder {
             &std::fs::read(dir.join("config.json")).map_err(|e| err("config.json", &e))?,
         )
         .map_err(|e| err("config.json", &e))?;
-        let mut tokenizer = Tokenizer::from_file(dir.join("tokenizer.json"))
-            .map_err(|e| err("tokenizer.json", &e))?;
-        tokenizer.with_padding(Some(PaddingParams::default()));
-        tokenizer
-            .with_truncation(Some(TruncationParams {
-                max_length: MAX_TOKENS,
-                ..Default::default()
-            }))
-            .map_err(|e| err("tokenizer", &e))?;
+        let tokenizer = load_tokenizer(dir, true)?;
         let weights = candle_core::safetensors::load(dir.join("model.safetensors"), &device)
             .map_err(|e| err("model.safetensors", &e))?;
         let model = BertModel::load(VarBuilder::from_tensors(weights, DTYPE, &device), &config)
@@ -167,7 +179,7 @@ pub fn from_blob(b: &[u8]) -> Vec<f32> {
         .collect()
 }
 
-fn l2_normalize(v: &mut [f32]) {
+pub(crate) fn l2_normalize(v: &mut [f32]) {
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm > 0.0 {
         v.iter_mut().for_each(|x| *x /= norm);

@@ -190,7 +190,9 @@ describe("PhonePanel", () => {
     const offNoHost = await screen.findByRole("switch", { name: "Allow phone and other computers" });
     expect(offNoHost).toBeDisabled();
     expect(
-      screen.getByText(/Changing this name signs out all paired phones and computers/i),
+      screen.getByText(
+        "The full name from the Tailscale app, for example my-pc.tail1234.ts.net. Changing this name signs out all paired phones and computers.",
+      ),
     ).toBeInTheDocument();
     expect(screen.getByPlaceholderText("my-pc.tail1234.ts.net")).toBeInTheDocument();
     cleanup();

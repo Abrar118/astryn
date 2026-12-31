@@ -809,6 +809,26 @@ export type IndexStats = { indexed: number; skipped: number; removed: number };
 export const reindexDocs = (sourceId?: string): Promise<IndexStats> =>
   invoke("reindex_docs", { sourceId: sourceId ?? null });
 
+/** Sync one source (or rescan a local folder), re-index it, and start embedding. */
+export const resyncDocsSource = (sourceId: string): Promise<IndexStats> =>
+  invoke("resync_docs_source", { sourceId });
+
+export type DocsGpuDevice = "gpu" | "cpu";
+
+export type DocsGpuStatus = {
+  serverSet: boolean;
+  modelPresent: boolean;
+  device: DocsGpuDevice | null;
+  error: string | null;
+};
+
+/** Open the native file picker in Rust to choose `llama-server` for GPU indexing. */
+export const chooseGpuServer = (): Promise<DocsGpuStatus> => invoke("choose_gpu_server");
+
+export const clearGpuServer = (): Promise<DocsGpuStatus> => invoke("clear_gpu_server");
+
+export const getDocsGpuStatus = (): Promise<DocsGpuStatus> => invoke("gpu_status");
+
 export type SourceIndexStatus = {
   sourceId: string;
   files: number;

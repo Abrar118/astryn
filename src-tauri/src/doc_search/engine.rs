@@ -12,13 +12,32 @@ use sqlx::SqlitePool;
 use super::embedder::{
     from_blob, passage_text, to_blob, BgeEmbedder, Embedder, MODEL_DIR, MODEL_NAME,
 };
+use super::llama_embedder::{LlamaEmbedder, GGUF_FILE};
 
 pub const IDLE_UNLOAD: Duration = Duration::from_secs(5 * 60);
-const BATCH: i64 = 16;
+const BATCH_CPU: i64 = 16;
+const BATCH_GPU: i64 = 64;
 /// After a failed model load, wait this long before trying again.
 const LOAD_RETRY: Duration = Duration::from_secs(30);
+pub const GPU_START_ERROR: &str = "Could not start on the graphics card.";
+pub const GPU_STOPPED_ERROR: &str = "Could not start on the graphics card.";
 
-pub type Loader = Box<dyn Fn() -> Result<Arc<dyn Embedder>, String> + Send + Sync>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Device {
+    Gpu,
+    Cpu,
+}
+
+pub struct LoadedModel {
+    pub embedder: Arc<dyn Embedder>,
+    pub device: Device,
+    /// Short fixed reason (no paths) when GPU was attempted and fell back to CPU.
+    pub gpu_error: Option<String>,
+}
+
+/// Args: configured `llama-server` path (if any), and whether GPU may be tried.
+pub type Loader = Box<dyn Fn(Option<&Path>, bool) -> Result<LoadedModel, String> + Send + Sync>;
 
 pub struct StoredVector {
     pub id: i64,
@@ -29,6 +48,7 @@ pub struct StoredVector {
 #[derive(Default)]
 struct Slot {
     embedder: Option<Arc<dyn Embedder>>,
+    device: Option<Device>,
     vectors: Option<Arc<Vec<StoredVector>>>,
     last_used: Option<Instant>,
 }
@@ -38,6 +58,10 @@ pub struct Engine {
     loader: Loader,
     idle: Duration,
     slot: Mutex<Slot>,
+    /// Optional `llama-server` path chosen by the user for GPU embeddings.
+    gpu_server: Mutex<Option<PathBuf>>,
+    /// Short fixed error from the last failed GPU start or mid-job crash (no paths).
+    gpu_error: Mutex<Option<String>>,
     /// One model load at a time.
     load_gate: tokio::sync::Mutex<()>,
     watching: AtomicBool,
@@ -71,6 +95,10 @@ fn has_model(dir: &Path) -> bool {
         .all(|f| dir.join(f).is_file())
 }
 
+fn has_gguf(dir: &Path) -> bool {
+    dir.join(GGUF_FILE).is_file()
+}
+
 impl Engine {
     pub fn new(dir: PathBuf, loader: Loader, idle: Duration) -> Arc<Self> {
         Arc::new(Self {
@@ -78,6 +106,8 @@ impl Engine {
             loader,
             idle,
             slot: Mutex::default(),
+            gpu_server: Mutex::new(None),
+            gpu_error: Mutex::new(None),
             load_gate: tokio::sync::Mutex::new(()),
             watching: AtomicBool::new(false),
             enabled: AtomicBool::new(true),
@@ -87,18 +117,80 @@ impl Engine {
         })
     }
 
-    /// The real BGE model, read from `dir`.
+    /// The real BGE model, read from `dir`. When a `llama-server` path is set
+    /// and `model-f16.gguf` exists, tries the graphics card first and falls
+    /// back to `BgeEmbedder` on any error.
     pub fn bge(dir: PathBuf) -> Arc<Self> {
         let d = dir.clone();
         Self::new(
             dir,
-            Box::new(move || BgeEmbedder::load(&d).map(|e| Arc::new(e) as Arc<dyn Embedder>)),
+            Box::new(move |server, allow_gpu| {
+                let mut gpu_error = None;
+                if allow_gpu {
+                    if let Some(bin) = server {
+                        if has_gguf(&d) {
+                            match LlamaEmbedder::start(bin, &d) {
+                                Ok(e) => {
+                                    return Ok(LoadedModel {
+                                        embedder: Arc::new(e) as Arc<dyn Embedder>,
+                                        device: Device::Gpu,
+                                        gpu_error: None,
+                                    });
+                                }
+                                Err(_) => {
+                                    gpu_error = Some(GPU_START_ERROR.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                BgeEmbedder::load(&d).map(|e| LoadedModel {
+                    embedder: Arc::new(e) as Arc<dyn Embedder>,
+                    device: Device::Cpu,
+                    gpu_error,
+                })
+            }),
             IDLE_UNLOAD,
         )
     }
 
     pub fn model_present(&self) -> bool {
         has_model(&self.dir)
+    }
+
+    pub fn gguf_present(&self) -> bool {
+        has_gguf(&self.dir)
+    }
+
+    pub fn gpu_server_set(&self) -> bool {
+        self.gpu_server.lock().unwrap().is_some()
+    }
+
+    pub fn device(&self) -> Option<Device> {
+        self.slot.lock().unwrap().device
+    }
+
+    pub fn gpu_error(&self) -> Option<String> {
+        self.gpu_error.lock().unwrap().clone()
+    }
+
+    /// Change the configured `llama-server` path. If it changed, drops the
+    /// currently loaded model so the next use picks up the new choice.
+    pub fn set_gpu_server(&self, server: Option<PathBuf>) {
+        let changed = {
+            let mut cur = self.gpu_server.lock().unwrap();
+            if *cur == server {
+                false
+            } else {
+                *cur = server;
+                true
+            }
+        };
+        if changed {
+            *self.gpu_error.lock().unwrap() = None;
+            *self.load_failed_at.lock().unwrap() = None;
+            self.unload();
+        }
     }
 
     #[cfg(test)]
@@ -108,16 +200,23 @@ impl Engine {
 
     /// The loaded model, loading it first if needed. Marks it as just used.
     pub async fn embedder(self: &Arc<Self>) -> Result<Arc<dyn Embedder>, String> {
+        self.embedder_with_device(true).await.map(|(e, _)| e)
+    }
+
+    async fn embedder_with_device(
+        self: &Arc<Self>,
+        allow_gpu: bool,
+    ) -> Result<(Arc<dyn Embedder>, Device), String> {
         const OFF: &str = "semantic search is off";
         if !self.enabled.load(Ordering::SeqCst) {
             return Err(OFF.into());
         }
-        if let Some(e) = self.touch() {
-            return Ok(e);
+        if let Some(hit) = self.touch_with_device(allow_gpu) {
+            return Ok(hit);
         }
         let _gate = self.load_gate.lock().await;
-        if let Some(e) = self.touch() {
-            return Ok(e);
+        if let Some(hit) = self.touch_with_device(allow_gpu) {
+            return Ok(hit);
         }
         if self
             .load_failed_at
@@ -128,10 +227,12 @@ impl Engine {
             return Err("model unavailable".into());
         }
         let this = self.clone();
-        let loaded = tokio::task::spawn_blocking(move || (this.loader)())
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|r| r);
+        let server = self.gpu_server.lock().unwrap().clone();
+        let loaded =
+            tokio::task::spawn_blocking(move || (this.loader)(server.as_deref(), allow_gpu))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r);
         let loaded = match loaded {
             Ok(m) => m,
             Err(e) => {
@@ -140,6 +241,11 @@ impl Engine {
             }
         };
         *self.load_failed_at.lock().unwrap() = None;
+        if allow_gpu || loaded.gpu_error.is_some() {
+            *self.gpu_error.lock().unwrap() = loaded.gpu_error;
+        }
+        let device = loaded.device;
+        let embedder = loaded.embedder;
         {
             // Checked under the slot lock: `set_enabled(false)` clears the slot
             // under the same lock, so a model that finished loading after the
@@ -148,42 +254,64 @@ impl Engine {
             if !self.enabled.load(Ordering::SeqCst) {
                 return Err(OFF.into());
             }
-            slot.embedder = Some(loaded.clone());
+            slot.embedder = Some(embedder.clone());
+            slot.device = Some(device);
+            slot.last_used = Some(Instant::now());
         }
-        self.touch();
         if !self.watching.swap(true, Ordering::SeqCst) {
             tokio::spawn(self.clone().unload_when_idle());
         }
-        Ok(loaded)
+        Ok((embedder, device))
     }
 
-    fn touch(&self) -> Option<Arc<dyn Embedder>> {
+    fn touch(&self) {
         let mut slot = self.slot.lock().unwrap();
         slot.last_used = Some(Instant::now());
-        slot.embedder.clone()
+    }
+
+    fn touch_with_device(&self, allow_gpu: bool) -> Option<(Arc<dyn Embedder>, Device)> {
+        let mut slot = self.slot.lock().unwrap();
+        let (e, d) = (slot.embedder.clone()?, slot.device?);
+        if !allow_gpu && d == Device::Gpu {
+            return None;
+        }
+        slot.last_used = Some(Instant::now());
+        Some((e, d))
     }
 
     async fn unload_when_idle(self: Arc<Self>) {
         let tick = (self.idle / 4).max(Duration::from_millis(10));
         loop {
             tokio::time::sleep(tick).await;
-            let idle = self
-                .slot
-                .lock()
-                .unwrap()
-                .last_used
-                .is_none_or(|t| t.elapsed() >= self.idle);
-            if idle {
-                self.unload();
+            let old = {
+                let mut slot = self.slot.lock().unwrap();
+                let idle = slot.last_used.is_none_or(|t| t.elapsed() >= self.idle);
+                if idle {
+                    self.watching.store(false, Ordering::SeqCst);
+                    Some(std::mem::take(&mut *slot))
+                } else {
+                    None
+                }
+            };
+            if let Some(old) = old {
+                let _ = tokio::task::spawn_blocking(move || drop(old)).await;
                 return;
             }
         }
     }
 
     /// Drop the model and the vector cache (they are rebuilt on next use).
+    /// Drops the old slot outside the mutex so child shutdown never holds the lock.
     pub fn unload(&self) {
-        *self.slot.lock().unwrap() = Slot::default();
+        let old = std::mem::take(&mut *self.slot.lock().unwrap());
         self.watching.store(false, Ordering::SeqCst);
+        drop(old);
+    }
+
+    async fn unload_off_thread(&self) {
+        let old = std::mem::take(&mut *self.slot.lock().unwrap());
+        self.watching.store(false, Ordering::SeqCst);
+        let _ = tokio::task::spawn_blocking(move || drop(old)).await;
     }
 
     /// Switch semantic search on or off. Off stops the running job and frees the
@@ -286,26 +414,58 @@ impl Engine {
         if total == 0 {
             return Ok(0);
         }
-        let embedder = self.embedder().await?;
+        let (mut embedder, mut device) = self.embedder_with_device(true).await?;
         let mut done = 0usize;
         while self.generation.load(Ordering::SeqCst) == job {
+            let batch_size = if device == Device::Gpu {
+                BATCH_GPU
+            } else {
+                BATCH_CPU
+            };
             let rows: Vec<(i64, String, String, String)> = sqlx::query_as(PENDING_BATCH)
                 .bind(MODEL_NAME)
-                .bind(BATCH)
+                .bind(batch_size)
                 .fetch_all(pool)
                 .await
                 .map_err(|e| e.to_string())?;
             if rows.is_empty() {
                 break;
             }
-            let texts: Vec<String> = rows
-                .iter()
-                .map(|(_, title, heading, content)| passage_text(title, heading, content))
-                .collect();
+            let texts: Arc<Vec<String>> = Arc::new(
+                rows.iter()
+                    .map(|(_, title, heading, content)| passage_text(title, heading, content))
+                    .collect(),
+            );
             let e = embedder.clone();
-            let vectors = tokio::task::spawn_blocking(move || e.embed(&texts))
+            let t = texts.clone();
+            let first = tokio::task::spawn_blocking(move || e.embed(&t))
                 .await
-                .map_err(|e| e.to_string())??;
+                .map_err(|e| e.to_string())?;
+            let vectors = match first {
+                Ok(v) => v,
+                Err(_) if device == Device::Gpu => {
+                    // Drop the failed GPU embedder, remember the reason, load CPU,
+                    // and retry this exact batch once without losing rows.
+                    drop(embedder);
+                    self.unload_off_thread().await;
+                    *self.gpu_error.lock().unwrap() = Some(GPU_STOPPED_ERROR.to_string());
+                    let (cpu, cpu_device) = self.embedder_with_device(false).await?;
+                    {
+                        let mut err = self.gpu_error.lock().unwrap();
+                        if err.is_none() {
+                            *err = Some(GPU_STOPPED_ERROR.to_string());
+                        }
+                    }
+                    embedder = cpu;
+                    device = cpu_device;
+                    let e = embedder.clone();
+                    let t = texts.clone();
+                    tokio::task::spawn_blocking(move || e.embed(&t))
+                        .await
+                        .map_err(|e| e.to_string())??
+                }
+                Err(e) => return Err(e),
+            };
             self.touch();
             let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
             for ((id, ..), v) in rows.iter().zip(&vectors) {
@@ -367,7 +527,13 @@ pub mod tests {
     pub fn topic_engine(idle: Duration) -> Arc<Engine> {
         Engine::new(
             PathBuf::new(),
-            Box::new(|| Ok(Arc::new(TopicEmbedder) as Arc<dyn Embedder>)),
+            Box::new(|_, _| {
+                Ok(LoadedModel {
+                    embedder: Arc::new(TopicEmbedder) as Arc<dyn Embedder>,
+                    device: Device::Cpu,
+                    gpu_error: None,
+                })
+            }),
             idle,
         )
     }
@@ -472,7 +638,7 @@ pub mod tests {
             .embed_pending(&pool, move |_, _| e.cancel_embedding())
             .await
             .unwrap();
-        assert_eq!((n.embedded, n.superseded), (BATCH as usize, true));
+        assert_eq!((n.embedded, n.superseded), (BATCH_CPU as usize, true));
     }
 
     #[tokio::test]
@@ -530,9 +696,13 @@ pub mod tests {
     async fn switching_off_while_the_model_loads_does_not_leave_it_loaded() {
         let engine = Engine::new(
             PathBuf::new(),
-            Box::new(|| {
+            Box::new(|_, _| {
                 std::thread::sleep(Duration::from_millis(150));
-                Ok(Arc::new(TopicEmbedder) as Arc<dyn Embedder>)
+                Ok(LoadedModel {
+                    embedder: Arc::new(TopicEmbedder) as Arc<dyn Embedder>,
+                    device: Device::Cpu,
+                    gpu_error: None,
+                })
             }),
             IDLE_UNLOAD,
         );
@@ -561,7 +731,7 @@ pub mod tests {
         let c = calls.clone();
         let broken = Engine::new(
             PathBuf::new(),
-            Box::new(move || {
+            Box::new(move |_, _| {
                 c.fetch_add(1, Ordering::SeqCst);
                 Err("model file missing".into())
             }),
@@ -583,6 +753,170 @@ pub mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         // Without a model the vectors are never read into memory.
         assert!(!broken.vectors_cached());
+    }
+
+    #[tokio::test]
+    async fn prefers_gpu_and_falls_back_to_cpu_with_error() {
+        let engine = Engine::new(
+            PathBuf::new(),
+            Box::new(|server, allow_gpu| {
+                if allow_gpu && server.is_some_and(|p| p.ends_with("good")) {
+                    return Ok(LoadedModel {
+                        embedder: Arc::new(TopicEmbedder),
+                        device: Device::Gpu,
+                        gpu_error: None,
+                    });
+                }
+                let gpu_error = (allow_gpu && server.is_some()).then(|| GPU_START_ERROR.to_string());
+                Ok(LoadedModel {
+                    embedder: Arc::new(TopicEmbedder),
+                    device: Device::Cpu,
+                    gpu_error,
+                })
+            }),
+            IDLE_UNLOAD,
+        );
+
+        engine.set_gpu_server(Some(PathBuf::from("/bin/good")));
+        engine.embedder().await.unwrap();
+        assert_eq!(engine.device(), Some(Device::Gpu));
+        assert_eq!(engine.gpu_error(), None);
+
+        // Changing to a broken server drops the loaded model and falls back to CPU.
+        engine.set_gpu_server(Some(PathBuf::from("/bin/bad")));
+        assert!(!engine.is_loaded());
+        assert_eq!(engine.device(), None);
+        engine.embedder().await.unwrap();
+        assert_eq!(engine.device(), Some(Device::Cpu));
+        assert_eq!(engine.gpu_error().as_deref(), Some(GPU_START_ERROR));
+    }
+
+    #[tokio::test]
+    async fn mid_job_gpu_failure_continues_same_batch_on_cpu_without_losing_rows() {
+        use std::sync::atomic::AtomicUsize;
+
+        struct FailingGpu {
+            calls: AtomicUsize,
+            seen: Arc<Mutex<Vec<usize>>>,
+            dropped: Arc<AtomicBool>,
+        }
+        impl Drop for FailingGpu {
+            fn drop(&mut self) {
+                self.dropped.store(true, Ordering::SeqCst);
+            }
+        }
+        impl Embedder for FailingGpu {
+            fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+                self.seen.lock().unwrap().push(texts.len());
+                if self.calls.fetch_add(1, Ordering::SeqCst) == 1 {
+                    return Err("gpu crashed".into());
+                }
+                Ok(texts.iter().map(|_| vec![1.0, 0.0]).collect())
+            }
+        }
+
+        let (_d, pool) = pool_with_chunks().await;
+        for i in 0..68 {
+            sqlx::query(
+                "INSERT INTO doc_chunks (source_id, path, title, heading_path, start_line, content)
+                 VALUES ('s', 'm.md', 'm', '', ?1, 'filler')",
+            )
+            .bind(i)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        // Total pending = 70: batch 1 takes 64 on GPU, batch 2 takes 6, fails, retries on CPU.
+        let gpu_dropped = Arc::new(AtomicBool::new(false));
+        let seen_batches = Arc::new(Mutex::new(Vec::<usize>::new()));
+        let dropped_flag = gpu_dropped.clone();
+        let batches_ref = seen_batches.clone();
+        let cpu_loads = Arc::new(AtomicUsize::new(0));
+        let cpu_loads_ref = cpu_loads.clone();
+
+        let engine = Engine::new(
+            PathBuf::new(),
+            Box::new(move |server, allow_gpu| {
+                if allow_gpu && server.is_some() {
+                    return Ok(LoadedModel {
+                        embedder: Arc::new(FailingGpu {
+                            calls: AtomicUsize::new(0),
+                            seen: batches_ref.clone(),
+                            dropped: dropped_flag.clone(),
+                        }),
+                        device: Device::Gpu,
+                        gpu_error: None,
+                    });
+                }
+                cpu_loads_ref.fetch_add(1, Ordering::SeqCst);
+                Ok(LoadedModel {
+                    embedder: Arc::new(TopicEmbedder),
+                    device: Device::Cpu,
+                    gpu_error: None,
+                })
+            }),
+            IDLE_UNLOAD,
+        );
+        engine.set_gpu_server(Some(PathBuf::from("/bin/llama-server")));
+
+        let run = engine.embed_pending(&pool, |_, _| {}).await.unwrap();
+        assert_eq!(run.embedded, 70);
+        assert_eq!(embedded(&pool).await, 70);
+        assert_eq!(*seen_batches.lock().unwrap(), vec![64, 6]);
+        assert!(gpu_dropped.load(Ordering::SeqCst));
+        assert_eq!(cpu_loads.load(Ordering::SeqCst), 1);
+        assert_eq!(engine.device(), Some(Device::Cpu));
+        assert_eq!(engine.gpu_error().as_deref(), Some(GPU_STOPPED_ERROR));
+    }
+
+    #[tokio::test]
+    async fn changing_gpu_server_path_reloads_model() {
+        use std::sync::atomic::AtomicUsize;
+
+        let calls = Arc::new(Mutex::new(Vec::<Option<PathBuf>>::new()));
+        let calls_ref = calls.clone();
+        let loads = Arc::new(AtomicUsize::new(0));
+        let loads_ref = loads.clone();
+        let engine = Engine::new(
+            PathBuf::new(),
+            Box::new(move |server, _| {
+                calls_ref.lock().unwrap().push(server.map(Path::to_path_buf));
+                loads_ref.fetch_add(1, Ordering::SeqCst);
+                Ok(LoadedModel {
+                    embedder: Arc::new(TopicEmbedder),
+                    device: if server.is_some() {
+                        Device::Gpu
+                    } else {
+                        Device::Cpu
+                    },
+                    gpu_error: None,
+                })
+            }),
+            IDLE_UNLOAD,
+        );
+
+        engine.embedder().await.unwrap();
+        // Same path is a no-op (stays loaded).
+        engine.set_gpu_server(None);
+        assert!(engine.is_loaded());
+
+        engine.set_gpu_server(Some(PathBuf::from("/one/llama-server")));
+        assert!(!engine.is_loaded());
+        engine.embedder().await.unwrap();
+
+        engine.set_gpu_server(Some(PathBuf::from("/two/llama-server")));
+        assert!(!engine.is_loaded());
+        engine.embedder().await.unwrap();
+
+        assert_eq!(loads.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![
+                None,
+                Some(PathBuf::from("/one/llama-server")),
+                Some(PathBuf::from("/two/llama-server")),
+            ]
+        );
     }
 
     /// Needs the real model (`npm run fetch-model`):

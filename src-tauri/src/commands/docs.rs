@@ -538,7 +538,7 @@ pub async fn sync_docs(
     Ok(result)
 }
 
-async fn sync_source(state: &AppState, source_id: &str) -> Result<DocsSyncResult, CmdError> {
+pub(super) async fn sync_source(state: &AppState, source_id: &str) -> Result<DocsSyncResult, CmdError> {
     let source = load_source(&state.pool, source_id).await?;
     match source.kind {
         DocsSourceKind::Local => return rescan_local_logic(&state.pool, &source, now_iso()).await,

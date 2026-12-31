@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -8,12 +9,89 @@ use super::docs::{list_docs_sources_logic, usable_source, ActiveProviders};
 use super::{AppState, CmdError};
 use crate::db::docs as ddb;
 use crate::doc_search::embedder::MODEL_NAME;
-use crate::doc_search::engine::Engine;
+use crate::doc_search::engine::{Device, Engine};
 use crate::doc_search::index::{index_source, index_status, IndexStats, SourceIndexStatus};
 use crate::doc_search::search::{search_hybrid, SearchResult, DEFAULT_LIMIT};
 use crate::modules::ModuleId;
 
 const SEMANTIC_KEY: &str = "docs_semantic_search";
+pub const GPU_SERVER_KEY: &str = "docs_gpu_server";
+
+pub fn expected_server_name() -> &'static str {
+    if cfg!(windows) {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    }
+}
+
+fn has_expected_server_name(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let expected = expected_server_name();
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case(expected)
+    } else {
+        name == expected
+    }
+}
+
+/// Validate a saved `docs_gpu_server` setting value (absolute path with the
+/// expected executable name). Existence is checked when starting the server so
+/// a moved binary surfaces a clear GPU fallback error.
+pub fn parse_saved_gpu_server(raw: &str) -> Result<PathBuf, CmdError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CmdError::Assistant(format!(
+            "Choose {} from llama.cpp.",
+            expected_server_name()
+        )));
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() || !has_expected_server_name(&path) {
+        return Err(CmdError::Assistant(format!(
+            "Choose {} from llama.cpp.",
+            expected_server_name()
+        )));
+    }
+    Ok(path)
+}
+
+/// Validate a newly picked `llama-server` file: absolute path, expected file
+/// name, and a regular file.
+pub fn validate_gpu_server_path(path: &Path) -> Result<(), CmdError> {
+    if !path.is_absolute() || !has_expected_server_name(path) {
+        return Err(CmdError::Assistant(format!(
+            "Choose {} from llama.cpp.",
+            expected_server_name()
+        )));
+    }
+    if !path.is_file() {
+        return Err(CmdError::Assistant(
+            "That file can't be read.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuStatus {
+    pub server_set: bool,
+    pub model_present: bool,
+    pub device: Option<Device>,
+    pub error: Option<String>,
+}
+
+fn gpu_status_of(engine: &Engine) -> GpuStatus {
+    GpuStatus {
+        server_set: engine.gpu_server_set(),
+        model_present: engine.gguf_present(),
+        device: engine.device(),
+        error: engine.gpu_error(),
+    }
+}
 
 /// Semantic search is on unless the user switched it off.
 pub async fn semantic_enabled(pool: &SqlitePool) -> bool {
@@ -249,6 +327,94 @@ pub async fn reindex_docs(
 }
 
 #[tauri::command]
+pub async fn resync_docs_source(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    source_id: String,
+) -> Result<IndexStats, CmdError> {
+    state.require(ModuleId::Docs)?;
+    super::docs::sync_source(&state, &source_id).await?;
+    emit_progress(&app, "reading", 0, 0, true, false);
+    let stats = reindex_docs_logic(
+        &state.pool,
+        active(&state),
+        Some(&source_id),
+        &mut reading_progress(&app),
+    )
+    .await;
+    emit_progress(&app, "reading", 0, 0, false, false);
+    spawn_embedding(&app);
+    stats
+}
+
+#[tauri::command]
+pub async fn choose_gpu_server(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    engine: State<'_, Arc<Engine>>,
+) -> Result<GpuStatus, CmdError> {
+    state.require(ModuleId::Docs)?;
+    use tauri_plugin_dialog::DialogExt;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let dialog = app.dialog().file();
+        #[cfg(windows)]
+        let dialog = dialog.add_filter("llama-server", &["exe"]);
+        dialog.blocking_pick_file()
+    })
+    .await
+    .map_err(|_| CmdError::Internal)?;
+    let Some(picked) = picked else {
+        return Ok(gpu_status_of(&engine));
+    };
+    let path = picked
+        .into_path()
+        .map_err(|_| CmdError::Assistant("That file can't be read.".to_string()))?;
+    let check_path = path.clone();
+    tokio::task::spawn_blocking(move || validate_gpu_server_path(&check_path))
+        .await
+        .map_err(|_| CmdError::Internal)??;
+    let text = path
+        .to_str()
+        .ok_or_else(|| CmdError::Assistant("That file path isn't valid UTF-8.".to_string()))?;
+    crate::db::save_setting(&state.pool, GPU_SERVER_KEY, text)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    let eng = engine.inner().clone();
+    let p = path.clone();
+    tokio::task::spawn_blocking(move || eng.set_gpu_server(Some(p)))
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(gpu_status_of(&engine))
+}
+
+#[tauri::command]
+pub async fn clear_gpu_server(
+    state: State<'_, AppState>,
+    engine: State<'_, Arc<Engine>>,
+) -> Result<GpuStatus, CmdError> {
+    state.require(ModuleId::Docs)?;
+    sqlx::query("DELETE FROM settings WHERE key = ?1")
+        .bind(GPU_SERVER_KEY)
+        .execute(&state.pool)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    let eng = engine.inner().clone();
+    tokio::task::spawn_blocking(move || eng.set_gpu_server(None))
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(gpu_status_of(&engine))
+}
+
+#[tauri::command]
+pub async fn gpu_status(
+    state: State<'_, AppState>,
+    engine: State<'_, Arc<Engine>>,
+) -> Result<GpuStatus, CmdError> {
+    state.require(ModuleId::Docs)?;
+    Ok(gpu_status_of(&engine))
+}
+
+#[tauri::command]
 pub async fn docs_index_status(
     state: State<'_, AppState>,
 ) -> Result<Vec<SourceIndexStatus>, CmdError> {
@@ -404,5 +570,28 @@ mod tests {
                 .unwrap();
         assert_eq!(left, 0);
         assert_eq!(index_status(&pool).await.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn validates_gpu_server_file_name_and_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join(expected_server_name());
+        std::fs::write(&good, b"bin").unwrap();
+        assert!(validate_gpu_server_path(&good).is_ok());
+        assert_eq!(
+            parse_saved_gpu_server(good.to_str().unwrap()).unwrap(),
+            good
+        );
+
+        let wrong_name = dir.path().join("other.exe");
+        std::fs::write(&wrong_name, b"bin").unwrap();
+        assert!(validate_gpu_server_path(&wrong_name).is_err());
+
+        let missing = dir.path().join("sub").join(expected_server_name());
+        assert!(validate_gpu_server_path(&missing).is_err());
+        // Saved setting allows missing file so startup surfaces the fallback error.
+        assert!(parse_saved_gpu_server(missing.to_str().unwrap()).is_ok());
+        assert!(parse_saved_gpu_server("  ").is_err());
+        assert!(parse_saved_gpu_server(expected_server_name()).is_err());
     }
 }
