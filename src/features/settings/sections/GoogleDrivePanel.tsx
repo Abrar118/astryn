@@ -96,7 +96,7 @@ export function GoogleDrivePanel({ accounts }: { accounts: GoogleAccountStatus[]
   return (
     <SettingsZone
       title="Drive folders"
-      hint="Each folder or shared drive you add becomes a documentation source: its Google Docs (and Markdown or text files) are exported and cached for the Docs page."
+      hint="Each folder or shared drive you add becomes a documentation source: its Google Docs and Slides (and Markdown or text files) are exported and cached for the Docs page. Slides give their text only, no pictures."
     >
       {accounts.length > 1 && (
         <div className="flex flex-wrap items-center gap-2">

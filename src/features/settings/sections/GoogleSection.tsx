@@ -522,7 +522,7 @@ export function GoogleSection() {
         <SettingsZone title="Set up your Google client">
           <ol className="list-decimal space-y-1 pl-5 text-[13px] text-muted-foreground">
             <li>In Google Cloud console, create or pick a project.</li>
-            <li>APIs &amp; Services, Library: enable the API of each Google module you turn on (Gmail, Calendar, Drive, Chat, Tasks).</li>
+            <li>APIs &amp; Services, Library: enable the API of each Google module you turn on (Gmail, Calendar, Drive, Chat, Tasks, Classroom).</li>
             <li>OAuth consent screen: choose External (adding each Google account as a test user) or Internal for one Workspace organization, and add the scopes your modules use.</li>
             <li>Credentials, Create credentials, OAuth client ID: application type Desktop app. Paste its client ID and secret above.</li>
             <li>

@@ -31,6 +31,7 @@ pub enum ModuleId {
     GoogleDrive,
     GoogleChat,
     Gmail,
+    GoogleClassroom,
 }
 
 impl ModuleId {
@@ -85,7 +86,7 @@ pub struct ModuleState {
 use Capability as C;
 use ModuleKind as K;
 
-static MANIFEST: [ModuleSpec; 18] = [
+static MANIFEST: [ModuleSpec; 19] = [
     ModuleSpec {
         id: ModuleId::Linear,
         kind: K::Provider,
@@ -203,6 +204,13 @@ static MANIFEST: [ModuleSpec; 18] = [
         id: ModuleId::Gmail,
         kind: K::Provider,
         provides: &[C::Mail],
+        requires: &[],
+        optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::GoogleClassroom,
+        kind: K::Provider,
+        provides: &[],
         requires: &[],
         optional: &[],
     },
@@ -832,6 +840,20 @@ mod tests {
         assert!(!has_capability(Capability::Chat, &mail));
         assert!(!ModuleId::LEGACY.contains(&ModuleId::Gmail));
         assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleChat));
+    }
+
+    #[test]
+    fn google_classroom_is_a_provider_with_no_capabilities() {
+        assert_eq!(
+            serde_json::to_string(&ModuleId::GoogleClassroom).unwrap(),
+            "\"google-classroom\""
+        );
+        let s = spec(ModuleId::GoogleClassroom);
+        assert_eq!(s.kind, ModuleKind::Provider);
+        assert!(s.provides.is_empty());
+        assert!(s.requires.is_empty());
+        assert!(s.optional.is_empty());
+        assert!(!ModuleId::LEGACY.contains(&ModuleId::GoogleClassroom));
     }
 
     #[tokio::test]

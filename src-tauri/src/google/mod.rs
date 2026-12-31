@@ -10,7 +10,7 @@
 //! - `scopes`: module -> scopes table and per-account reconnect rules.
 //! - `calendar`: Google Calendar parsing and sync planning.
 //! - `tasks`: Google Tasks parsing, request bodies and URL building.
-//! - `chat`, `gmail`: Google Chat and Gmail parsing and URL building (read-only).
+//! - `chat`, `gmail`, `classroom`: Google Chat, Gmail and Classroom parsing and URL building (read-only).
 //!
 //! The client secret and per-account refresh tokens live only in the OS
 //! keychain (`google_client_secret`, `google_refresh_token` for `default`,
@@ -19,6 +19,7 @@
 
 pub mod calendar;
 pub mod chat;
+pub mod classroom;
 pub mod client;
 pub mod drive;
 pub mod gmail;

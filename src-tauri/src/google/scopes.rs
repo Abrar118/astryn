@@ -20,6 +20,16 @@ const CHAT_READSTATE_READONLY: &str =
     "https://www.googleapis.com/auth/chat.users.readstate.readonly";
 const CHAT_MEMBERSHIPS_READONLY: &str = "https://www.googleapis.com/auth/chat.memberships.readonly";
 pub const GMAIL_READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
+pub const CLASSROOM_COURSES_READONLY: &str =
+    "https://www.googleapis.com/auth/classroom.courses.readonly";
+pub const CLASSROOM_COURSEWORK_ME_READONLY: &str =
+    "https://www.googleapis.com/auth/classroom.coursework.me.readonly";
+const CLASSROOM_SUBMISSIONS_ME_READONLY: &str =
+    "https://www.googleapis.com/auth/classroom.student-submissions.me.readonly";
+pub const CLASSROOM_ANNOUNCEMENTS_READONLY: &str =
+    "https://www.googleapis.com/auth/classroom.announcements.readonly";
+pub const CLASSROOM_MATERIALS_READONLY: &str =
+    "https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly";
 
 /// Requested with every sign-in so the account email can be shown.
 pub const IDENTITY_SCOPES: [&str; 2] = ["openid", "email"];
@@ -39,6 +49,15 @@ const MODULE_SCOPES: &[(ModuleId, &[&str])] = &[
         ],
     ),
     (ModuleId::Gmail, &[GMAIL_READONLY]),
+    (
+        ModuleId::GoogleClassroom,
+        &[
+            CLASSROOM_COURSES_READONLY,
+            CLASSROOM_COURSEWORK_ME_READONLY,
+            CLASSROOM_ANNOUNCEMENTS_READONLY,
+            CLASSROOM_MATERIALS_READONLY,
+        ],
+    ),
 ];
 
 /// Every Google module id, in table order.
@@ -64,6 +83,7 @@ pub fn module_key(id: ModuleId) -> Option<&'static str> {
         ModuleId::GoogleDrive => Some("google-drive"),
         ModuleId::GoogleChat => Some("google-chat"),
         ModuleId::GoogleTasks => Some("google-tasks"),
+        ModuleId::GoogleClassroom => Some("google-classroom"),
         _ => None,
     }
 }
@@ -75,6 +95,7 @@ pub fn parse_module_key(s: &str) -> Option<ModuleId> {
         "google-drive" => Some(ModuleId::GoogleDrive),
         "google-chat" => Some(ModuleId::GoogleChat),
         "google-tasks" => Some(ModuleId::GoogleTasks),
+        "google-classroom" => Some(ModuleId::GoogleClassroom),
         _ => None,
     }
 }
@@ -117,6 +138,14 @@ pub fn scopes_for_modules(services: &BTreeSet<ModuleId>, calendar_extra: &[&str]
     out
 }
 
+/// Whether a granted scope satisfies a wanted one. Classroom has two names for
+/// read-only access to one's own coursework and grades; Google may report either.
+fn covers(granted: &str, wanted: &str) -> bool {
+    granted == wanted
+        || (wanted == CLASSROOM_COURSEWORK_ME_READONLY
+            && granted == CLASSROOM_SUBMISSIONS_ME_READONLY)
+}
+
 /// Assigned AND enabled Google modules whose scopes `granted` does not fully cover.
 /// `calendar_extra` lists additional scopes required on Calendar accounts.
 pub fn needs_reconnect_for(
@@ -137,7 +166,7 @@ pub fn needs_reconnect_for(
             module_scopes(*m)
                 .iter()
                 .chain(extra.iter())
-                .any(|s| !granted.iter().any(|g| g == s))
+                .any(|s| !granted.iter().any(|g| covers(g, s)))
         })
         .collect()
 }
@@ -228,6 +257,23 @@ mod tests {
     }
 
     #[test]
+    fn classroom_accepts_either_name_of_the_own_work_scope() {
+        let m = ModuleId::GoogleClassroom;
+        let mut granted: Vec<String> = module_scopes(m).iter().map(|s| s.to_string()).collect();
+        let i = granted
+            .iter()
+            .position(|s| s == CLASSROOM_COURSEWORK_ME_READONLY)
+            .unwrap();
+        granted[i] = CLASSROOM_SUBMISSIONS_ME_READONLY.into();
+        assert!(needs_reconnect_for(&granted, &[m], &set(&[m]), &[]).is_empty());
+        granted.remove(i);
+        assert_eq!(
+            needs_reconnect_for(&granted, &[m], &set(&[m]), &[]),
+            vec![m]
+        );
+    }
+
+    #[test]
     fn google_tasks_needs_the_read_write_tasks_scope() {
         assert_eq!(module_scopes(ModuleId::GoogleTasks), [TASKS]);
         let on = set(&[ModuleId::GoogleTasks]);
@@ -244,10 +290,15 @@ mod tests {
 
     #[test]
     fn chat_and_mail_ask_only_read_only_scopes() {
-        for m in [ModuleId::GoogleChat, ModuleId::Gmail] {
+        for m in [
+            ModuleId::GoogleChat,
+            ModuleId::Gmail,
+            ModuleId::GoogleClassroom,
+        ] {
             assert!(module_scopes(m).iter().all(|s| s.ends_with(".readonly")));
         }
         assert_eq!(module_scopes(ModuleId::GoogleChat).len(), 4);
+        assert_eq!(module_scopes(ModuleId::GoogleClassroom).len(), 4);
     }
 
     #[test]
@@ -257,6 +308,7 @@ mod tests {
         assert!(!is_single_account(ModuleId::Gmail));
         assert!(!is_single_account(ModuleId::GoogleCalendar));
         assert!(!is_single_account(ModuleId::GoogleDrive));
+        assert!(!is_single_account(ModuleId::GoogleClassroom));
         for m in all_google_modules() {
             let k = module_key(m).unwrap();
             assert_eq!(parse_module_key(k), Some(m));

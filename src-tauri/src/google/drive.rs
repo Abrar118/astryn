@@ -14,6 +14,7 @@ const API: &str = "https://www.googleapis.com/drive/v3";
 
 pub const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
 pub const DOC_MIME: &str = "application/vnd.google-apps.document";
+pub const SLIDES_MIME: &str = "application/vnd.google-apps.presentation";
 
 /// Folders below the picked root that are walked (the root is depth 0).
 pub const MAX_DEPTH: usize = 6;
@@ -136,7 +137,7 @@ const ITEM_FIELDS: &str =
 pub fn children_url(root: &Root, parent: &str, page: Option<&str>) -> String {
     let q = format!(
         "{} in parents and trashed=false and (mimeType='{FOLDER_MIME}' or mimeType='{DOC_MIME}' \
-         or mimeType='text/markdown' or mimeType='text/plain')",
+         or mimeType='{SLIDES_MIME}' or mimeType='text/markdown' or mimeType='text/plain')",
         q_quote(parent)
     );
     list_url(Some(root), &q, ITEM_FIELDS, "1000", page)
@@ -258,6 +259,8 @@ pub enum ItemKind {
     Folder,
     /// A Google Doc, exported to Markdown (or plain text).
     Doc,
+    /// A Google Slides deck, exported as plain text (no images).
+    Slides,
     /// A Markdown or plain-text file, downloaded as is.
     Text,
 }
@@ -288,6 +291,7 @@ fn kind_of(mime: &str) -> Option<ItemKind> {
     match mime {
         FOLDER_MIME => Some(ItemKind::Folder),
         DOC_MIME => Some(ItemKind::Doc),
+        SLIDES_MIME => Some(ItemKind::Slides),
         "text/markdown" | "text/x-markdown" | "text/plain" => Some(ItemKind::Text),
         _ => None,
     }
@@ -465,6 +469,10 @@ mod tests {
             assert!(url.contains(part), "{part} in {url}");
         }
         assert!(url.contains("%27F1%27+in+parents"));
+        assert!(
+            url.contains("mimeType%3D%27application%2Fvnd.google-apps.presentation%27"),
+            "{url}"
+        );
         let drive = children_url(&Root::Drive("D1".into()), "D1", None);
         assert!(drive.contains("corpora=drive") && drive.contains("driveId=D1"));
         // A name with a quote and a backslash is escaped inside the q literal.
@@ -473,8 +481,10 @@ mod tests {
             search.contains("name+contains+%27it%5C%27s+a%5C%5Cb%27"),
             "{search}"
         );
+        assert!(!search.contains("presentation"), "{search}");
         let top = folders_url(None, None, None);
         assert!(top.contains("%27root%27+in+parents"));
+        assert!(!top.contains("presentation"), "{top}");
     }
 
     #[test]
@@ -493,6 +503,8 @@ mod tests {
         let items = vec![
             json!({"id":"d1","name":"Handbook","mimeType":DOC_MIME,"modifiedTime":"2026-01-02T03:04:05.000Z",
                    "version":"42","webViewLink":"https://docs.google.com/document/d/d1/edit"}),
+            json!({"id":"p1","name":"Deck","mimeType":SLIDES_MIME,"modifiedTime":"2026-01-02T03:04:05.000Z",
+                   "version":"7","webViewLink":"https://docs.google.com/presentation/d/p1/edit"}),
             json!({"id":"f1","name":"Specs","mimeType":FOLDER_MIME}),
             json!({"id":"t1","name":"notes.md","mimeType":"text/markdown","size":"120","webViewLink":"https://evil.example/x"}),
             json!({"id":"s1","name":"Budget","mimeType":"application/vnd.google-apps.spreadsheet"}),
@@ -502,15 +514,21 @@ mod tests {
         ];
         let parsed = parse_items(&items);
         let ids: Vec<&str> = parsed.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(ids, ["d1", "f1", "t1", "d2"]);
+        assert_eq!(ids, ["d1", "p1", "f1", "t1", "d2"]);
         assert_eq!(parsed[0].version, "42");
         assert_eq!(
             parsed[0].web_view_link.as_deref(),
             Some("https://docs.google.com/document/d/d1/edit")
         );
-        assert_eq!(parsed[2].size, Some(120));
-        assert_eq!(parsed[2].web_view_link, None); // not a Google host
-        assert_eq!(parsed[3].name, "Untitled");
+        assert_eq!(parsed[1].kind, ItemKind::Slides);
+        assert_eq!(parsed[1].version, "7");
+        assert_eq!(
+            parsed[1].web_view_link.as_deref(),
+            Some("https://docs.google.com/presentation/d/p1/edit")
+        );
+        assert_eq!(parsed[3].size, Some(120));
+        assert_eq!(parsed[3].web_view_link, None); // not a Google host
+        assert_eq!(parsed[4].name, "Untitled");
     }
 
     #[test]

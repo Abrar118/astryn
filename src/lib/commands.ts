@@ -1278,6 +1278,7 @@ export type ModuleId =
   | "google-drive"
   | "google-chat"
   | "gmail"
+  | "google-classroom"
   | "google-tasks";
 
 export type Capability =
