@@ -21,6 +21,8 @@ export interface PhoneEventHandlers {
   onBrief?: () => void;
   onResync?: () => void;
   onReopen?: () => void;
+  /** The browser stopped retrying: the PC refused the stream or restarts. */
+  onGaveUp?: () => void;
   onConnectionChange?: (connected: boolean) => void;
 }
 
@@ -106,6 +108,7 @@ export function connectPhoneEvents(
       // The browser only retries dropped streams. After an HTTP error (PC restarting) it gives up.
       if (es.readyState === 2) {
         closeSource();
+        handlers.onGaveUp?.();
         retryTimer = setTimeout(() => {
           retryTimer = null;
           openSource();
@@ -175,7 +178,8 @@ export function connectPhoneEvents(
     } else {
       const shouldReload = needsReload;
       needsReload = false;
-      hadError = false;
+      // Reload again once connected: an event sent while connecting would be missed.
+      hadError = shouldReload;
       openSource();
       if (shouldReload) {
         handlers.onReopen?.();
