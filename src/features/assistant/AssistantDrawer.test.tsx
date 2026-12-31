@@ -6,10 +6,16 @@ import type { AssistantApproval } from "@/lib/commands";
 
 const isActiveMock = vi.hoisted(() => vi.fn<(id: string) => boolean>());
 const commands = vi.hoisted(() => ({
+  MAIN_CHANNEL_ID: 1,
   assistantStatus: vi.fn(),
   assistantHistory: vi.fn(),
   assistantSend: vi.fn(),
   assistantCancel: vi.fn(),
+  listAssistantChannels: vi.fn(),
+  createAssistantChannel: vi.fn(),
+  updateAssistantChannel: vi.fn(),
+  deleteAssistantChannel: vi.fn(),
+  markAssistantChannelRead: vi.fn(),
   listAssistantApprovals: vi.fn(),
   approveAssistantAction: vi.fn(),
   rejectAssistantAction: vi.fn(),
@@ -95,6 +101,18 @@ beforeEach(() => {
     otherModel: null,
   });
   commands.assistantHistory.mockResolvedValue([]);
+  commands.listAssistantChannels.mockResolvedValue([
+    {
+      id: 1,
+      name: "Main",
+      purpose: "",
+      lastMessage: null,
+      lastRole: null,
+      lastAt: null,
+      unread: false,
+    },
+  ]);
+  commands.markAssistantChannelRead.mockResolvedValue(undefined);
   commands.listAssistantApprovals.mockResolvedValue([makeApproval(1), makeApproval(2)]);
   commands.listAssistantReminders.mockResolvedValue([]);
   commands.listAssistantSessions.mockResolvedValue([]);

@@ -14,9 +14,22 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Send, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ASSISTANT_KEYS, otherModelName, useAssistantHistory, useAssistantStatus } from "@/lib/assistantQueries";
-import { assistantCancel, assistantSend, errorText } from "@/lib/commands";
+import {
+  ASSISTANT_KEYS,
+  otherModelName,
+  useAssistantChannels,
+  useAssistantHistory,
+  useAssistantStatus,
+} from "@/lib/assistantQueries";
+import {
+  MAIN_CHANNEL_ID,
+  assistantCancel,
+  assistantSend,
+  errorText,
+  markAssistantChannelRead,
+} from "@/lib/commands";
 import { formatDhakaTime } from "@/features/dashboard/assistantItems";
+import { ChannelBar } from "./ChannelBar";
 
 const MAX_MESSAGE_CHARS = 8_000;
 const BOTTOM_THRESHOLD_PX = 24;
@@ -89,17 +102,27 @@ function AssistantMarkdown({ content }: { content: string }) {
   );
 }
 
-export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement | null> }) {
+export function ChatTab({
+  inputRef,
+  visible = true,
+}: {
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  visible?: boolean;
+}) {
   const qc = useQueryClient();
   const { data: status } = useAssistantStatus();
-  const { data: history = [], isLoading: historyLoading, isError: historyError } = useAssistantHistory();
+  const { data: channelsData } = useAssistantChannels();
+  const channels = channelsData ?? [];
 
-  const [draft, setDraft] = useState("");
-  const [running, setRunning] = useState(false);
+  const [channelId, setChannelId] = useState(MAIN_CHANNEL_ID);
+  const { data: history = [], isLoading: historyLoading, isError: historyError } = useAssistantHistory(channelId);
+
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [runningChannelId, setRunningChannelId] = useState<number | null>(null);
   const [pendingUser, setPendingUser] = useState<string | null>(null);
   const [liveAnswer, setLiveAnswer] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [otherModel, setOtherModel] = useState<{ name: string; text: string } | null>(null);
+  const [errors, setErrors] = useState<Record<number, string | undefined>>({});
+  const [otherModels, setOtherModels] = useState<Record<number, { name: string; text: string } | undefined>>({});
   const [announcement, setAnnouncement] = useState("");
 
   const runningRef = useRef(false);
@@ -108,6 +131,69 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
   const atBottomRef = useRef(true);
   const bufferRef = useRef("");
   const rafRef = useRef<number | null>(null);
+  const markedUnreadRef = useRef<Set<number>>(new Set());
+
+  const setDraftFor = useCallback((id: number, value: string) => {
+    setDrafts((prev) => ({ ...prev, [id]: value }));
+  }, []);
+
+  const setErrorFor = useCallback((id: number, message: string | undefined) => {
+    setErrors((prev) => ({ ...prev, [id]: message }));
+  }, []);
+
+  const setOtherModelFor = useCallback(
+    (id: number, value: { name: string; text: string } | undefined) => {
+      setOtherModels((prev) => ({ ...prev, [id]: value }));
+    },
+    [],
+  );
+
+  // If the current channel disappears from the list, fall back to Main.
+  useEffect(() => {
+    if (!channelsData) return;
+    if (channelId === MAIN_CHANNEL_ID) return;
+    if (!channelsData.some((c) => c.id === channelId)) {
+      setChannelId(MAIN_CHANNEL_ID);
+    }
+  }, [channelsData, channelId]);
+
+  // Mark the shown channel read once per unread transition while visible.
+  useEffect(() => {
+    if (!channelsData) return;
+    for (const ch of channelsData) {
+      if (!ch.unread) {
+        markedUnreadRef.current.delete(ch.id);
+      }
+    }
+    if (!visible) return;
+    const current = channelsData.find((c) => c.id === channelId);
+    if (!current || !current.unread) return;
+    if (markedUnreadRef.current.has(channelId)) return;
+
+    markedUnreadRef.current.add(channelId);
+    markAssistantChannelRead(channelId)
+      .then(() => qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.channels }))
+      .catch(() => undefined);
+  }, [channelsData, channelId, visible, qc]);
+
+  const currentChannel = channels.find((c) => c.id === channelId);
+  const draft = drafts[channelId] ?? "";
+  const error = errors[channelId] ?? null;
+  const otherModel = otherModels[channelId] ?? null;
+  const isAnyRunning = runningChannelId !== null;
+  const isRunningHere = runningChannelId === channelId;
+  const isRunningElsewhere = runningChannelId !== null && runningChannelId !== channelId;
+  const runningChannelName =
+    runningChannelId !== null
+      ? (channels.find((c) => c.id === runningChannelId)?.name ??
+        (runningChannelId === MAIN_CHANNEL_ID ? "Main" : "another channel"))
+      : "";
+  const emptyText =
+    channelId === MAIN_CHANNEL_ID
+      ? "Ask about your tasks, mail, meetings, or reminders."
+      : currentChannel?.purpose.trim()
+        ? currentChannel.purpose.trim()
+        : "Nothing here yet.";
 
   const flushBuffer = useCallback(() => {
     rafRef.current = null;
@@ -145,32 +231,36 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
   };
 
   useEffect(() => {
+    atBottomRef.current = true;
+  }, [channelId]);
+
+  useEffect(() => {
     if (!atBottomRef.current) return;
     const el = scrollRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [history.length, liveAnswer, pendingUser]);
+  }, [channelId, history.length, isRunningHere, liveAnswer, pendingUser]);
 
   const count = charCount(draft);
   const trimmedCount = charCount(draft.trim());
   const tooLong = count > MAX_MESSAGE_CHARS;
 
-  const send = async (text: string, replace: boolean) => {
+  const send = async (targetChannelId: number, text: string, replace: boolean) => {
     const trimmed = text.trim();
     if (runningRef.current) return;
     if (!trimmed) return;
     if (charCount(trimmed) > MAX_MESSAGE_CHARS) {
-      setError("Message must be 1 to 8,000 characters.");
+      setErrorFor(targetChannelId, "Message must be 1 to 8,000 characters.");
       return;
     }
 
     runningRef.current = true;
-    setRunning(true);
-    setError(null);
-    setOtherModel(null);
+    setRunningChannelId(targetChannelId);
+    setErrorFor(targetChannelId, undefined);
+    setOtherModelFor(targetChannelId, undefined);
     setAnnouncement("");
-    setDraft("");
+    setDraftFor(targetChannelId, "");
     setPendingUser(trimmed);
     setLiveAnswer("");
     clearPendingStream();
@@ -183,10 +273,11 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
     });
 
     try {
-      await assistantSend(trimmed, replace, channel);
+      await assistantSend(targetChannelId, trimmed, replace, channel);
       clearPendingStream();
       await Promise.all([
-        qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.history }),
+        qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.historyOf(targetChannelId) }),
+        qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.channels }),
         qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.approvals }),
         qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.reminders }),
         qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status }),
@@ -201,18 +292,18 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
       if (mountedRef.current) {
         setPendingUser(null);
         setLiveAnswer("");
-        setDraft(text);
+        setDraftFor(targetChannelId, text);
         const other = otherModelName(err);
         if (other) {
-          setOtherModel({ name: other, text });
+          setOtherModelFor(targetChannelId, { name: other, text });
         } else {
-          setError(formatChatError(err));
+          setErrorFor(targetChannelId, formatChatError(err));
         }
       }
     } finally {
       runningRef.current = false;
       if (mountedRef.current) {
-        setRunning(false);
+        setRunningChannelId(null);
       }
     }
   };
@@ -222,7 +313,7 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
       await assistantCancel();
     } catch (err) {
       if (mountedRef.current) {
-        setError(formatChatError(err));
+        setErrorFor(channelId, formatChatError(err));
       }
     }
   };
@@ -232,12 +323,18 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
     if (e.shiftKey) return;
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     e.preventDefault();
-    if (running || tooLong) return;
-    void send(draft, false);
+    if (isAnyRunning || tooLong) return;
+    void send(channelId, draft, false);
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <ChannelBar
+        channels={channels}
+        currentChannelId={channelId}
+        onSelectChannel={setChannelId}
+      />
+
       <div aria-live="polite" className="sr-only">
         {announcement}
       </div>
@@ -255,10 +352,8 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
             Couldn&apos;t load chat history.
           </p>
         )}
-        {!historyLoading && !historyError && history.length === 0 && pendingUser === null && (
-          <p className="text-[13px] text-muted-foreground">
-            Ask about your tasks, mail, meetings, or reminders.
-          </p>
+        {!historyLoading && !historyError && history.length === 0 && !(isRunningHere && pendingUser !== null) && (
+          <p className="text-[13px] text-muted-foreground">{emptyText}</p>
         )}
 
         {history.map((msg) => {
@@ -287,7 +382,7 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
           );
         })}
 
-        {pendingUser !== null && (
+        {isRunningHere && pendingUser !== null && (
           <div className="ml-8 rounded-lg border border-border bg-card px-3 py-2">
             <p className="whitespace-pre-wrap break-words text-[13px] text-foreground">
               {pendingUser}
@@ -295,7 +390,7 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
           </div>
         )}
 
-        {running && (
+        {isRunningHere && (
           <div className="mr-4 flex flex-col gap-1">
             <span className="text-[11px] font-medium text-muted-foreground">Assistant</span>
             {liveAnswer ? (
@@ -326,8 +421,8 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
               <Button
                 type="button"
                 size="xs"
-                disabled={running}
-                onClick={() => void send(otherModel.text, true)}
+                disabled={isAnyRunning}
+                onClick={() => void send(channelId, otherModel.text, true)}
               >
                 Replace
               </Button>
@@ -335,7 +430,7 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
                 type="button"
                 variant="ghost"
                 size="xs"
-                onClick={() => setOtherModel(null)}
+                onClick={() => setOtherModelFor(channelId, undefined)}
               >
                 Cancel
               </Button>
@@ -353,10 +448,27 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
               type="button"
               variant="outline"
               size="xs"
-              disabled={running || tooLong}
-              onClick={() => void send(draft, false)}
+              disabled={isAnyRunning || tooLong}
+              onClick={() => void send(channelId, draft, false)}
             >
               Try again
+            </Button>
+          </div>
+        )}
+
+        {isRunningElsewhere && (
+          <div className="flex items-center justify-between gap-2 rounded-md bg-muted px-3 py-1.5 text-[12px] text-muted-foreground">
+            <span className="min-w-0 truncate">
+              Answering in &ldquo;{runningChannelName}&rdquo;…
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => void handleStop()}
+            >
+              <Square className="size-3" aria-hidden />
+              Stop
             </Button>
           </div>
         )}
@@ -364,17 +476,17 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
         <textarea
           ref={inputRef}
           value={draft}
-          readOnly={running}
+          readOnly={isRunningHere}
           onChange={(e) => {
-            setDraft(e.currentTarget.value);
-            if (error) setError(null);
+            setDraftFor(channelId, e.currentTarget.value);
+            if (error) setErrorFor(channelId, undefined);
           }}
           onKeyDown={onKeyDown}
           rows={3}
           aria-label="Message"
           aria-invalid={tooLong || undefined}
           placeholder="Ask the assistant…"
-          className="w-full resize-none rounded-lg border border-input bg-transparent px-2.5 py-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 read-only:opacity-50 aria-invalid:border-destructive dark:bg-input/30"
+          className="w-full resize-none rounded-lg border-0 bg-muted px-2.5 py-2 text-[13px] text-foreground outline-none ring-0 placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-50 aria-invalid:ring-2 aria-invalid:ring-destructive"
         />
 
         <div className="flex items-center justify-between gap-2">
@@ -388,7 +500,7 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
                 : "Enter to send · Shift+Enter for new line"}
           </span>
 
-          {running ? (
+          {isRunningHere ? (
             <Button
               type="button"
               variant="outline"
@@ -402,8 +514,8 @@ export function ChatTab({ inputRef }: { inputRef: RefObject<HTMLTextAreaElement 
             <Button
               type="button"
               size="sm"
-              disabled={trimmedCount === 0 || tooLong}
-              onClick={() => void send(draft, false)}
+              disabled={isRunningElsewhere || trimmedCount === 0 || tooLong}
+              onClick={() => void send(channelId, draft, false)}
             >
               <Send className="size-3.5" aria-hidden />
               Send

@@ -689,4 +689,52 @@ mod tests {
             Some("123-abc.apps.googleusercontent.com")
         );
     }
+
+    #[tokio::test]
+    async fn assistant_channels_migration_moves_old_messages_to_main_as_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = SqliteConnectOptions::new()
+            .filename(dir.path().join("assistant_0084.db"))
+            .create_if_missing(true);
+        let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+
+        migrate_before(&pool, "0085").await;
+        sqlx::query(
+            "INSERT INTO assistant_messages (role, content, created_at)
+             VALUES ('user', 'old question', '2026-12-30T09:00:00Z'),
+                    ('assistant', 'old answer', '2026-12-30T09:01:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        apply_migration(&pool, "0085").await;
+
+        let channel_ids: Vec<i64> =
+            sqlx::query_scalar("SELECT channel_id FROM assistant_messages ORDER BY id ASC")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(channel_ids, vec![1, 1]);
+
+        let channels = crate::assistant::channels::list(&pool).await.unwrap();
+        assert_eq!(channels.len(), 1);
+        assert_eq!(channels[0].id, crate::assistant::channels::MAIN_ID);
+        assert_eq!(channels[0].name, "Main");
+        assert!(!channels[0].unread);
+        assert_eq!(channels[0].last_message.as_deref(), Some("old answer"));
+        assert_eq!(channels[0].last_role.as_deref(), Some("assistant"));
+
+        crate::assistant::store::add_message(
+            &pool,
+            crate::assistant::channels::MAIN_ID,
+            "assistant",
+            "new answer",
+            "2026-12-30T09:02:00Z",
+        )
+        .await
+        .unwrap();
+        let channels = crate::assistant::channels::list(&pool).await.unwrap();
+        assert!(channels[0].unread);
+    }
 }

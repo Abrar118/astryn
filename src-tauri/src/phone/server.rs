@@ -459,13 +459,15 @@ mod tests {
 
         fn chat_history(
             &self,
+            channel_id: i64,
         ) -> BoxFuture<'static, Result<Vec<assistant_store::MessageRow>, CmdError>> {
             let state = Arc::clone(&self.state);
-            Box::pin(async move { assistant_history_logic(&state).await })
+            Box::pin(async move { assistant_history_logic(&state, channel_id).await })
         }
 
         fn chat_send(
             &self,
+            _channel_id: i64,
             _text: String,
             _on_text: Box<dyn FnMut(&str) + Send>,
         ) -> BoxFuture<'static, Result<assistant_store::MessageRow, String>> {
@@ -1009,5 +1011,174 @@ mod tests {
 
         state.phone.stop().await;
         assert!(TcpStream::connect(addr).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn channels_round_trip_and_chat_validation() {
+        let (_d, raw_state) = test_state(&[ModuleId::Llm]).await;
+        let state = Arc::new(raw_state);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let backend: Arc<dyn Backend> = Arc::new(TestBackend {
+            state: Arc::clone(&state),
+            approve_calls: calls,
+        });
+        let (addr, events) = state
+            .phone
+            .start_for_test(
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                HOST.to_string(),
+                state.pool.clone(),
+                backend,
+                Arc::new(FakeAssets),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+
+        let tok = "channels-token";
+        create_session(&state.pool, tok, OffsetDateTime::now_utc()).await;
+        let cookie = format!("__Host-astryn={tok}");
+        let get_headers = [("Host", HOST), ("Cookie", cookie.as_str())];
+        let write_headers = [
+            ("Host", HOST),
+            ("Origin", ORIGIN),
+            ("Content-Type", "application/json"),
+            ("Cookie", cookie.as_str()),
+        ];
+
+        // List starts with Main.
+        let r = send_raw(addr, "GET", "/api/channels", &get_headers, b"").await;
+        assert_eq!(r.status, 200);
+        let list: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["id"], json!(1));
+        assert_eq!(list[0]["name"], json!("Main"));
+
+        // Create -> duplicate error -> update -> read.
+        let body = json!({ "name": "Ops", "purpose": "Track alerts." }).to_string();
+        let r = send_raw(
+            addr,
+            "POST",
+            "/api/channels",
+            &write_headers,
+            body.as_bytes(),
+        )
+        .await;
+        assert_eq!(r.status, 200);
+        let created: Value = serde_json::from_str(&r.body).unwrap();
+        let ch_id = created["id"].as_i64().unwrap();
+        assert_eq!(created["name"], json!("Ops"));
+        assert_eq!(created["purpose"], json!("Track alerts."));
+
+        let dup = send_raw(
+            addr,
+            "POST",
+            "/api/channels",
+            &write_headers,
+            body.as_bytes(),
+        )
+        .await;
+        assert_eq!(dup.status, 400);
+        assert_eq!(
+            serde_json::from_str::<Value>(&dup.body).unwrap(),
+            json!({ "error": "A channel with this name already exists." })
+        );
+
+        let upd = json!({ "name": "Operations", "purpose": "On-call." }).to_string();
+        let r = send_raw(
+            addr,
+            "POST",
+            &format!("/api/channels/{ch_id}"),
+            &write_headers,
+            upd.as_bytes(),
+        )
+        .await;
+        assert_eq!(r.status, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&r.body).unwrap()["name"],
+            json!("Operations")
+        );
+
+        let r = send_raw(
+            addr,
+            "POST",
+            &format!("/api/channels/{ch_id}/read"),
+            &write_headers,
+            b"{}",
+        )
+        .await;
+        assert_eq!(r.status, 200);
+
+        // Bad query and unknown channel on GET /api/chat and POST /api/chat.
+        for bad_q in [
+            "/api/chat?channel=0",
+            "/api/chat?channel=-2",
+            "/api/chat?channel=nope",
+        ] {
+            let r = send_raw(addr, "GET", bad_q, &get_headers, b"").await;
+            assert_eq!(r.status, 400, "{bad_q}");
+            assert_eq!(
+                serde_json::from_str::<Value>(&r.body).unwrap(),
+                json!({ "error": "Invalid request." })
+            );
+        }
+        let r = send_raw(addr, "GET", "/api/chat?channel=999", &get_headers, b"").await;
+        assert_eq!(r.status, 404);
+        assert_eq!(
+            serde_json::from_str::<Value>(&r.body).unwrap(),
+            json!({ "error": "This channel no longer exists." })
+        );
+
+        // Even while chat is busy, POST /api/chat checks channel existence first (404, not 409).
+        let _busy = events.try_start_chat().unwrap();
+        let missing = json!({ "text": "hi", "channelId": 999 }).to_string();
+        let r = send_raw(
+            addr,
+            "POST",
+            "/api/chat",
+            &write_headers,
+            missing.as_bytes(),
+        )
+        .await;
+        assert_eq!(r.status, 404);
+        assert_eq!(
+            serde_json::from_str::<Value>(&r.body).unwrap(),
+            json!({ "error": "This channel no longer exists." })
+        );
+        drop(_busy);
+
+        // Deleting Main is refused; deleting the created channel succeeds once.
+        let r = send_raw(addr, "DELETE", "/api/channels/1", &write_headers, b"{}").await;
+        assert_eq!(r.status, 400);
+        assert_eq!(
+            serde_json::from_str::<Value>(&r.body).unwrap(),
+            json!({ "error": "Main can't be renamed or deleted." })
+        );
+
+        let r = send_raw(
+            addr,
+            "DELETE",
+            &format!("/api/channels/{ch_id}"),
+            &write_headers,
+            b"{}",
+        )
+        .await;
+        assert_eq!(r.status, 200);
+        let r = send_raw(
+            addr,
+            "DELETE",
+            &format!("/api/channels/{ch_id}"),
+            &write_headers,
+            b"{}",
+        )
+        .await;
+        assert_eq!(r.status, 404);
+        assert_eq!(
+            serde_json::from_str::<Value>(&r.body).unwrap(),
+            json!({ "error": "This channel no longer exists." })
+        );
+
+        state.phone.stop().await;
     }
 }

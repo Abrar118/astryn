@@ -147,6 +147,11 @@ must remain stable belong in `public/`; reuse `public/icons/` and the existing
   matching for approvals, keep SSE capped at 4 streams per session and close
   streams on removal, and send only empty Web Push wake-ups to validated
   `https://web.push.apple.com` / `https://*.push.apple.com` URLs.
+- Assistant chat is split into channels (`assistant/channels.rs`, migration
+  0085): `Main` (id 1) always exists and cannot be renamed or deleted, up to 20
+  total channels each keep separate message history and optional purpose while
+  sharing memory, approvals, and tools; phone `/api/chat` defaults to channel 1
+  and emits `channelId` on chat SSE events.
 
 ## Sessions and Pull Requests
 

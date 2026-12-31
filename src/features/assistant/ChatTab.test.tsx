@@ -3,15 +3,21 @@ import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { AssistantMessage } from "@/lib/commands";
+import type { AssistantChannel, AssistantMessage } from "@/lib/commands";
 
 const isActiveMock = vi.hoisted(() => vi.fn<(id: string) => boolean>());
 const openUrlMock = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)));
 const commands = vi.hoisted(() => ({
+  MAIN_CHANNEL_ID: 1,
   assistantStatus: vi.fn(),
   assistantHistory: vi.fn(),
   assistantSend: vi.fn(),
   assistantCancel: vi.fn(),
+  listAssistantChannels: vi.fn(),
+  createAssistantChannel: vi.fn(),
+  updateAssistantChannel: vi.fn(),
+  deleteAssistantChannel: vi.fn(),
+  markAssistantChannelRead: vi.fn(),
   errorText: (err: unknown) => (typeof err === "string" ? err : err instanceof Error ? err.message : "Error"),
 }));
 
@@ -39,16 +45,37 @@ import { ChatTab } from "./ChatTab";
 
 type TestChannel = { onmessage?: (chunk: string) => void };
 
-function renderChat() {
+const MAIN_CHANNEL: AssistantChannel = {
+  id: 1,
+  name: "Main",
+  purpose: "",
+  lastMessage: null,
+  lastRole: null,
+  lastAt: null,
+  unread: false,
+};
+
+const WORK_CHANNEL: AssistantChannel = {
+  id: 2,
+  name: "Work",
+  purpose: "Sprint planning notes",
+  lastMessage: null,
+  lastRole: null,
+  lastAt: null,
+  unread: false,
+};
+
+function renderChat(visible = true) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const ref = createRef<HTMLTextAreaElement>();
-  return render(
+  const result = render(
     <QueryClientProvider client={qc}>
-      <ChatTab inputRef={ref} />
+      <ChatTab inputRef={ref} visible={visible} />
     </QueryClientProvider>,
   );
+  return { ...result, qc, ref };
 }
 
 beforeEach(() => {
@@ -61,8 +88,10 @@ beforeEach(() => {
     ourModelLoaded: true,
     otherModel: null,
   });
+  commands.listAssistantChannels.mockResolvedValue([MAIN_CHANNEL, WORK_CHANNEL]);
   commands.assistantHistory.mockResolvedValue([]);
   commands.assistantCancel.mockResolvedValue(undefined);
+  commands.markAssistantChannelRead.mockResolvedValue(undefined);
   openUrlMock.mockClear();
 });
 
@@ -125,12 +154,14 @@ describe("ChatTab", () => {
 
     let resolveSend: ((msg: AssistantMessage) => void) | null = null;
     let capturedChannel: TestChannel | null = null;
-    commands.assistantSend.mockImplementation((_text: string, _replace: boolean, ch: TestChannel) => {
-      capturedChannel = ch;
-      return new Promise<AssistantMessage>((resolve) => {
-        resolveSend = resolve;
-      });
-    });
+    commands.assistantSend.mockImplementation(
+      (_channelId: number, _text: string, _replace: boolean, ch: TestChannel) => {
+        capturedChannel = ch;
+        return new Promise<AssistantMessage>((resolve) => {
+          resolveSend = resolve;
+        });
+      },
+    );
 
     const { container } = renderChat();
     const textarea = await screen.findByRole("textbox", { name: "Message" });
@@ -212,7 +243,7 @@ describe("ChatTab", () => {
 
     expect(await screen.findByText("llama-3 is loaded. Replace it with Qwen?")).toBeInTheDocument();
     expect(commands.assistantSend).toHaveBeenCalledTimes(1);
-    expect(commands.assistantSend).toHaveBeenNthCalledWith(1, "Check mail", false, expect.anything());
+    expect(commands.assistantSend).toHaveBeenNthCalledWith(1, 1, "Check mail", false, expect.anything());
     expect(textarea.value).toBe("Check mail");
 
     // Cancel keeps the text and does not retry.
@@ -226,7 +257,7 @@ describe("ChatTab", () => {
     fireEvent.click(replaceBtn);
 
     await waitFor(() => {
-      expect(commands.assistantSend).toHaveBeenLastCalledWith("Check mail", true, expect.anything());
+      expect(commands.assistantSend).toHaveBeenLastCalledWith(1, "Check mail", true, expect.anything());
     });
   });
 
@@ -243,5 +274,211 @@ describe("ChatTab", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     fireEvent.keyDown(textarea, { key: "Enter" });
     expect(commands.assistantSend).not.toHaveBeenCalled();
+  });
+
+  it("sends with the selected channel id and shows purpose or fallback empty text", async () => {
+    commands.assistantSend.mockResolvedValue({
+      id: 21,
+      role: "assistant",
+      content: "Noted.",
+      createdAt: "2026-12-30T10:10:00Z",
+    });
+    const emptyNoPurpose: AssistantChannel = {
+      id: 3,
+      name: "Random",
+      purpose: "",
+      lastMessage: null,
+      lastRole: null,
+      lastAt: null,
+      unread: false,
+    };
+    commands.listAssistantChannels.mockResolvedValue([MAIN_CHANNEL, WORK_CHANNEL, emptyNoPurpose]);
+
+    renderChat();
+    expect(
+      await screen.findByText("Ask about your tasks, mail, meetings, or reminders."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Main" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Work" }));
+
+    expect(await screen.findByText("Sprint planning notes")).toBeInTheDocument();
+    const textarea = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(textarea, { target: { value: "Plan sprint" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => {
+      expect(commands.assistantSend).toHaveBeenCalledWith(2, "Plan sprint", false, expect.anything());
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Work" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Random" }));
+    expect(await screen.findByText("Nothing here yet.")).toBeInTheDocument();
+  });
+
+  it("shows a running answer only in its own channel and keeps Stop available elsewhere", async () => {
+    let resolveSend: ((msg: AssistantMessage) => void) | null = null;
+    commands.assistantSend.mockImplementation(
+      () =>
+        new Promise<AssistantMessage>((resolve) => {
+          resolveSend = resolve;
+        }),
+    );
+
+    renderChat();
+    const textarea = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(textarea, { target: { value: "Running question" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(await screen.findByText("Running question")).toBeInTheDocument();
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
+
+    // Switch to Work while Main is answering.
+    fireEvent.click(await screen.findByRole("button", { name: "Main" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Work" }));
+
+    expect(await screen.findByText('Answering in “Main”…')).toBeInTheDocument();
+    expect(screen.queryByText("Running question")).toBeNull();
+    expect(screen.queryByText("Thinking…")).toBeNull();
+
+    const workInput = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(workInput, { target: { value: "Draft in Work" } });
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(commands.assistantCancel).toHaveBeenCalledTimes(1);
+
+    // Switch back to Main: live question and Thinking… are still there.
+    fireEvent.click(screen.getByRole("button", { name: "Work" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Main" }));
+    expect(await screen.findByText("Running question")).toBeInTheDocument();
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
+
+    await act(async () => {
+      resolveSend?.({
+        id: 10,
+        role: "assistant",
+        content: "Done.",
+        createdAt: "2026-12-30T10:12:00Z",
+      });
+    });
+  });
+
+  it("keeps draft text separately per channel", async () => {
+    renderChat();
+    const textarea = (await screen.findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: "Main draft" } });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Main" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Work" }));
+    await waitFor(() => {
+      expect(textarea.value).toBe("");
+    });
+
+    fireEvent.change(textarea, { target: { value: "Work draft" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Work" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Main" }));
+    await waitFor(() => {
+      expect(textarea.value).toBe("Main draft");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Main" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Work" }));
+    await waitFor(() => {
+      expect(textarea.value).toBe("Work draft");
+    });
+  });
+
+  it("marks an unread channel read only while visible and avoids looping", async () => {
+    let channels: AssistantChannel[] = [
+      { ...MAIN_CHANNEL, unread: true },
+      WORK_CHANNEL,
+    ];
+    commands.listAssistantChannels.mockImplementation(async () => channels);
+
+    const { rerender, qc, ref } = renderChat(false);
+    await waitFor(() => {
+      expect(commands.listAssistantChannels).toHaveBeenCalled();
+    });
+    expect(commands.markAssistantChannelRead).not.toHaveBeenCalled();
+
+    // Becoming visible marks Main read once and invalidates channels (call #2).
+    rerender(
+      <QueryClientProvider client={qc}>
+        <ChatTab inputRef={ref} visible />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => {
+      expect(commands.markAssistantChannelRead).toHaveBeenCalledTimes(1);
+    });
+    expect(commands.markAssistantChannelRead).toHaveBeenCalledWith(1);
+    await waitFor(() => {
+      expect(commands.listAssistantChannels).toHaveBeenCalledTimes(2);
+    });
+
+    // Rerendering while still unread must not retry in a loop.
+    rerender(
+      <QueryClientProvider client={qc}>
+        <ChatTab inputRef={ref} visible={false} />
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={qc}>
+        <ChatTab inputRef={ref} visible />
+      </QueryClientProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(commands.markAssistantChannelRead).toHaveBeenCalledTimes(1);
+
+    // Once backend clears unread and it later flips back to true, mark read again.
+    channels = [{ ...MAIN_CHANNEL, unread: false }, WORK_CHANNEL];
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: ["assistant", "channels"] });
+    });
+    await waitFor(() => {
+      expect(commands.listAssistantChannels).toHaveBeenCalledTimes(3);
+    });
+
+    channels = [{ ...MAIN_CHANNEL, unread: true }, WORK_CHANNEL];
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: ["assistant", "channels"] });
+    });
+    await waitFor(() => {
+      expect(commands.markAssistantChannelRead).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("keeps the error and Try again scoped to the channel it failed in", async () => {
+    commands.assistantSend.mockRejectedValueOnce("Temporary error");
+    renderChat();
+
+    const textarea = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(textarea, { target: { value: "Retry me" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(await screen.findByText("Temporary error")).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Main" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Work" }));
+    expect(screen.queryByText("Temporary error")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Work" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Main" }));
+    expect(await screen.findByText("Temporary error")).toBeInTheDocument();
+
+    commands.assistantSend.mockResolvedValueOnce({
+      id: 30,
+      role: "assistant",
+      content: "Ok.",
+      createdAt: "2026-12-30T10:20:00Z",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => {
+      expect(commands.assistantSend).toHaveBeenLastCalledWith(1, "Retry me", false, expect.anything());
+    });
   });
 });

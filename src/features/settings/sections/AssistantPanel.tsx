@@ -253,10 +253,13 @@ export function AssistantPanel() {
     setBusy(true);
     try {
       await assistantClearHistory();
-      await qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.history });
-      gooeyToast.success("Chat cleared");
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.history }),
+        qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.channels }),
+      ]);
+      gooeyToast.success("Chats cleared");
     } catch (err) {
-      gooeyToast.error("Couldn't clear chat", { description: errorText(err) });
+      gooeyToast.error("Couldn't clear chats", { description: errorText(err) });
     } finally {
       setBusy(false);
     }
@@ -412,7 +415,7 @@ export function AssistantPanel() {
                 disabled={busy}
                 onClick={() => void handleClearChat()}
               >
-                {confirmClear ? "Clear chat?" : "Clear chat"}
+                {confirmClear ? "Clear all chats?" : "Clear all chats"}
               </Button>
             }
           >

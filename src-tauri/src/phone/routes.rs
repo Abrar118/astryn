@@ -25,7 +25,7 @@ use super::guard::{self, SessionId, SESSION_COOKIE_NAME};
 use super::pairing::Pairing;
 use super::{push, store};
 use crate::assistant::triage::RankedItem;
-use crate::assistant::{approvals, chat, store as assistant_store, triage};
+use crate::assistant::{approvals, channels, chat, store as assistant_store, triage};
 use crate::commands::assistant::{
     assistant_history_logic, assistant_status_logic, cancel_chat_logic,
     complete_assistant_reminder_logic, label_attention_logic, list_assistant_approvals_logic,
@@ -52,6 +52,11 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/chat"),
     ("POST", "/api/chat"),
     ("POST", "/api/chat/cancel"),
+    ("GET", "/api/channels"),
+    ("POST", "/api/channels"),
+    ("POST", "/api/channels/{id}"),
+    ("DELETE", "/api/channels/{id}"),
+    ("POST", "/api/channels/{id}/read"),
     ("GET", "/api/events"),
     ("GET", "/api/approvals"),
     ("POST", "/api/approvals/{id}"),
@@ -99,10 +104,12 @@ pub trait Backend: Send + Sync + 'static {
     ) -> BoxFuture<'static, Result<(), CmdError>>;
     fn chat_history(
         &self,
+        channel_id: i64,
     ) -> BoxFuture<'static, Result<Vec<assistant_store::MessageRow>, CmdError>>;
     /// Sends a phone chat message with `replace: false`.
     fn chat_send(
         &self,
+        channel_id: i64,
         text: String,
         on_text: Box<dyn FnMut(&str) + Send>,
     ) -> BoxFuture<'static, Result<assistant_store::MessageRow, String>>;
@@ -176,23 +183,25 @@ impl Backend for TauriBackend {
 
     fn chat_history(
         &self,
+        channel_id: i64,
     ) -> BoxFuture<'static, Result<Vec<assistant_store::MessageRow>, CmdError>> {
         let app = self.app.clone();
         Box::pin(async move {
             let state = app.state::<AppState>();
-            assistant_history_logic(&state).await
+            assistant_history_logic(&state, channel_id).await
         })
     }
 
     fn chat_send(
         &self,
+        channel_id: i64,
         text: String,
         on_text: Box<dyn FnMut(&str) + Send>,
     ) -> BoxFuture<'static, Result<assistant_store::MessageRow, String>> {
         let app = self.app.clone();
         Box::pin(async move {
             let mut on_text = on_text;
-            chat::send(&app, text, false, &mut |chunk| on_text(chunk)).await
+            chat::send(&app, channel_id, text, false, &mut |chunk| on_text(chunk)).await
         })
     }
 
@@ -274,10 +283,24 @@ struct LabelBody {
     urgent: bool,
 }
 
+fn default_channel_id() -> i64 {
+    channels::MAIN_ID
+}
+
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ChatBody {
     text: String,
+    #[serde(default = "default_channel_id")]
+    channel_id: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChannelBody {
+    name: String,
+    #[serde(default)]
+    purpose: String,
 }
 
 #[derive(Deserialize)]
@@ -405,6 +428,8 @@ fn chat_error_text(err: &str) -> &'static str {
         "The model took too long."
     } else if err == "Message must be 1 to 8,000 characters." {
         "Message must be 1 to 8,000 characters."
+    } else if err == channels::NOT_FOUND_MSG {
+        channels::NOT_FOUND_MSG
     } else if err == "Configure llama.cpp in Settings first."
         || err == "The assistant only uses llama.cpp on this computer."
         || err == "Choose a model in Settings first."
@@ -413,6 +438,49 @@ fn chat_error_text(err: &str) -> &'static str {
     } else {
         "Could not get an answer."
     }
+}
+
+fn map_channel_error(err: &str) -> Response {
+    if err == channels::NOT_FOUND_MSG {
+        guard::json_error(StatusCode::NOT_FOUND, channels::NOT_FOUND_MSG)
+    } else if err == channels::BAD_NAME_MSG {
+        guard::json_error(StatusCode::BAD_REQUEST, channels::BAD_NAME_MSG)
+    } else if err == channels::BAD_PURPOSE_MSG {
+        guard::json_error(StatusCode::BAD_REQUEST, channels::BAD_PURPOSE_MSG)
+    } else if err == channels::LIMIT_MSG {
+        guard::json_error(StatusCode::BAD_REQUEST, channels::LIMIT_MSG)
+    } else if err == channels::DUPLICATE_MSG {
+        guard::json_error(StatusCode::BAD_REQUEST, channels::DUPLICATE_MSG)
+    } else if err == channels::MAIN_PROTECTED_MSG {
+        guard::json_error(StatusCode::BAD_REQUEST, channels::MAIN_PROTECTED_MSG)
+    } else {
+        guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error.")
+    }
+}
+
+fn parse_channel_query(query: Option<&str>) -> Option<i64> {
+    let Some(q) = query else {
+        return Some(channels::MAIN_ID);
+    };
+    if q.is_empty() {
+        return Some(channels::MAIN_ID);
+    }
+    let mut found: Option<i64> = None;
+    for pair in q.split('&') {
+        let (key, val) = pair.split_once('=')?;
+        if key != "channel" || found.is_some() {
+            return None;
+        }
+        if val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let id = val.parse::<i64>().ok()?;
+        if id < 1 {
+            return None;
+        }
+        found = Some(id);
+    }
+    found.or(Some(channels::MAIN_ID))
 }
 
 fn map_approval_error(err: &str) -> Response {
@@ -551,9 +619,20 @@ async fn post_attention_label(State(ctx): State<Arc<PhoneCtx>>, req: Request) ->
     }
 }
 
-async fn get_chat(State(ctx): State<Arc<PhoneCtx>>) -> Response {
-    match ctx.backend.chat_history().await {
+async fn get_chat(State(ctx): State<Arc<PhoneCtx>>, req: Request) -> Response {
+    let Some(channel_id) = parse_channel_query(req.uri().query()) else {
+        return guard::json_error(StatusCode::BAD_REQUEST, "Invalid request.");
+    };
+    match channels::get(&ctx.pool, channel_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return guard::json_error(StatusCode::NOT_FOUND, channels::NOT_FOUND_MSG),
+        Err(_) => return guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
+    }
+    match ctx.backend.chat_history(channel_id).await {
         Ok(messages) => json_response(StatusCode::OK, &messages),
+        Err(CmdError::Assistant(msg)) if msg == channels::NOT_FOUND_MSG => {
+            guard::json_error(StatusCode::NOT_FOUND, channels::NOT_FOUND_MSG)
+        }
         Err(_) => guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
     }
 }
@@ -572,6 +651,12 @@ async fn post_chat(State(ctx): State<Arc<PhoneCtx>>, req: Request) -> Response {
             );
         }
     };
+    let channel_id = body.channel_id;
+    match channels::get(&ctx.pool, channel_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return guard::json_error(StatusCode::NOT_FOUND, channels::NOT_FOUND_MSG),
+        Err(_) => return guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
+    }
     let Some(busy_guard) = ctx.events.try_start_chat() else {
         return guard::json_error(StatusCode::CONFLICT, "Busy.");
     };
@@ -584,9 +669,11 @@ async fn post_chat(State(ctx): State<Arc<PhoneCtx>>, req: Request) -> Response {
     let events = Arc::clone(&ctx.events);
     let events_for_chunk = Arc::clone(&events);
     let fut = ctx.backend.chat_send(
+        channel_id,
         clean_text,
         Box::new(move |chunk| {
             events_for_chunk.send(PhoneEvent::ChatText {
+                channel_id,
                 delta: chunk.to_string(),
             });
         }),
@@ -594,14 +681,77 @@ async fn post_chat(State(ctx): State<Arc<PhoneCtx>>, req: Request) -> Response {
     tokio::spawn(async move {
         let _busy = busy_guard;
         match fut.await {
-            Ok(_) => events.send(PhoneEvent::ChatDone),
+            Ok(_) => events.send(PhoneEvent::ChatDone { channel_id }),
             Err(err) => events.send(PhoneEvent::ChatError {
+                channel_id,
                 error: chat_error_text(&err).to_string(),
             }),
         }
     });
 
     json_response(StatusCode::ACCEPTED, &json!({ "ok": true }))
+}
+
+async fn get_channels(State(ctx): State<Arc<PhoneCtx>>) -> Response {
+    match channels::list(&ctx.pool).await {
+        Ok(rows) => json_response(StatusCode::OK, &rows),
+        Err(_) => guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
+    }
+}
+
+async fn post_channel(State(ctx): State<Arc<PhoneCtx>>, req: Request) -> Response {
+    let body: ChannelBody = match read_json(req).await {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    let now = calendar::format_instant(OffsetDateTime::now_utc());
+    match channels::create(&ctx.pool, &body.name, &body.purpose, &now).await {
+        Ok(view) => json_response(StatusCode::OK, &view),
+        Err(err) => map_channel_error(&err),
+    }
+}
+
+async fn post_channel_update(
+    State(ctx): State<Arc<PhoneCtx>>,
+    Path(id): Path<i64>,
+    req: Request,
+) -> Response {
+    let body: ChannelBody = match read_json(req).await {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    match channels::update(&ctx.pool, id, &body.name, &body.purpose).await {
+        Ok(view) => json_response(StatusCode::OK, &view),
+        Err(err) => map_channel_error(&err),
+    }
+}
+
+async fn delete_channel(
+    State(ctx): State<Arc<PhoneCtx>>,
+    Path(id): Path<i64>,
+    req: Request,
+) -> Response {
+    if let Err(resp) = read_body_bytes(req).await {
+        return resp;
+    }
+    match channels::delete(&ctx.pool, id).await {
+        Ok(()) => ok_empty(),
+        Err(err) => map_channel_error(&err),
+    }
+}
+
+async fn post_channel_read(
+    State(ctx): State<Arc<PhoneCtx>>,
+    Path(id): Path<i64>,
+    req: Request,
+) -> Response {
+    if let Err(resp) = read_body_bytes(req).await {
+        return resp;
+    }
+    match channels::mark_read(&ctx.pool, id).await {
+        Ok(()) => ok_empty(),
+        Err(err) => map_channel_error(&err),
+    }
 }
 
 async fn post_chat_cancel(State(ctx): State<Arc<PhoneCtx>>, req: Request) -> Response {
@@ -758,6 +908,11 @@ fn route_method_router(method: &str, path: &str) -> MethodRouter<Arc<PhoneCtx>> 
         ("GET", "/api/chat") => get(get_chat),
         ("POST", "/api/chat") => post(post_chat),
         ("POST", "/api/chat/cancel") => post(post_chat_cancel),
+        ("GET", "/api/channels") => get(get_channels),
+        ("POST", "/api/channels") => post(post_channel),
+        ("POST", "/api/channels/{id}") => post(post_channel_update),
+        ("DELETE", "/api/channels/{id}") => delete(delete_channel),
+        ("POST", "/api/channels/{id}/read") => post(post_channel_read),
         ("GET", "/api/events") => get(get_events),
         ("GET", "/api/approvals") => get(get_approvals),
         ("POST", "/api/approvals/{id}") => post(post_approval),
@@ -822,6 +977,30 @@ mod tests {
             chat_error_text("SQLITE_CANTOPEN /Users/me/secret.db"),
             "Could not get an answer."
         );
+        assert_eq!(
+            chat_error_text(channels::NOT_FOUND_MSG),
+            channels::NOT_FOUND_MSG
+        );
+    }
+
+    #[test]
+    fn parse_channel_query_defaults_and_rejects_bad_values() {
+        assert_eq!(parse_channel_query(None), Some(channels::MAIN_ID));
+        assert_eq!(parse_channel_query(Some("")), Some(channels::MAIN_ID));
+        assert_eq!(parse_channel_query(Some("channel=1")), Some(1));
+        assert_eq!(parse_channel_query(Some("channel=42")), Some(42));
+        for bad in [
+            "channel=0",
+            "channel=-1",
+            "channel=+1",
+            "channel=abc",
+            "channel=",
+            "channel",
+            "other=1",
+            "channel=1&channel=2",
+        ] {
+            assert_eq!(parse_channel_query(Some(bad)), None, "{bad}");
+        }
     }
 
     #[test]

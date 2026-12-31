@@ -1621,6 +1621,18 @@ export type LabelStats = {
   unscored: number;
 };
 
+export const MAIN_CHANNEL_ID = 1;
+
+export type AssistantChannel = {
+  id: number;
+  name: string;
+  purpose: string;
+  lastMessage: string | null;
+  lastRole: "user" | "assistant" | null;
+  lastAt: string | null;
+  unread: boolean;
+};
+
 export type AssistantMessage = {
   id: number;
   role: string;
@@ -1668,13 +1680,28 @@ export const labelAttention = (itemKey: string, urgent: boolean): Promise<void> 
   invoke("label_attention", { itemKey, urgent });
 export const getLabelStats = (): Promise<LabelStats> => invoke("get_label_stats");
 export const assistantSend = (
+  channelId: number,
   text: string,
   replace: boolean,
   onText: Channel<string>,
-): Promise<AssistantMessage> => invoke("assistant_send", { text, replace, onText });
+): Promise<AssistantMessage> => invoke("assistant_send", { channelId, text, replace, onText });
 export const assistantCancel = (): Promise<void> => invoke("assistant_cancel");
-export const assistantHistory = (): Promise<AssistantMessage[]> => invoke("assistant_history");
+export const assistantHistory = (channelId: number): Promise<AssistantMessage[]> =>
+  invoke("assistant_history", { channelId });
 export const assistantClearHistory = (): Promise<void> => invoke("assistant_clear_history");
+export const listAssistantChannels = (): Promise<AssistantChannel[]> =>
+  invoke("list_assistant_channels");
+export const createAssistantChannel = (name: string, purpose: string): Promise<AssistantChannel> =>
+  invoke("create_assistant_channel", { name, purpose });
+export const updateAssistantChannel = (
+  id: number,
+  name: string,
+  purpose: string,
+): Promise<AssistantChannel> => invoke("update_assistant_channel", { id, name, purpose });
+export const deleteAssistantChannel = (id: number): Promise<void> =>
+  invoke("delete_assistant_channel", { id });
+export const markAssistantChannelRead = (id: number): Promise<void> =>
+  invoke("mark_assistant_channel_read", { id });
 export const listAssistantMemories = (): Promise<AssistantMemory[]> => invoke("list_assistant_memories");
 export const deleteAssistantMemory = (id: number): Promise<void> => invoke("delete_assistant_memory", { id });
 export const listAssistantReminders = (): Promise<AssistantReminder[]> => invoke("list_assistant_reminders");

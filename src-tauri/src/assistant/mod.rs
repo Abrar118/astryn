@@ -1,6 +1,7 @@
 //! Local assistant client and helpers.
 
 pub mod approvals;
+pub mod channels;
 pub mod chat;
 pub mod engine;
 pub mod items;
