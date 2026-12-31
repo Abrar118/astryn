@@ -17,6 +17,7 @@ const commands = vi.hoisted(() => ({
   addAssistantReminder: vi.fn(),
   completeAssistantReminder: vi.fn(),
   deleteAssistantReminder: vi.fn(),
+  listAssistantSessions: vi.fn(),
   errorText: (err: unknown) => (typeof err === "string" ? err : err instanceof Error ? err.message : "Error"),
 }));
 
@@ -96,6 +97,7 @@ beforeEach(() => {
   commands.assistantHistory.mockResolvedValue([]);
   commands.listAssistantApprovals.mockResolvedValue([makeApproval(1), makeApproval(2)]);
   commands.listAssistantReminders.mockResolvedValue([]);
+  commands.listAssistantSessions.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -129,7 +131,7 @@ describe("AssistantDrawer", () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it("switches between Chat, Approvals, and Reminders tabs", async () => {
+  it("switches between Chat, Approvals, Reminders, and Sessions tabs", async () => {
     renderDrawer();
     const opener = screen.getByRole("button", { name: "Open drawer" });
     fireEvent.click(opener);
@@ -141,6 +143,10 @@ describe("AssistantDrawer", () => {
     const remindersTab = screen.getByRole("tab", { name: "Reminders" });
     fireEvent.click(remindersTab);
     expect(await screen.findByText("No reminders set.")).toBeInTheDocument();
+
+    const sessionsTab = screen.getByRole("tab", { name: "Sessions" });
+    fireEvent.click(sessionsTab);
+    expect(await screen.findByText("No coding sessions started yet.")).toBeInTheDocument();
   });
 
   it("keeps the drawer non-modal with no backdrop and responsive side-by-side classes", async () => {

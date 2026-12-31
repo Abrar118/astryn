@@ -12,7 +12,9 @@ use super::reports::get_llm_config_logic;
 use super::{AppState, CmdError};
 use crate::assistant::router::{ModelState, RouterError};
 use crate::assistant::triage::RankedItem;
-use crate::assistant::{approvals, chat, engine, items, schedule, store, tools, triage};
+use crate::assistant::{
+    approvals, chat, engine, items, projects, schedule, sessions, store, tools, triage,
+};
 use crate::generators::presets;
 use crate::google::calendar;
 
@@ -454,6 +456,64 @@ pub async fn reject_assistant_action(
 ) -> Result<store::ApprovalRow, CmdError> {
     state.require(crate::modules::ModuleId::Llm)?;
     approvals::reject(&app, id)
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn list_assistant_projects(
+    state: State<'_, AppState>,
+) -> Result<Vec<projects::ProjectRow>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    projects::list(&state.pool)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn add_assistant_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<projects::ProjectRow>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    use tauri_plugin_dialog::DialogExt;
+    // blocking_pick_folder() must not run on the main thread.
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+            .await
+            .map_err(|_| CmdError::Internal)?;
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let folder = picked
+        .into_path()
+        .map_err(|_| CmdError::Assistant("That folder can't be read.".to_string()))?;
+    let chosen = folder
+        .to_str()
+        .ok_or_else(|| CmdError::Assistant("Project path isn't valid UTF-8.".to_string()))?
+        .to_string();
+    let now = calendar::format_instant(OffsetDateTime::now_utc());
+    projects::add(&state.pool, &chosen, &now)
+        .await
+        .map(Some)
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn remove_assistant_project(state: State<'_, AppState>, id: i64) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    projects::remove(&state.pool, id)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_assistant_sessions(
+    state: State<'_, AppState>,
+) -> Result<Vec<sessions::SessionView>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    sessions::list_sessions(&state.pool)
         .await
         .map_err(CmdError::Assistant)
 }

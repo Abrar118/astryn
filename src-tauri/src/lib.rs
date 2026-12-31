@@ -162,6 +162,8 @@ pub fn run() {
                 "Astryn closed while this was running. Check whether it happened.",
             ))
             .expect("failed to recover running assistant actions");
+            tauri::async_runtime::block_on(assistant::sessions::mark_running_unknown(&pool))
+                .expect("failed to recover running assistant sessions");
             let module_state = tauri::async_runtime::block_on(modules::load_state(&pool))
                 .expect("failed to load module state");
             let disabled_screens =
@@ -431,6 +433,10 @@ pub fn run() {
             commands::assistant::list_assistant_approvals,
             commands::assistant::approve_assistant_action,
             commands::assistant::reject_assistant_action,
+            commands::assistant::list_assistant_projects,
+            commands::assistant::add_assistant_project,
+            commands::assistant::remove_assistant_project,
+            commands::assistant::list_assistant_sessions,
             commands::phone::get_phone_status,
             commands::phone::set_phone_access,
             commands::phone::start_phone_pairing,

@@ -1690,6 +1690,36 @@ export const approveAssistantAction = (id: number, digest: string): Promise<Omit
 export const rejectAssistantAction = (id: number): Promise<Omit<AssistantApproval, "digest">> =>
   invoke("reject_assistant_action", { id });
 
+export type AssistantProject = {
+  id: number;
+  name: string;
+  path: string;
+  createdAt: string;
+};
+
+export const listAssistantProjects = (): Promise<AssistantProject[]> =>
+  invoke("list_assistant_projects");
+export const addAssistantProject = (): Promise<AssistantProject | null> =>
+  invoke("add_assistant_project");
+export const removeAssistantProject = (id: number): Promise<void> =>
+  invoke("remove_assistant_project", { id });
+
+export type AssistantSession = {
+  id: number;
+  projectId: number;
+  projectName: string;
+  tool: string;
+  status: string;
+  exitCode: number | null;
+  startedAt: string;
+  endedAt: string | null;
+  branch: string | null;
+  changedFiles: number | null;
+};
+
+export const listAssistantSessions = (): Promise<AssistantSession[]> =>
+  invoke("list_assistant_sessions");
+
 // ---- Phone companion (loopback server behind Tailscale Serve) ----
 
 export type PhoneProblem = "assistant_off" | "no_host" | "port_in_use";

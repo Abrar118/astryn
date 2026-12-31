@@ -49,6 +49,7 @@ const cmd = vi.hoisted(() => ({
   getAssistantSettings: vi.fn().mockResolvedValue({ enabled: false, briefTimes: [], idleMinutes: 5 }),
   getLabelStats: vi.fn(),
   listAssistantMemories: vi.fn(),
+  listAssistantProjects: vi.fn().mockResolvedValue([]),
   setLlmConfig: vi.fn().mockResolvedValue({ provider: "ollama", baseUrl: "http://localhost:11434", model: "phi4", hasApiKey: false }),
   getLlmPresets: vi.fn().mockResolvedValue([
     { id: "ollama", label: "Ollama (local)", baseUrl: "http://localhost:11434", defaultModel: "llama3.2", needsKey: false, onDevice: false },

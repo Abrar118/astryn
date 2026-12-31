@@ -220,7 +220,7 @@ describe("assistantQueries", () => {
     const { unmount } = renderHook(() => useAssistantEvents(), { wrapper: makeWrapper(qc) });
 
     await waitFor(() => {
-      expect(listenMock).toHaveBeenCalledTimes(2);
+      expect(listenMock).toHaveBeenCalledTimes(3);
     });
     unmount();
   });

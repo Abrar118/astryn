@@ -897,6 +897,22 @@ mod tests {
         crate::assistant::store::save_brief(&pool, "2026-12-30", "brief", true, now)
             .await
             .unwrap();
+        sqlx::query(
+            "INSERT INTO assistant_projects (name, path, created_at)
+             VALUES ('astryn', '/work/astryn', ?1)",
+        )
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO assistant_sessions (project_id, project_name, tool, prompt, status, started_at)
+             VALUES (1, 'astryn', 'claude', 'fix bug', 'done', ?1)",
+        )
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
         let phone_id =
             crate::phone::store::create(&pool, &crate::phone::store::hash("tok"), "Phone", now)
                 .await
@@ -919,6 +935,8 @@ mod tests {
             "assistant_messages",
             "assistant_approvals",
             "assistant_briefs",
+            "assistant_projects",
+            "assistant_sessions",
             "phone_sessions",
             "phone_push",
         ] {

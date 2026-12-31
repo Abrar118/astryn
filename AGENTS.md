@@ -148,6 +148,38 @@ must remain stable belong in `public/`; reuse `public/icons/` and the existing
   streams on removal, and send only empty Web Push wake-ups to validated
   `https://web.push.apple.com` / `https://*.push.apple.com` URLs.
 
+## Sessions and Pull Requests
+
+- Both `start_coding_session` (`assistant/sessions.rs`) and `open_pull_request`
+  (`assistant/pull_request.rs`) are assistant-only tools that only propose
+  pending approvals via `approvals::propose` and run only after digest-verified
+  owner approval; never expose them on the MCP server.
+- Re-check every project path with `projects::check` before use (rejecting
+  symlinks/junctions, drive roots, home folder, and non-git folders). Resolve
+  helper binaries (`git`, `gh`, `glab`, `claude`, `agy`) only from absolute
+  `PATH` entries and standard install folders, never from `project_dir`, `cwd`,
+  or symlink targets inside them.
+- Start child processes with argument vectors only (never a shell), `env_clear()`
+  plus `child_env` (stripping `ASTRYN_*`), `CREATE_NO_WINDOW` on Windows for
+  non-interactive commands, `GIT_TERMINAL_PROMPT=0`, 2-minute timeout, and
+  64 KB output caps on pull-request commands with kill on timeout or overflow.
+- Coding sessions pass exact interactive args with no permission-skip flags,
+  validate prompts (1–4,000 chars, no leading `-`, no control chars except
+  line breaks), refuse `.cmd`/`.bat`-only installs, and never trust stored PIDs
+  after restart (`mark_running_unknown`).
+- Pull requests store the full snapshot shown to the owner (`branch`, full
+  `HEAD`, credential-free remote, resolved `base`, up to 20 commit titles,
+  changed-files summary, and uncommitted-changes warning) and execute using
+  only that payload plus re-checked repo state. Refuse detached HEAD, default
+  or protected branches (`main`, `master`, `develop`, `trunk`, `production`,
+  `release/*`), unknown default branch, no commits ahead, invalid refs or
+  leading `-`, non-https/ssh remotes, and non-GitHub/GitLab hosts. Never use
+  force push, tags, delete, commit, merge, or `--no-verify`. Refuse a push
+  address that differs from the fetch address, and override git settings that
+  add tags or submodules; push
+  `<HEAD>:refs/heads/<branch>` only; and strip URL/SCP credentials from every
+  stored value and error message.
+
 ## Product Conventions
 
 - All product date bucketing and work-week logic uses `Asia/Dhaka`; the week
