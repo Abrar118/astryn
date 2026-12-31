@@ -8,6 +8,7 @@ pub use super::code_host::{PrRow, SyncMeta};
 pub const GITHUB_LOGIN_KEY: &str = "github_login";
 pub const GITHUB_CONTRIBUTIONS_KEY: &str = "github_contributions";
 pub const GITHUB_FAVORITE_REPOS_KEY: &str = "github_favorite_repos";
+pub const GITHUB_CLIENT_ID_KEY: &str = "github_client_id";
 
 /// Atomically replace one bucket's cached rows and its sync metadata (one
 /// transaction, so a partial write never empties the bucket).
@@ -64,6 +65,14 @@ pub async fn save_github_login(pool: &SqlitePool, login: &str) -> Result<(), sql
 
 pub async fn load_github_login(pool: &SqlitePool) -> Result<Option<String>, sqlx::Error> {
     crate::db::load_setting(pool, GITHUB_LOGIN_KEY).await
+}
+
+pub async fn save_github_client_id(pool: &SqlitePool, client_id: &str) -> Result<(), sqlx::Error> {
+    crate::db::save_setting(pool, GITHUB_CLIENT_ID_KEY, client_id).await
+}
+
+pub async fn load_github_client_id(pool: &SqlitePool) -> Result<Option<String>, sqlx::Error> {
+    crate::db::load_setting(pool, GITHUB_CLIENT_ID_KEY).await
 }
 
 /// The contribution calendar is cached as a JSON blob in `settings` (one row),

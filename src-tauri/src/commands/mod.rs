@@ -112,7 +112,7 @@ pub enum CmdError {
     SecretStore,
     #[error("No Linear key is configured.")]
     NotConfigured,
-    #[error("Could not reach Linear.")]
+    #[error("Could not reach the service. Check your connection.")]
     Network,
     #[error("Rate limit reached. Try again shortly.")]
     RateLimited,
@@ -150,6 +150,14 @@ pub enum CmdError {
     DuplicateDocLink,
     #[error("GitHub rejected the request.")]
     GitHubApi,
+    #[error("GitHub sign-in was declined.")]
+    GitHubDeclined,
+    #[error("The GitHub code expired. Connect again.")]
+    GitHubCodeExpired,
+    #[error("Turn on Device Flow in your GitHub OAuth app, then connect again.")]
+    GitHubDeviceFlowDisabled,
+    #[error("GitHub does not know this client ID.")]
+    GitHubUnknownClient,
     #[error("No Slack token is configured.")]
     SlackNotConfigured,
     #[error("Slack rejected the request.")]
@@ -313,6 +321,8 @@ pub struct AppState {
     pub github_lock: tokio::sync::Mutex<()>,
     /// Bumped by every GitHub cache wipe; guards a late sync write.
     pub github_generation: AtomicU64,
+    /// The in-progress GitHub device-code sign-in (memory only, never persisted).
+    pub github_pending: tokio::sync::Mutex<Option<github::PendingSignIn>>,
     pub slack_credentials: Arc<dyn crate::slack::SlackCredentialProvider>,
     pub slack: crate::slack::SlackClient,
     /// Serializes Slack credential mutations and sync (set/clear/test/sync).
@@ -1552,6 +1562,7 @@ pub(crate) async fn test_state(
         github: GitHubClient::new().unwrap(),
         github_lock: tokio::sync::Mutex::new(()),
         github_generation: AtomicU64::new(0),
+        github_pending: tokio::sync::Mutex::new(None),
         slack_credentials: Arc::new(crate::slack::fake::FakeSlackCreds(None)),
         slack: SlackClient::new().unwrap(),
         slack_lock: tokio::sync::Mutex::new(()),

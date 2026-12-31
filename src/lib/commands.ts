@@ -467,6 +467,27 @@ export const getGithubStatus = (): Promise<GitHubStatus> => invoke("get_github_s
 export const testGithubConnection = (): Promise<GitHubStatus> =>
   invoke("test_github_connection");
 
+/** Shown to the user during the GitHub device-code sign-in; the device code itself stays in Rust. */
+export type GitHubDeviceCode = {
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+};
+
+export type GitHubSignInPoll =
+  | { state: "pending"; interval: number }
+  | { state: "connected"; login: string };
+
+export const getGithubClientId = (): Promise<string | null> => invoke("get_github_client_id");
+
+export const startGithubSignIn = (clientId?: string | null): Promise<GitHubDeviceCode> =>
+  invoke("start_github_sign_in", { clientId: clientId ?? null });
+
+export const pollGithubSignIn = (): Promise<GitHubSignInPoll> => invoke("poll_github_sign_in");
+
+export const cancelGithubSignIn = (): Promise<void> => invoke("cancel_github_sign_in");
+
 export const syncGithubPrs = (): Promise<BucketSyncResult[]> => invoke("sync_github_prs");
 
 export const listGithubPrs = (): Promise<PrDashboard> => invoke("list_github_prs");
