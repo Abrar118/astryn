@@ -82,6 +82,9 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
 
 export const DEFAULT_SECTION: SettingsSection = SETTINGS_GROUPS[0].items[0].id;
 
+const RELOAD_SECTION_KEY = "astryn.settings.section";
+const VALID_SECTIONS = new Set<string>(SETTINGS_GROUPS.flatMap((g) => g.items.map((i) => i.id)));
+
 // Deep-link seam. `setActiveView("settings")` carries no parameters, so a screen
 // that wants to send the user to a *specific* section (Docs' "add a repository"
 // empty state) parks it here first. Settings consumes it once on mount — the same
@@ -92,9 +95,37 @@ export function requestSettingsSection(section: SettingsSection): void {
   requested = section;
 }
 
+/** Persist a one-shot Settings section across a full webview reload. */
+export function requestSettingsSectionAcrossReload(section: SettingsSection): void {
+  requested = section;
+  try {
+    sessionStorage.setItem(RELOAD_SECTION_KEY, section);
+  } catch {
+    // Storage unavailable — reload still lands on DEFAULT_SECTION ("modules").
+  }
+}
+
+/** True while a post-reload navigation to Settings is pending. */
+export function hasPendingSettingsReload(): boolean {
+  try {
+    const raw = sessionStorage.getItem(RELOAD_SECTION_KEY);
+    return raw !== null && VALID_SECTIONS.has(raw);
+  } catch {
+    return false;
+  }
+}
+
 /** Read and clear the pending section, so a later visit opens where you left off. */
 export function takeRequestedSection(): SettingsSection | null {
   const section = requested;
   requested = null;
-  return section;
+  let persisted: SettingsSection | null = null;
+  try {
+    const raw = sessionStorage.getItem(RELOAD_SECTION_KEY);
+    sessionStorage.removeItem(RELOAD_SECTION_KEY);
+    if (raw && VALID_SECTIONS.has(raw)) persisted = raw as SettingsSection;
+  } catch {
+    // Storage unavailable.
+  }
+  return section ?? persisted;
 }

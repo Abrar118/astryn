@@ -14,8 +14,10 @@ import {
   screenListedUnder,
   useModules,
 } from "@/lib/modules";
+import { reloadWebview } from "@/lib/reload";
 import { SectionHeader } from "../SectionHeader";
 import { SettingsPanel, Switch } from "../SettingsPanel";
+import { requestSettingsSectionAcrossReload } from "../settingsSection";
 
 const GROUPS = [
   { title: "Integrations", kind: "provider" },
@@ -44,6 +46,10 @@ export function ModulesSection() {
       void qc.invalidateQueries({ queryKey: ["google-tasks-sync"] });
       void qc.invalidateQueries({ queryKey: ["google-chat-catchup"] });
       void qc.invalidateQueries({ queryKey: ["gmail-inbox"] });
+      if (!on) {
+        requestSettingsSectionAcrossReload("modules");
+        reloadWebview();
+      }
     } catch {
       gooeyToast.error("Couldn't update modules");
     } finally {

@@ -27,6 +27,10 @@ const ws = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/tabs", () => ({ useWorkspace: () => ws }));
 vi.mock("@/lib/taskQueries", () => ({ useTasks: () => ({ data: [] }) }));
+vi.mock("@/lib/modules", async (orig) => ({
+  ...(await orig<typeof import("@/lib/modules")>()),
+  useModules: () => ({ isActive: () => true, disabledScreens: [], hasCapability: () => true, ready: true }),
+}));
 vi.mock("./PaneTabStrip", () => ({
   PaneTabStrip: ({ pane }: { pane: { id: string } }) => <div data-testid={`strip-${pane.id}`} />,
   tabIcon: () => null,

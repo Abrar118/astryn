@@ -31,7 +31,10 @@ vi.mock("@/features/docs/DocLinksPanel", () => ({
     </p>
   ),
 }));
-vi.mock("@/lib/modules", () => ({ useModules: () => ({ isActive: (id: string) => id === "docs" && docsOn.value }) }));
+vi.mock("@/lib/modules", async (orig) => ({
+  ...(await orig<typeof import("@/lib/modules")>()),
+  useModules: () => ({ isActive: (id: string) => id === "docs" && docsOn.value }),
+}));
 
 import { TaskDetail } from "./TaskDetail";
 

@@ -17,7 +17,8 @@ import { isModuleOff } from "./queries";
 /** Bitbucket mirrors of the GitHub PR hooks, keyed `bitbucket-*` and gated on the module. */
 
 export function useBitbucketStatus() {
-  return useQuery({ queryKey: ["bitbucket-status"], queryFn: getBitbucketStatus });
+  const on = useModules().isActive("bitbucket");
+  return useQuery({ queryKey: ["bitbucket-status"], queryFn: getBitbucketStatus, enabled: on });
 }
 
 export function useBitbucketPrs() {

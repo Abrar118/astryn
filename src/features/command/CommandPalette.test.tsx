@@ -51,41 +51,42 @@ afterEach(() => {
   setParams.mockReset();
 });
 
-function openPalette() {
+async function openPalette() {
   render(
     <CommandPaletteProvider>
       <Opener />
     </CommandPaletteProvider>,
   );
   fireEvent.click(screen.getByText("open"));
+  await screen.findByPlaceholderText(/type a command/i);
 }
 
 describe("CommandPalette right-split sub-mode", () => {
-  it("routes a picked issue to openIssueInRightSplit after choosing the command", () => {
-    openPalette();
+  it("routes a picked issue to openIssueInRightSplit after choosing the command", async () => {
+    await openPalette();
     fireEvent.click(screen.getByText("Open issue in right split"));
     fireEvent.click(screen.getByText("First"));
     expect(ws.openIssueInRightSplit).toHaveBeenCalledWith("iss-1");
     expect(setParams).not.toHaveBeenCalled(); // did NOT open the drawer
   });
 
-  it("first Escape exits the sub-mode without closing the palette", () => {
-    openPalette();
+  it("first Escape exits the sub-mode without closing the palette", async () => {
+    await openPalette();
     fireEvent.click(screen.getByText("Open issue in right split"));
     const input = screen.getByPlaceholderText(/pick an issue/i);
     fireEvent.keyDown(input, { key: "Escape" });
     expect(screen.getByPlaceholderText(/type a command/i)).toBeTruthy(); // back to normal mode
   });
 
-  it("the visible Back control exits the sub-mode", () => {
-    openPalette();
+  it("the visible Back control exits the sub-mode", async () => {
+    await openPalette();
     fireEvent.click(screen.getByText("Open issue in right split"));
     fireEvent.click(screen.getByLabelText("Back"));
     expect(screen.getByPlaceholderText(/type a command/i)).toBeTruthy();
   });
 
-  it("a second Escape closes the palette", () => {
-    openPalette();
+  it("a second Escape closes the palette", async () => {
+    await openPalette();
     fireEvent.click(screen.getByText("Open issue in right split"));
     fireEvent.keyDown(screen.getByPlaceholderText(/pick an issue/i), { key: "Escape" }); // -> normal mode
     fireEvent.keyDown(screen.getByPlaceholderText(/type a command/i), { key: "Escape" }); // -> closed
@@ -94,20 +95,20 @@ describe("CommandPalette right-split sub-mode", () => {
 });
 
 describe("CommandPalette navigation + shortcuts", () => {
-  it("the Dashboard command switches to the dashboard view", () => {
-    openPalette();
+  it("the Dashboard command switches to the dashboard view", async () => {
+    await openPalette();
     fireEvent.click(screen.getByText("Go to Dashboard"));
     expect(ws.setActiveView).toHaveBeenCalledWith("dashboard");
   });
 
-  it("labels the existing agenda command as This Week", () => {
-    openPalette();
+  it("labels the existing agenda command as This Week", async () => {
+    await openPalette();
     fireEvent.click(screen.getByText("Go to This Week"));
     expect(ws.setActiveView).toHaveBeenCalledWith("this-week");
   });
 
-  it("the 'Go to Inbox' command switches the view and closes", () => {
-    openPalette();
+  it("the 'Go to Inbox' command switches the view and closes", async () => {
+    await openPalette();
     fireEvent.click(screen.getByText("Go to Inbox"));
     expect(ws.setActiveView).toHaveBeenCalledWith("inbox");
     expect(screen.queryByPlaceholderText(/type a command/i)).toBeNull(); // closed
@@ -135,9 +136,9 @@ describe("CommandPalette navigation + shortcuts", () => {
 });
 
 describe("CommandPalette module gating", () => {
-  it("lists only core and inbox entries when only slack is active", () => {
+  it("lists only core and inbox entries when only slack is active", async () => {
     modulesActive.current = (id) => id === "slack";
-    openPalette();
+    await openPalette();
     expect(screen.getByText("Go to Dashboard")).toBeTruthy();
     expect(screen.getByText("Go to Inbox")).toBeTruthy();
     expect(screen.getByText("Go to Settings")).toBeTruthy();
@@ -145,10 +146,10 @@ describe("CommandPalette module gating", () => {
     expect(screen.queryByText("Go to Pull Requests")).toBeNull();
   });
 
-  it("hides tracker commands and opens dashboard tabs when no tracker is on", () => {
+  it("hides tracker commands and opens dashboard tabs when no tracker is on", async () => {
     capsActive.current = () => false;
     modulesActive.current = (id) => id !== "linear";
-    openPalette();
+    await openPalette();
     for (const l of ["Create new issue", "Resync workspace", "Full resync", "Open issue in right split"]) {
       expect(screen.queryByText(l)).toBeNull();
     }
@@ -156,24 +157,24 @@ describe("CommandPalette module gating", () => {
     expect(ws.addTab).toHaveBeenCalledWith("dashboard");
   });
 
-  it("keeps Linear's create and resync off while another tracker is the only one on", () => {
+  it("keeps Linear's create and resync off while another tracker is the only one on", async () => {
     modulesActive.current = (id) => id !== "linear";
-    openPalette();
+    await openPalette();
     expect(screen.getByText("Open issue in right split")).toBeTruthy();
     for (const l of ["Create new issue", "Resync workspace", "Full resync"]) expect(screen.queryByText(l)).toBeNull();
   });
 
-  it("omits switched-off screens from Go to", () => {
+  it("omits switched-off screens from Go to", async () => {
     screensOff.current = ["inbox", "graph"];
-    openPalette();
+    await openPalette();
     expect(screen.queryByText("Go to Inbox")).toBeNull();
     expect(screen.queryByText("Go to Dependencies")).toBeNull();
     expect(screen.getByText("Go to Issues")).toBeTruthy();
     expect(screen.getByText("Go to Calendar")).toBeTruthy();
   });
 
-  it("offers Inbox, Docs and Reports when their modules are active", () => {
-    openPalette();
+  it("offers Inbox, Docs and Reports when their modules are active", async () => {
+    await openPalette();
     for (const l of ["Go to Inbox", "Go to Docs", "Go to Reports"]) expect(screen.getByText(l)).toBeTruthy();
   });
 });
@@ -183,7 +184,7 @@ describe("CommandPalette docs", () => {
     docHits.current = [
       { sourceId: "s1", path: "hr.md", title: "Leave policy", headingPath: "Travel", startLine: 1, snippet: "vacation days", more: 0 },
     ];
-    openPalette();
+    await openPalette();
     fireEvent.change(screen.getByPlaceholderText(/type a command/i), { target: { value: "vacation" } });
     fireEvent.click(await screen.findByText("Leave policy"));
     expect(ws.openDocTab).toHaveBeenCalledWith("s1", "hr.md");

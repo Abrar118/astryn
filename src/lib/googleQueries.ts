@@ -20,7 +20,7 @@ import {
 import { CHAT_EVERY_MS, liveSync, PLANNER_EVERY_MS, syncFailed, syncOk } from "./liveSync";
 import { GOOGLE_MODULES, useModules } from "./modules";
 
-/** Google hooks, keyed `google-*`. Status is offline (keychain + settings) so it is not module-gated. */
+/** Google hooks, keyed `google-*` and gated on active Google modules. */
 
 export const GOOGLE_STATUS_KEY = ["google-status"] as const;
 
@@ -30,8 +30,9 @@ export function useGoogleModulesOn(): boolean {
   return GOOGLE_MODULES.some((m) => isActive(m));
 }
 
-export function useGoogleStatus() {
-  return useQuery({ queryKey: GOOGLE_STATUS_KEY, queryFn: getGoogleStatus });
+export function useGoogleStatus(enabled = true) {
+  const on = useGoogleModulesOn();
+  return useQuery({ queryKey: GOOGLE_STATUS_KEY, queryFn: getGoogleStatus, enabled: enabled && on });
 }
 
 export function useGoogleCalendars() {
@@ -56,7 +57,7 @@ export function useGoogleEvents(range: { start: string; end: string }) {
  */
 export function useGoogleCalendarSync() {
   const on = useModules().isActive("google-calendar");
-  const { data: status } = useGoogleStatus();
+  const { data: status } = useGoogleStatus(on);
   const qc = useQueryClient();
   const signedIn = status?.state === "connected" || status?.state === "unverified";
   const sync = useQuery({
@@ -139,7 +140,8 @@ export function useGoogleTaskDetail(id: string | null) {
 
 /** Signed in, and the grant covers `module`'s scopes: the module may read Google. */
 export function useGoogleReady(module: ModuleId): { ready: boolean; needsReconnect: boolean; loaded: boolean } {
-  const { data: status } = useGoogleStatus();
+  const on = useModules().isActive(module);
+  const { data: status } = useGoogleStatus(on);
   const signedIn = status?.state === "connected" || status?.state === "unverified";
   const needsReconnect = !!status?.reconnect.includes(module);
   return { ready: signedIn && !needsReconnect, needsReconnect, loaded: !!status };

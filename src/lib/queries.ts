@@ -147,10 +147,12 @@ export function useMe() {
 }
 
 export function useConnectionStatus() {
+  const on = useOwnerActive("linear");
   return useQuery({
     queryKey: ["connection-status"],
     queryFn: getConnectionStatus,
     staleTime: Infinity,
+    enabled: on,
   });
 }
 
@@ -164,10 +166,10 @@ export function useUsers() {
   return useQuery({ queryKey: ["users", "linear"], queryFn: listUsers, staleTime: 5 * 60_000, enabled: on });
 }
 
-/** Inbox notifications (live fetch, refreshed alongside the sync loop). Off with the Inbox screen. */
+/** Inbox notifications (live fetch, refreshed alongside the sync loop). Off with Linear or the Inbox screen. */
 export function useNotifications({ enabled = true }: { enabled?: boolean } = {}) {
   const { isActive, disabledScreens } = useModules();
-  const on = viewActive("inbox", isActive, disabledScreens);
+  const on = isActive("linear") && viewActive("inbox", isActive, disabledScreens);
   return useQuery({
     queryKey: ["notifications"],
     queryFn: listNotifications,
@@ -453,7 +455,8 @@ export function useSyncLoop(enabled: boolean) {
 }
 
 export function useGithubStatus() {
-  return useQuery({ queryKey: ["github-status"], queryFn: getGithubStatus });
+  const on = useOwnerActive("github");
+  return useQuery({ queryKey: ["github-status"], queryFn: getGithubStatus, enabled: on });
 }
 
 export function useGithubPrs() {
@@ -462,19 +465,21 @@ export function useGithubPrs() {
 }
 
 export function useGithubRepositories(enabled: boolean) {
+  const on = useOwnerActive("github");
   return useQuery({
     queryKey: ["github-repositories"],
     queryFn: listGithubRepositories,
-    enabled,
+    enabled: enabled && on,
     staleTime: Infinity,
     gcTime: Infinity,
   });
 }
 
 export function useGithubPrDetail(repo: string | null, number: number | null) {
+  const on = useOwnerActive("github");
   return useQuery({
     queryKey: ["github-pr-detail", repo, number],
-    enabled: repo !== null && number !== null,
+    enabled: on && repo !== null && number !== null,
     queryFn: () => getGithubPrDetail(repo!, number!),
     // Checks and reviews move on: opening it again after a minute reads it again.
     staleTime: MINUTE,
@@ -487,9 +492,10 @@ export function useGithubPrDiff(
   number: number | null,
   enabled: boolean,
 ) {
+  const on = useOwnerActive("github");
   return useQuery({
     queryKey: ["github-pr-diff", repo, number],
-    enabled: enabled && repo !== null && number !== null,
+    enabled: on && enabled && repo !== null && number !== null,
     queryFn: () => getGithubPrDiff(repo!, number!),
     staleTime: Infinity,
     gcTime: Infinity,
@@ -616,10 +622,11 @@ export function useDocsSources() {
 // invalidates them), so they never go stale on their own. For a local folder
 // this is what keeps a rescan on-demand rather than on every focus.
 export function useDocsTree(sourceId: string | null) {
+  const on = useOwnerActive("docs");
   return useQuery({
     queryKey: ["docs-tree", sourceId],
     queryFn: () => listDocsTree(sourceId as string),
-    enabled: !!sourceId,
+    enabled: on && !!sourceId,
     staleTime: Infinity,
   });
 }
@@ -650,10 +657,11 @@ export function useDocsSearch(text: string, sourceId?: string) {
 }
 
 export function useDocContent(sourceId: string | null, path: string | null, enabled = true) {
+  const on = useOwnerActive("docs");
   return useQuery({
     queryKey: ["doc-content", sourceId, path],
     queryFn: () => getDocContent(sourceId as string, path as string),
-    enabled: enabled && !!sourceId && !!path,
+    enabled: on && enabled && !!sourceId && !!path,
     staleTime: Infinity,
   });
 }
@@ -687,10 +695,11 @@ export function useDocsRescan() {
 
 /** A local PDF's bytes; shares the `doc-content` prefix so a refresh re-reads it. */
 export function useDocPdf(sourceId: string | null, path: string | null, enabled: boolean) {
+  const on = useOwnerActive("docs");
   return useQuery({
     queryKey: ["doc-content", sourceId, path, "pdf"],
     queryFn: () => getDocPdf(sourceId as string, path as string),
-    enabled: enabled && !!sourceId && !!path,
+    enabled: on && enabled && !!sourceId && !!path,
     staleTime: Infinity,
   });
 }
@@ -732,7 +741,8 @@ export function useDocsSync(sourceId: string | null, enabled: boolean) {
 }
 
 export function useSlackStatus() {
-  return useQuery({ queryKey: ["slack-status"], queryFn: getSlackStatus });
+  const on = useOwnerActive("slack");
+  return useQuery({ queryKey: ["slack-status"], queryFn: getSlackStatus, enabled: on });
 }
 
 export function useSlackCatchup() {
@@ -773,9 +783,10 @@ export function clearSlackQueries(qc: QueryClient) {
   }
 }
 
-/** Offline status (keychain + cached identity); exempt from the module guard. */
+/** Offline status (keychain + cached identity), gated so disabled modules make no IPC calls. */
 export function useTeamsStatus() {
-  return useQuery({ queryKey: ["teams-status"], queryFn: getTeamsStatus });
+  const on = useOwnerActive("teams");
+  return useQuery({ queryKey: ["teams-status"], queryFn: getTeamsStatus, enabled: on });
 }
 
 export function useTeamsCatchup() {

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { TaskDetail } from "./TaskDetail";
+
+const TaskDetail = lazy(() => import("./TaskDetail").then((m) => ({ default: m.TaskDetail })));
 
 const WIDTH_KEY = "astryn.drawer-width";
 const DEFAULT_WIDTH = 920;
@@ -103,7 +104,15 @@ function DrawerShell({ id, open, onClose }: { id: string; open: boolean; onClose
           title="Drag to resize"
           className="absolute left-0 top-0 z-20 h-full w-1.5 cursor-col-resize transition-colors hover:bg-input"
         />
-        <TaskDetail id={id} mode="drawer" onClose={onClose} />
+        <Suspense
+          fallback={
+            <div role="status" aria-busy="true" className="h-full w-full bg-background">
+              <span className="sr-only">Loading task…</span>
+            </div>
+          }
+        >
+          <TaskDetail id={id} mode="drawer" onClose={onClose} />
+        </Suspense>
       </aside>
     </div>
   );

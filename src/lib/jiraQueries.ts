@@ -7,7 +7,8 @@ import { isModuleOff } from "./queries";
 /** Jira hooks, keyed `jira-*` (or the neutral task roots with the `jira` tracker) and gated on the module. */
 
 export function useJiraStatus() {
-  return useQuery({ queryKey: ["jira-status"], queryFn: getJiraStatus });
+  const on = useModules().isActive("jira");
+  return useQuery({ queryKey: ["jira-status"], queryFn: getJiraStatus, enabled: on });
 }
 
 /** Jira's cached tasks, sharing the cache entry the merged Issues list uses. */
