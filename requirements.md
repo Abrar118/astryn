@@ -161,7 +161,7 @@ Requirements to design for (details undecided; brainstorm a spec in `docs/superp
 
 ### Assets (icons & favicons) `[REQ]`
 
-Canonical asset source is the in-repo folder **`public/icons/`** (the approved assets — currently the `icons8-star-liquid-glass-*` set). Use what's there before generating or importing new icon sets. For M0: generate the Tauri app/bundle icon from the **310px** file (`icons8-star-liquid-glass-310.png`) and wire the web favicon from the **32px/96px** files. If a needed icon is missing from the folder, ask before pulling in an external icon library.
+The app icon is drawn in **`src-tauri/icons/source/`** (`app-icon.svg` for the desktop, `phone-icon.svg` full square for the phone). To change it, render `app-icon.svg` to a 1024px PNG and run `npx tauri icon <png>`; export `phone-icon.svg` to `phone-icon-256.png` and `phone-icon-512.png`; copy `128x128.png` to `public/icons/astryn-128.png`, the favicon. If a needed icon is missing from the folder, ask before pulling in an external icon library.
 
 ### Time, locale & clock `[REQ]`
 

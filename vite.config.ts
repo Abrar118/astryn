@@ -8,8 +8,8 @@ import tailwindcss from "@tailwindcss/vite";
 const host = process.env.TAURI_DEV_HOST;
 
 const PHONE_ICON_FILES = [
-  { source: "src-tauri/icons/128x128@2x.png", fileName: "phone-assets/icon-256.png" },
-  { source: "src-tauri/icons/icon.png", fileName: "phone-assets/icon-512.png" },
+  { source: "src-tauri/icons/phone-icon-256.png", fileName: "phone-assets/icon-256.png" },
+  { source: "src-tauri/icons/phone-icon-512.png", fileName: "phone-assets/icon-512.png" },
 ] as const;
 
 function normalizeId(id: string | null | undefined): string {
