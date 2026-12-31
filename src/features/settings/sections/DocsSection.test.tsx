@@ -22,13 +22,14 @@ const SOURCE: DocsSource = {
 const reindex = vi.hoisted(() => vi.fn());
 const setSemantic = vi.hoisted(() => vi.fn());
 const semantic = vi.hoisted(() => ({ current: { enabled: true, modelPresent: true, model: "bge-base-en-v1.5" } }));
+const sources = vi.hoisted(() => ({ current: null as DocsSource[] | null }));
 vi.mock("@/lib/commands", async (orig) => ({
   ...(await orig<typeof import("@/lib/commands")>()),
   reindexDocs: reindex,
   setSemanticSearch: setSemantic,
 }));
 vi.mock("@/lib/queries", () => ({
-  useDocsSources: () => ({ data: [SOURCE] }),
+  useDocsSources: () => ({ data: sources.current ?? [SOURCE] }),
   useDocsStatus: () => ({ data: { tokenPresent: true, clickupTokenPresent: false, sourceCount: 1 } }),
   useDocsIndexStatus: () => ({ data: [{ sourceId: SOURCE.id, files: 2, chunks: 5, embedded: 3, indexedAt: "now" }] }),
   useSemanticSearch: () => ({ data: semantic.current }),
@@ -43,6 +44,7 @@ import { DocsSection } from "./DocsSection";
 afterEach(() => {
   cleanup();
   semantic.current = { enabled: true, modelPresent: true, model: "bge-base-en-v1.5" };
+  sources.current = null;
 });
 
 function renderSection() {
@@ -86,5 +88,32 @@ describe("DocsSection search index", () => {
     renderSection();
     fireEvent.click(screen.getByRole("button", { name: /update search/i }));
     await waitFor(() => expect(reindex).toHaveBeenCalled());
+  });
+
+  it("shows the missing Google account notice only for unlinked Drive sources", () => {
+    const linked: DocsSource = {
+      ...SOURCE,
+      id: "gdrive:folder/F2",
+      kind: "gdrive",
+      name: "Linked",
+      location: "folder/F2",
+      accountId: "a1",
+      accountEmail: "me@corp.example",
+    };
+    const unlinked: DocsSource = {
+      ...linked,
+      id: "gdrive:folder/F1",
+      name: "Unlinked",
+      location: "folder/F1",
+      accountId: null,
+      accountEmail: null,
+    };
+    sources.current = [SOURCE, linked];
+    renderSection();
+    expect(screen.queryByText("No Google account. Add this folder again in Settings, Google.")).toBeNull();
+    cleanup();
+    sources.current = [SOURCE, linked, unlinked];
+    renderSection();
+    expect(screen.getAllByText("No Google account. Add this folder again in Settings, Google.")).toHaveLength(1);
   });
 });

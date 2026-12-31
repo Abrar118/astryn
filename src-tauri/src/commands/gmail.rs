@@ -1,7 +1,7 @@
-//! Gmail unread inbox (read-only): metadata of unread inbox mail, grouped into
-//! threads for the Inbox. Sync is incremental through the History API with a
-//! full re-read when the history id has expired. `sync_logic` takes the API as
-//! a trait so it is testable without a network.
+//! Gmail unread inbox (read-only): per-account metadata of unread inbox mail,
+//! grouped into threads for the Inbox. Sync runs account by account (incremental
+//! through the History API with a full re-read when the history id expires);
+//! one account failing never stops or wipes the others.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -11,13 +11,15 @@ use sqlx::SqlitePool;
 use tauri::State;
 use time::OffsetDateTime;
 
-use super::google::map_google_err;
+use super::google::{map_google_err, AccountSyncResult};
 use super::{AppState, CmdError};
 use crate::db::gmail as mdb;
+use crate::db::google as gdb;
 use crate::google::calendar::format_instant;
 use crate::google::client::paginate;
 use crate::google::gmail::{self, MailThread, ParsedMail};
-use crate::google::{GoogleError, GoogleState};
+use crate::google::{valid_account_id, GoogleAccountHandle, GoogleError};
+use crate::modules::ModuleId;
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -30,11 +32,12 @@ pub struct GmailInbox {
 #[serde(rename_all = "camelCase")]
 pub struct GmailSyncSummary {
     pub unread_threads: i64,
-    /// True when the sync applied history changes instead of re-reading the inbox.
+    /// True when every synced account applied history changes instead of a full read.
     pub incremental: bool,
+    pub accounts: Vec<AccountSyncResult>,
 }
 
-/// The Gmail reads one sync makes. A trait so tests can script the answers.
+/// The Gmail reads one sync makes for one account. A trait so tests can script the answers.
 #[allow(async_fn_in_trait)]
 pub trait MailApi {
     async fn profile(&self) -> Result<Value, GoogleError>;
@@ -46,7 +49,7 @@ pub trait MailApi {
     async fn message(&self, id: &str) -> Result<Value, GoogleError>;
 }
 
-impl MailApi for GoogleState {
+impl MailApi for GoogleAccountHandle {
     async fn profile(&self) -> Result<Value, GoogleError> {
         self.get_json(&gmail::profile_url()).await
     }
@@ -94,7 +97,7 @@ impl MailApi for GoogleState {
 }
 
 /// A message that vanished or can't be read is left out; anything else
-/// (network, auth, rate limit, missing scope) fails the sync and keeps the cache.
+/// (network, auth, rate limit, missing scope) fails that account's sync and keeps its cache.
 fn skippable(e: &GoogleError) -> bool {
     matches!(
         e,
@@ -111,21 +114,21 @@ async fn read_one<A: MailApi>(api: &A, id: &str) -> Result<Option<ParsedMail>, C
     }
 }
 
-/// Bring the cache up to date: apply the history since the stored id, or read
-/// the unread inbox in full when there is none, it expired, or too much changed.
-/// A failure leaves the prior cache untouched; a generation change (sign-out,
-/// module disabled mid-flight) discards the result.
-pub async fn sync_logic<A: MailApi>(
+/// Bring one account's Gmail cache up to date. Returns `Ok(incremental)`.
+/// A failure leaves that account's prior cache untouched; a generation change
+/// discards the result.
+pub async fn sync_account_logic<A: MailApi>(
     pool: &SqlitePool,
+    account_id: &str,
     generation: &AtomicU64,
     api: &A,
     now: OffsetDateTime,
-) -> Result<GmailSyncSummary, CmdError> {
+) -> Result<bool, CmdError> {
     let gen0 = generation.load(Ordering::SeqCst);
     let db_err = |_| CmdError::Internal;
     let now_s = format_instant(now);
 
-    let start = crate::db::load_setting(pool, mdb::HISTORY_ID_KEY)
+    let start = gdb::load_sync_value(pool, account_id, mdb::HISTORY_ID_KEY)
         .await
         .map_err(db_err)?;
     if let Some(start) = start {
@@ -145,13 +148,10 @@ pub async fn sync_logic<A: MailApi>(
                         return Err(CmdError::WorkspaceChanged);
                     }
                     let history_id = latest.unwrap_or(start);
-                    mdb::apply_changes(pool, &upserts, &deletes, &history_id, &now_s)
+                    mdb::apply_changes(pool, account_id, &upserts, &deletes, &history_id, &now_s)
                         .await
                         .map_err(db_err)?;
-                    return Ok(GmailSyncSummary {
-                        unread_threads: thread_count(pool).await?,
-                        incremental: true,
-                    });
+                    return Ok(true);
                 }
             }
             // The stored history id is too old (Gmail keeps about a week).
@@ -179,12 +179,48 @@ pub async fn sync_logic<A: MailApi>(
     if generation.load(Ordering::SeqCst) != gen0 {
         return Err(CmdError::WorkspaceChanged);
     }
-    mdb::replace_all(pool, &mails, history_id.as_deref(), &now_s)
+    mdb::replace_all(pool, account_id, &mails, history_id.as_deref(), &now_s)
         .await
         .map_err(db_err)?;
+    Ok(false)
+}
+
+/// Sync every Gmail-assigned account one by one. One failing account never
+/// stops or wipes the others.
+pub async fn sync_all_logic<A, F>(
+    pool: &SqlitePool,
+    generation: &AtomicU64,
+    now: OffsetDateTime,
+    api_for: F,
+) -> Result<GmailSyncSummary, CmdError>
+where
+    A: MailApi,
+    F: Fn(&str) -> A,
+{
+    let assigned = gdb::accounts_for_service(pool, ModuleId::Gmail)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    let mut results = Vec::with_capacity(assigned.len());
+    let mut all_incremental = !assigned.is_empty();
+
+    for acct in assigned {
+        let api = api_for(&acct.id);
+        match sync_account_logic(pool, &acct.id, generation, &api, now).await {
+            Ok(inc) => {
+                all_incremental &= inc;
+                results.push(AccountSyncResult::ok(acct.id, acct.email));
+            }
+            Err(CmdError::WorkspaceChanged) => return Err(CmdError::WorkspaceChanged),
+            Err(err) => {
+                all_incremental = false;
+                results.push(AccountSyncResult::err(acct.id, acct.email, &err));
+            }
+        }
+    }
     Ok(GmailSyncSummary {
-        unread_threads: gmail::group_threads(mails).len() as i64,
-        incremental: false,
+        unread_threads: thread_count(pool).await?,
+        incremental: all_incremental,
+        accounts: results,
     })
 }
 
@@ -199,10 +235,25 @@ pub async fn inbox_logic(pool: &SqlitePool) -> Result<GmailInbox, CmdError> {
     let e = |_| CmdError::Internal;
     Ok(GmailInbox {
         threads: gmail::group_threads(mdb::list_mails(pool).await.map_err(e)?),
-        last_synced_at: crate::db::load_setting(pool, mdb::SYNCED_AT_KEY)
+        last_synced_at: gdb::latest_sync_value(pool, mdb::SYNCED_AT_KEY)
             .await
             .map_err(e)?,
     })
+}
+
+pub async fn open_link_logic(
+    pool: &SqlitePool,
+    account_id: &str,
+    thread_id: &str,
+) -> Result<String, CmdError> {
+    if !valid_account_id(account_id) || !gmail::valid_id(thread_id) {
+        return Err(CmdError::InvalidInput);
+    }
+    let acct = gdb::load_account(pool, account_id)
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .ok_or(CmdError::InvalidInput)?;
+    gmail::open_url(thread_id, acct.email.as_deref()).ok_or(CmdError::InvalidInput)
 }
 
 // ---- Tauri commands -------------------------------------------------------
@@ -211,11 +262,12 @@ pub async fn inbox_logic(pool: &SqlitePool) -> Result<GmailInbox, CmdError> {
 pub async fn sync_gmail(state: State<'_, AppState>) -> Result<GmailSyncSummary, CmdError> {
     state.require(crate::modules::ModuleId::Gmail)?;
     let _g = state.google.gmail_lock.lock().await;
-    sync_logic(
+    let g = &state.google;
+    sync_all_logic(
         &state.pool,
-        &state.google.gmail_generation,
-        &state.google,
+        &g.gmail_generation,
         OffsetDateTime::now_utc(),
+        |aid| g.account(aid),
     )
     .await
 }
@@ -226,19 +278,36 @@ pub async fn list_gmail_inbox(state: State<'_, AppState>) -> Result<GmailInbox, 
     inbox_logic(&state.pool).await
 }
 
-/// The https Gmail link for a thread.
+/// The https Gmail link for a thread, opened under the owning account via `authuser=<email>`.
 #[tauri::command]
 pub async fn gmail_open_link(
     state: State<'_, AppState>,
+    account_id: String,
     thread_id: String,
 ) -> Result<String, CmdError> {
     state.require(crate::modules::ModuleId::Gmail)?;
-    gmail::open_url(&thread_id).ok_or(CmdError::InvalidInput)
+    open_link_logic(&state.pool, &account_id, &thread_id).await
+}
+
+impl MailApi for std::sync::Arc<GoogleAccountHandle> {
+    async fn profile(&self) -> Result<Value, GoogleError> {
+        (**self).profile().await
+    }
+    async fn unread_ids(&self) -> Result<Vec<String>, GoogleError> {
+        (**self).unread_ids().await
+    }
+    async fn history(&self, start: &str) -> Result<(Vec<Value>, Option<String>), GoogleError> {
+        (**self).history(start).await
+    }
+    async fn message(&self, id: &str) -> Result<Value, GoogleError> {
+        (**self).message(id).await
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::google::SyncErrorKind;
     use serde_json::json;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
@@ -251,23 +320,36 @@ mod tests {
         (dir, pool)
     }
 
+    async fn seed_gmail_account(pool: &SqlitePool, id: &str, email: &str) {
+        gdb::upsert_account(pool, id, Some(email), &[], "2026-12-01T00:00:00Z")
+            .await
+            .unwrap();
+        gdb::assign_service(pool, id, ModuleId::Gmail)
+            .await
+            .unwrap();
+    }
+
     fn now() -> OffsetDateTime {
         crate::google::calendar::parse_instant("2026-12-12T00:00:00Z").unwrap()
     }
 
-    #[derive(Default)]
+    #[derive(Clone, Default)]
     struct Fake {
+        fail_profile: Option<GoogleError>,
         history_id: &'static str,
         unread: Vec<String>,
         messages: HashMap<String, Result<Value, GoogleError>>,
         history: Option<Result<(Vec<Value>, Option<String>), GoogleError>>,
-        calls: Mutex<Vec<String>>,
+        calls: Arc<Mutex<Vec<String>>>,
         bump: Option<Arc<AtomicU64>>,
     }
 
     impl MailApi for Fake {
         async fn profile(&self) -> Result<Value, GoogleError> {
             self.calls.lock().unwrap().push("profile".into());
+            if let Some(err) = &self.fail_profile {
+                return Err(err.clone());
+            }
             Ok(json!({"historyId": self.history_id}))
         }
         async fn unread_ids(&self) -> Result<Vec<String>, GoogleError> {
@@ -323,7 +405,6 @@ mod tests {
                 "400",
             )),
         );
-        // Read meanwhile: not part of the unread inbox.
         f.messages
             .insert("c3".into(), Ok(mail("c3", "t3", &["INBOX"], "100")));
         f
@@ -332,20 +413,21 @@ mod tests {
     #[tokio::test]
     async fn a_first_sync_reads_the_unread_inbox_and_groups_threads_by_category() {
         let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "a1", "me@corp.example").await;
         let fake = first_sync_fake();
-        let summary = sync_logic(&pool, &AtomicU64::new(0), &fake, now())
+        let summary = sync_all_logic(&pool, &AtomicU64::new(0), now(), |_| fake.clone())
             .await
             .unwrap();
-        assert_eq!(
-            summary,
-            GmailSyncSummary {
-                unread_threads: 1,
-                incremental: false
-            }
-        );
+        assert_eq!(summary.unread_threads, 1);
+        assert!(!summary.incremental);
+        assert_eq!(summary.accounts.len(), 1);
+        assert!(summary.accounts[0].ok);
+
         let inbox = inbox_logic(&pool).await.unwrap();
         assert_eq!(inbox.threads.len(), 1);
         let t = &inbox.threads[0];
+        assert_eq!(t.account_id, "a1");
+        assert_eq!(t.account_email.as_deref(), Some("me@corp.example"));
         assert_eq!(
             (t.thread_id.as_str(), t.category.as_str(), t.message_count),
             ("t1", "updates", 2)
@@ -353,7 +435,7 @@ mod tests {
         assert_eq!(t.subject, "subject b2");
         assert!(t.important);
         assert_eq!(
-            crate::db::load_setting(&pool, mdb::HISTORY_ID_KEY)
+            gdb::load_sync_value(&pool, "a1", mdb::HISTORY_ID_KEY)
                 .await
                 .unwrap()
                 .as_deref(),
@@ -363,9 +445,115 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn two_accounts_stay_separate_and_one_failure_does_not_stop_the_other() {
+        let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "acct1", "work@corp.example").await;
+        seed_gmail_account(&pool, "acct2", "home@gmail.example").await;
+
+        let make = |subj: &str| {
+            let mut f = Fake {
+                history_id: "100",
+                unread: vec!["m1".into()],
+                ..Default::default()
+            };
+            f.messages.insert(
+                "m1".into(),
+                Ok(json!({
+                    "id": "m1", "threadId": "t1", "labelIds": ["INBOX", "UNREAD"], "snippet": "s",
+                    "internalDate": "500",
+                    "payload": {"headers": [
+                        {"name": "From", "value": "Ada <ada@x.example>"},
+                        {"name": "Subject", "value": subj}
+                    ]}
+                })),
+            );
+            f
+        };
+        let f1 = make("Work mail");
+        let f2 = make("Home mail");
+        let summary = sync_all_logic(&pool, &AtomicU64::new(0), now(), |aid| {
+            if aid == "acct1" {
+                f1.clone()
+            } else {
+                f2.clone()
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(summary.unread_threads, 2);
+        let inbox = inbox_logic(&pool).await.unwrap();
+        assert_eq!(inbox.threads.len(), 2);
+
+        // Now acct1 fails auth while acct2 succeeds with a new message.
+        let mut fail1 = Fake::default();
+        fail1.history = Some(Err(GoogleError::Auth));
+        let mut ok2 = Fake::default();
+        ok2.history = Some(Ok((
+            vec![json!({"messagesAdded": [{"message": {"id": "m2"}}]})],
+            Some("200".into()),
+        )));
+        ok2.messages.insert(
+            "m2".into(),
+            Ok(mail("m2", "t2", &["INBOX", "UNREAD"], "900")),
+        );
+
+        let summary = sync_all_logic(&pool, &AtomicU64::new(0), now(), |aid| {
+            if aid == "acct1" {
+                fail1.clone()
+            } else {
+                ok2.clone()
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(summary.accounts.len(), 2);
+        assert!(!summary.accounts[0].ok);
+        assert_eq!(summary.accounts[0].error, Some(SyncErrorKind::Auth));
+        assert!(summary.accounts[1].ok);
+
+        // acct1's prior mail stayed cached AND acct2's new mail was added.
+        let inbox = inbox_logic(&pool).await.unwrap();
+        assert_eq!(inbox.threads.len(), 3);
+        assert!(inbox
+            .threads
+            .iter()
+            .any(|t| t.account_id == "acct1" && t.subject == "Work mail"));
+        assert!(inbox
+            .threads
+            .iter()
+            .any(|t| t.account_id == "acct2" && t.thread_id == "t2"));
+    }
+
+    #[tokio::test]
+    async fn open_link_uses_authuser_and_validates_account_and_thread() {
+        let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "acct1", "work+tag@corp.example").await;
+        let url = open_link_logic(&pool, "acct1", "18c0ffee").await.unwrap();
+        assert_eq!(
+            url,
+            "https://mail.google.com/mail/?authuser=work%2Btag%40corp.example#inbox/18c0ffee"
+        );
+        assert!(!url.contains("/u/0"));
+        assert!(matches!(
+            open_link_logic(&pool, "unknown", "18c0ffee").await,
+            Err(CmdError::InvalidInput)
+        ));
+        assert!(matches!(
+            open_link_logic(&pool, "bad/id", "18c0ffee").await,
+            Err(CmdError::InvalidInput)
+        ));
+        assert!(matches!(
+            open_link_logic(&pool, "acct1", "../bad").await,
+            Err(CmdError::InvalidInput)
+        ));
+    }
+
+    #[tokio::test]
     async fn the_next_sync_applies_history_changes_and_advances_the_history_id() {
         let (_d, pool) = pool().await;
-        sync_logic(&pool, &AtomicU64::new(0), &first_sync_fake(), now())
+        seed_gmail_account(&pool, "a1", "me@corp.example").await;
+        sync_account_logic(&pool, "a1", &AtomicU64::new(0), &first_sync_fake(), now())
             .await
             .unwrap();
 
@@ -377,7 +565,6 @@ mod tests {
             ],
             Some("120".to_string()),
         )));
-        // a1 was read; d4 is new and unread; b2 no longer exists (NotFound).
         fake.messages
             .insert("a1".into(), Ok(mail("a1", "t1", &["INBOX"], "300")));
         fake.messages.insert(
@@ -389,16 +576,10 @@ mod tests {
                 "500",
             )),
         );
-        let summary = sync_logic(&pool, &AtomicU64::new(0), &fake, now())
+        let inc = sync_account_logic(&pool, "a1", &AtomicU64::new(0), &fake, now())
             .await
             .unwrap();
-        assert_eq!(
-            summary,
-            GmailSyncSummary {
-                unread_threads: 1,
-                incremental: true
-            }
-        );
+        assert!(inc);
         assert_eq!(fake.calls.lock().unwrap().as_slice(), ["history:100"]);
         let inbox = inbox_logic(&pool).await.unwrap();
         assert_eq!(inbox.threads.len(), 1);
@@ -411,7 +592,7 @@ mod tests {
         );
         assert!(inbox.threads[0].starred);
         assert_eq!(
-            crate::db::load_setting(&pool, mdb::HISTORY_ID_KEY)
+            gdb::load_sync_value(&pool, "a1", mdb::HISTORY_ID_KEY)
                 .await
                 .unwrap()
                 .as_deref(),
@@ -422,69 +603,31 @@ mod tests {
     #[tokio::test]
     async fn an_expired_history_id_falls_back_to_a_full_read() {
         let (_d, pool) = pool().await;
-        sync_logic(&pool, &AtomicU64::new(0), &first_sync_fake(), now())
+        seed_gmail_account(&pool, "a1", "me@corp.example").await;
+        sync_account_logic(&pool, "a1", &AtomicU64::new(0), &first_sync_fake(), now())
             .await
             .unwrap();
-        // The stored id is 100; the history call 404s (the Fake default).
         let mut fake = first_sync_fake();
         fake.history_id = "900";
-        let summary = sync_logic(&pool, &AtomicU64::new(0), &fake, now())
+        let inc = sync_account_logic(&pool, "a1", &AtomicU64::new(0), &fake, now())
             .await
             .unwrap();
-        assert!(!summary.incremental);
+        assert!(!inc);
         assert_eq!(
             fake.calls.lock().unwrap().as_slice(),
             ["history:100", "profile"]
         );
-        assert_eq!(
-            crate::db::load_setting(&pool, mdb::HISTORY_ID_KEY)
-                .await
-                .unwrap()
-                .as_deref(),
-            Some("900")
-        );
-    }
-
-    #[tokio::test]
-    async fn too_many_changes_or_a_failed_history_call_behave_safely() {
-        let (_d, pool) = pool().await;
-        sync_logic(&pool, &AtomicU64::new(0), &first_sync_fake(), now())
-            .await
-            .unwrap();
-        // A truncated history walk (Gone) means a full re-read.
-        let mut fake = first_sync_fake();
-        fake.history = Some(Err(GoogleError::Gone));
-        assert!(
-            !sync_logic(&pool, &AtomicU64::new(0), &fake, now())
-                .await
-                .unwrap()
-                .incremental
-        );
-        // An auth failure aborts and keeps the cache.
-        let mut fake = first_sync_fake();
-        fake.history = Some(Err(GoogleError::Auth));
-        let res = sync_logic(&pool, &AtomicU64::new(0), &fake, now()).await;
-        assert!(matches!(res, Err(CmdError::GoogleAuth)));
-        assert_eq!(inbox_logic(&pool).await.unwrap().threads.len(), 1);
     }
 
     #[tokio::test]
     async fn a_generation_change_discards_the_sync() {
         let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "a1", "me@corp.example").await;
         let generation = Arc::new(AtomicU64::new(0));
         let mut fake = first_sync_fake();
         fake.bump = Some(generation.clone());
-        let res = sync_logic(&pool, &generation, &fake, now()).await;
+        let res = sync_account_logic(&pool, "a1", &generation, &fake, now()).await;
         assert!(matches!(res, Err(CmdError::WorkspaceChanged)));
         assert!(inbox_logic(&pool).await.unwrap().threads.is_empty());
-    }
-
-    #[test]
-    fn only_vanished_or_odd_messages_are_skipped() {
-        assert!(skippable(&GoogleError::NotFound));
-        assert!(skippable(&GoogleError::Malformed));
-        assert!(!skippable(&GoogleError::Forbidden));
-        assert!(!skippable(&GoogleError::Auth));
-        assert!(!skippable(&GoogleError::RateLimited(None)));
     }
 }

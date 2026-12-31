@@ -199,10 +199,20 @@ pub fn history_changed_ids(records: &[Value]) -> Vec<String> {
     ids
 }
 
+/// One cached unread message with the Google account that owns it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccountMail {
+    pub account_id: String,
+    pub account_email: Option<String>,
+    pub mail: ParsedMail,
+}
+
 /// One unread inbox thread, as the Inbox shows it (`GmailThread` in TS).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MailThread {
+    pub account_id: String,
+    pub account_email: Option<String>,
     pub thread_id: String,
     pub from_name: Option<String>,
     pub from_addr: Option<String>,
@@ -215,19 +225,31 @@ pub struct MailThread {
     pub message_count: i64,
 }
 
-/// Group unread messages into threads, newest thread first. A thread shows its
-/// newest message and is important or starred when any of its messages is.
-pub fn group_threads(mut mails: Vec<ParsedMail>) -> Vec<MailThread> {
-    mails.sort_by(|a, b| b.date_ms.cmp(&a.date_ms).then_with(|| a.id.cmp(&b.id)));
+/// Group unread messages into threads per account, newest thread first.
+/// Messages from different accounts never merge even if they share a thread id.
+pub fn group_threads(mut mails: Vec<AccountMail>) -> Vec<MailThread> {
+    mails.sort_by(|a, b| {
+        b.mail
+            .date_ms
+            .cmp(&a.mail.date_ms)
+            .then_with(|| a.account_id.cmp(&b.account_id))
+            .then_with(|| a.mail.id.cmp(&b.mail.id))
+    });
     let mut out: Vec<MailThread> = Vec::new();
-    for m in mails {
-        match out.iter_mut().find(|t| t.thread_id == m.thread_id) {
+    for entry in mails {
+        let m = entry.mail;
+        match out
+            .iter_mut()
+            .find(|t| t.account_id == entry.account_id && t.thread_id == m.thread_id)
+        {
             Some(t) => {
                 t.message_count += 1;
                 t.important |= m.important;
                 t.starred |= m.starred;
             }
             None => out.push(MailThread {
+                account_id: entry.account_id,
+                account_email: entry.account_email,
                 thread_id: m.thread_id,
                 from_name: m.from_name,
                 from_addr: m.from_addr,
@@ -298,9 +320,13 @@ pub fn history_url(start_history_id: &str, page_token: Option<&str>) -> String {
     url.into()
 }
 
-/// "Open in Gmail".
-pub fn open_url(thread_id: &str) -> Option<String> {
-    valid_id(thread_id).then(|| format!("https://mail.google.com/mail/u/0/#inbox/{thread_id}"))
+/// "Open in Gmail", targeting the owning account via `authuser=<email>` (never `/u/0`).
+pub fn open_url(thread_id: &str, email: Option<&str>) -> Option<String> {
+    if !valid_id(thread_id) {
+        return None;
+    }
+    let base = format!("https://mail.google.com/mail/#inbox/{thread_id}");
+    Some(super::with_authuser(&base, email))
 }
 
 #[cfg(test)]
@@ -378,39 +404,44 @@ mod tests {
         );
     }
 
-    fn mail(id: &str, thread: &str, date: i64, important: bool) -> ParsedMail {
-        ParsedMail {
-            id: id.into(),
-            thread_id: thread.into(),
-            from_name: Some(id.into()),
-            from_addr: None,
-            subject: format!("subject {id}"),
-            snippet: String::new(),
-            date_ms: date,
-            category: "primary".into(),
-            important,
-            starred: false,
-            unread_inbox: true,
+    fn mail(acct: &str, id: &str, thread: &str, date: i64, important: bool) -> AccountMail {
+        AccountMail {
+            account_id: acct.into(),
+            account_email: Some(format!("{acct}@x.example")),
+            mail: ParsedMail {
+                id: id.into(),
+                thread_id: thread.into(),
+                from_name: Some(id.into()),
+                from_addr: None,
+                subject: format!("subject {id}"),
+                snippet: String::new(),
+                date_ms: date,
+                category: "primary".into(),
+                important,
+                starred: false,
+                unread_inbox: true,
+            },
         }
     }
 
     #[test]
-    fn threads_group_by_newest_message_and_merge_flags() {
+    fn threads_group_by_account_and_newest_message_and_merge_flags() {
         let threads = group_threads(vec![
-            mail("old", "t1", 100, true),
-            mail("other", "t2", 150, false),
-            mail("new", "t1", 200, false),
+            mail("a1", "old", "t1", 100, true),
+            mail("a2", "other", "t1", 150, false),
+            mail("a1", "new", "t1", 200, false),
         ]);
         assert_eq!(
             threads
                 .iter()
-                .map(|t| t.thread_id.as_str())
+                .map(|t| (t.account_id.as_str(), t.thread_id.as_str()))
                 .collect::<Vec<_>>(),
-            ["t1", "t2"]
+            [("a1", "t1"), ("a2", "t1")]
         );
         assert_eq!(threads[0].subject, "subject new");
         assert_eq!(threads[0].message_count, 2);
         assert!(threads[0].important);
+        assert_eq!(threads[1].message_count, 1);
         assert!(!threads[1].important);
     }
 
@@ -443,9 +474,13 @@ mod tests {
         let h = history_url("123", Some("p"));
         assert!(h.contains("startHistoryId=123") && h.contains("historyTypes=labelAdded"));
         assert_eq!(
-            open_url("18c0ffee").as_deref(),
-            Some("https://mail.google.com/mail/u/0/#inbox/18c0ffee")
+            open_url("18c0ffee", Some("me@corp.example")).as_deref(),
+            Some("https://mail.google.com/mail/?authuser=me%40corp.example#inbox/18c0ffee")
         );
-        assert_eq!(open_url("a/b"), None);
+        assert_eq!(
+            open_url("18c0ffee", None).as_deref(),
+            Some("https://mail.google.com/mail/#inbox/18c0ffee")
+        );
+        assert_eq!(open_url("a/b", Some("me@corp.example")), None);
     }
 }

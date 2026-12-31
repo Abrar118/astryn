@@ -17,6 +17,18 @@ const useClickupStatus = () => useQuery({ queryKey: ["clickup-status"], queryFn:
 
 type StatusHook = () => { data?: { state: ConnectionState } | null };
 
+function useGoogleConnectionStatus(): { data?: { state: ConnectionState } } {
+  const { data } = useGoogleStatus();
+  if (!data) return { data: undefined };
+  const state: ConnectionState =
+    data.accounts.length === 0
+      ? "not_configured"
+      : data.accounts.some((a) => a.state !== "connected" || a.reconnect.length > 0)
+        ? "unverified"
+        : "connected";
+  return { data: { state } };
+}
+
 /** Connection sections carry their provider's lamp in the rail. */
 const STATUS_HOOKS: Partial<Record<SettingsSection, StatusHook>> = {
   linear: useConnectionStatus,
@@ -26,7 +38,7 @@ const STATUS_HOOKS: Partial<Record<SettingsSection, StatusHook>> = {
   gitlab: useGitlabStatus,
   slack: useSlackStatus,
   teams: useTeamsStatus,
-  google: useGoogleStatus,
+  google: useGoogleConnectionStatus,
   clickup: useClickupStatus,
 };
 

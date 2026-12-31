@@ -182,7 +182,7 @@ function meetingItems(events: GoogleEvent[], now: Date): AttentionItem[] {
   return events
     .filter((e) => !e.allDay && new Date(e.startAt).getTime() - at <= MEETING_SHOWN_MS && new Date(e.endAt).getTime() > at)
     .map((e) => ({
-      key: `meeting:${e.id}:${e.startAt}`,
+      key: `meeting:${e.accountId}:${e.calendarId}:${e.id}:${e.startAt}`,
       source: "meeting" as const,
       target: "calendar" as const,
       entityId: e.id,

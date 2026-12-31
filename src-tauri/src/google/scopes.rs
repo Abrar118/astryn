@@ -1,10 +1,9 @@
-//! Which OAuth scopes each Google module needs, and the reconnect rule.
+//! Which OAuth scopes each Google module needs, which modules accept a single
+//! account vs many, and the per-account reconnect rule.
 //!
-//! This table is the one place a new Google module declares its scopes: add
-//! one `(ModuleId, &[scope, ...])` line to `MODULE_SCOPES` (plus its
-//! `ModuleId`/manifest entry). The union over the enabled modules is what
-//! sign-in requests; a module whose scopes the stored grant lacks shows
-//! "Reconnect to grant ...".
+//! This table is the one place a Google module declares its scopes: add one
+//! `(ModuleId, &[scope, ...])` line to `MODULE_SCOPES` (plus its `ModuleId`/
+//! manifest entry).
 
 use std::collections::BTreeSet;
 
@@ -41,6 +40,44 @@ const MODULE_SCOPES: &[(ModuleId, &[&str])] = &[
     (ModuleId::Gmail, &[GMAIL_READONLY]),
 ];
 
+/// Every Google module id, in table order.
+pub fn all_google_modules() -> Vec<ModuleId> {
+    MODULE_SCOPES.iter().map(|(m, _)| *m).collect()
+}
+
+pub fn is_google_module(id: ModuleId) -> bool {
+    MODULE_SCOPES.iter().any(|(m, _)| *m == id)
+}
+
+/// Chat and Tasks accept exactly one Google account; Gmail, Calendar and Drive
+/// accept any number.
+pub fn is_single_account(id: ModuleId) -> bool {
+    matches!(id, ModuleId::GoogleChat | ModuleId::GoogleTasks)
+}
+
+/// Canonical DB string for a Google module (`"gmail"`, `"google-calendar"`, ...).
+pub fn module_key(id: ModuleId) -> Option<&'static str> {
+    match id {
+        ModuleId::Gmail => Some("gmail"),
+        ModuleId::GoogleCalendar => Some("google-calendar"),
+        ModuleId::GoogleDrive => Some("google-drive"),
+        ModuleId::GoogleChat => Some("google-chat"),
+        ModuleId::GoogleTasks => Some("google-tasks"),
+        _ => None,
+    }
+}
+
+pub fn parse_module_key(s: &str) -> Option<ModuleId> {
+    match s {
+        "gmail" => Some(ModuleId::Gmail),
+        "google-calendar" => Some(ModuleId::GoogleCalendar),
+        "google-drive" => Some(ModuleId::GoogleDrive),
+        "google-chat" => Some(ModuleId::GoogleChat),
+        "google-tasks" => Some(ModuleId::GoogleTasks),
+        _ => None,
+    }
+}
+
 pub fn module_scopes(id: ModuleId) -> &'static [&'static str] {
     MODULE_SCOPES
         .iter()
@@ -58,10 +95,11 @@ pub fn enabled_google_modules(enabled: &BTreeSet<ModuleId>) -> Vec<ModuleId> {
         .collect()
 }
 
-/// The identity scopes plus every enabled Google module's scopes, deduplicated.
-pub fn required_scopes(enabled: &BTreeSet<ModuleId>) -> Vec<String> {
+/// The identity scopes plus the scopes of `services` only, deduplicated in
+/// canonical table order.
+pub fn scopes_for_modules(services: &BTreeSet<ModuleId>) -> Vec<String> {
     let mut out: Vec<String> = IDENTITY_SCOPES.iter().map(|s| s.to_string()).collect();
-    for m in enabled_google_modules(enabled) {
+    for m in enabled_google_modules(services) {
         for s in module_scopes(m) {
             if !out.iter().any(|o| o == s) {
                 out.push(s.to_string());
@@ -71,10 +109,15 @@ pub fn required_scopes(enabled: &BTreeSet<ModuleId>) -> Vec<String> {
     out
 }
 
-/// Enabled Google modules whose scopes the stored grant does not fully cover.
-pub fn needs_reconnect(granted: &[String], enabled: &BTreeSet<ModuleId>) -> Vec<ModuleId> {
+/// Assigned AND enabled Google modules whose scopes `granted` does not fully cover.
+pub fn needs_reconnect_for(
+    granted: &[String],
+    assigned: &[ModuleId],
+    enabled: &BTreeSet<ModuleId>,
+) -> Vec<ModuleId> {
     enabled_google_modules(enabled)
         .into_iter()
+        .filter(|m| assigned.contains(m))
         .filter(|m| {
             module_scopes(*m)
                 .iter()
@@ -92,27 +135,37 @@ mod tests {
     }
 
     #[test]
-    fn scope_union_is_identity_plus_enabled_google_modules() {
-        assert_eq!(required_scopes(&set(&[])), vec!["openid", "email"]);
-        let on = set(&[ModuleId::GoogleCalendar, ModuleId::Linear]);
+    fn scope_union_matches_only_chosen_services_plus_identity() {
+        assert_eq!(scopes_for_modules(&set(&[])), vec!["openid", "email"]);
+        let chosen = set(&[ModuleId::Gmail, ModuleId::GoogleDrive, ModuleId::Linear]);
         assert_eq!(
-            required_scopes(&on),
-            vec!["openid", "email", CALENDAR_READONLY]
+            scopes_for_modules(&chosen),
+            vec!["openid", "email", DRIVE_READONLY, GMAIL_READONLY]
         );
+        // Calendar, Chat, Tasks scopes are NOT requested when not chosen.
+        let scopes = scopes_for_modules(&set(&[ModuleId::Gmail]));
+        assert_eq!(scopes, vec!["openid", "email", GMAIL_READONLY]);
     }
 
     #[test]
-    fn missing_scope_asks_for_reconnect() {
-        let on = set(&[ModuleId::GoogleCalendar]);
+    fn reconnect_checks_only_assigned_and_enabled_services() {
+        let on = set(&[ModuleId::GoogleCalendar, ModuleId::Gmail]);
         let identity_only = vec!["openid".to_string()];
+        // Assigned only to Calendar -> Gmail never asks for reconnect on this account.
         assert_eq!(
-            needs_reconnect(&identity_only, &on),
+            needs_reconnect_for(&identity_only, &[ModuleId::GoogleCalendar], &on),
             vec![ModuleId::GoogleCalendar]
         );
-        let full = vec!["openid".to_string(), CALENDAR_READONLY.to_string()];
-        assert!(needs_reconnect(&full, &on).is_empty());
-        // A module that is off never asks.
-        assert!(needs_reconnect(&identity_only, &set(&[ModuleId::Slack])).is_empty());
+        let cal = vec!["openid".to_string(), CALENDAR_READONLY.to_string()];
+        assert!(needs_reconnect_for(&cal, &[ModuleId::GoogleCalendar], &on).is_empty());
+        // Assigned to Calendar & Gmail, but Gmail is disabled -> no reconnect.
+        let cal_only_on = set(&[ModuleId::GoogleCalendar]);
+        assert!(needs_reconnect_for(
+            &cal,
+            &[ModuleId::GoogleCalendar, ModuleId::Gmail],
+            &cal_only_on
+        )
+        .is_empty());
     }
 
     #[test]
@@ -120,12 +173,14 @@ mod tests {
         assert_eq!(module_scopes(ModuleId::GoogleTasks), [TASKS]);
         let on = set(&[ModuleId::GoogleTasks]);
         assert_eq!(
-            needs_reconnect(&["openid".to_string()], &on),
+            needs_reconnect_for(&["openid".to_string()], &[ModuleId::GoogleTasks], &on),
             vec![ModuleId::GoogleTasks]
         );
-        // A grant of calendar alone does not cover tasks.
         let cal = vec![CALENDAR_READONLY.to_string()];
-        assert_eq!(needs_reconnect(&cal, &on), vec![ModuleId::GoogleTasks]);
+        assert_eq!(
+            needs_reconnect_for(&cal, &[ModuleId::GoogleTasks], &on),
+            vec![ModuleId::GoogleTasks]
+        );
     }
 
     #[test]
@@ -137,9 +192,17 @@ mod tests {
     }
 
     #[test]
-    fn only_table_modules_have_scopes() {
-        assert_eq!(module_scopes(ModuleId::GoogleCalendar), [CALENDAR_READONLY]);
-        assert_eq!(module_scopes(ModuleId::GoogleDrive), [DRIVE_READONLY]);
-        assert!(module_scopes(ModuleId::Teams).is_empty());
+    fn single_account_and_module_keys_match_manifest() {
+        assert!(is_single_account(ModuleId::GoogleChat));
+        assert!(is_single_account(ModuleId::GoogleTasks));
+        assert!(!is_single_account(ModuleId::Gmail));
+        assert!(!is_single_account(ModuleId::GoogleCalendar));
+        assert!(!is_single_account(ModuleId::GoogleDrive));
+        for m in all_google_modules() {
+            let k = module_key(m).unwrap();
+            assert_eq!(parse_module_key(k), Some(m));
+        }
+        assert_eq!(module_key(ModuleId::Teams), None);
+        assert_eq!(parse_module_key("teams"), None);
     }
 }

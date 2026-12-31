@@ -296,7 +296,7 @@ export function WeekBoard({ columns, today, hintId, parentOf, onOpen, onMenu, on
           const dayEvents = column.date ? eventsOnDay(events, column.date) : [];
           return (
           <Column key={column.key} column={column} today={today} eventCount={dayEvents.length}>
-            {onOpenEvent && dayEvents.map((e) => <EventCard key={e.calendarId + e.id} event={e} onOpen={onOpenEvent} />)}
+            {onOpenEvent && dayEvents.map((e) => <EventCard key={`${e.accountId}:${e.calendarId}:${e.id}`} event={e} onOpen={onOpenEvent} />)}
             {column.cards.map((task) => (
               <Card
                 key={task.id}

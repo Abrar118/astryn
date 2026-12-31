@@ -1,6 +1,6 @@
 import { useWorkspace } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
-import { useGoogleChatCatchup, useGoogleChatSync, useGoogleReady, useGoogleStatus } from "@/lib/googleQueries";
+import { useGoogleChatCatchup, useGoogleChatSync, useGoogleReady } from "@/lib/googleQueries";
 import { CatchupBoard } from "@/features/chat/CatchupBoard";
 import { googleChatProvider } from "./googleChatProvider";
 
@@ -10,10 +10,10 @@ import { googleChatProvider } from "./googleChatProvider";
  */
 export function GoogleChatPage() {
   const { setActiveView } = useWorkspace();
-  const { data: status } = useGoogleStatus();
-  const { ready, needsReconnect, loaded } = useGoogleReady("google-chat");
+  const { ready, needsReconnect, loaded, accounts } = useGoogleReady("google-chat");
   const { data: catchup } = useGoogleChatCatchup();
   const sync = useGoogleChatSync(ready);
+  const account = accounts[0];
 
   return (
     <CatchupBoard
@@ -28,8 +28,8 @@ export function GoogleChatPage() {
         requestSettingsSection("google");
         setActiveView("settings");
       }}
-      state={needsReconnect ? "unverified" : status?.state}
-      subtitle={status?.email}
+      state={needsReconnect ? "unverified" : account?.state}
+      subtitle={account?.email}
       catchup={catchup}
       sync={sync}
       sections={["mentions", "dms", "threads", "channels"]}

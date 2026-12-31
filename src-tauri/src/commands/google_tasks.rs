@@ -14,11 +14,13 @@ use time::{Duration, OffsetDateTime};
 
 use super::google::map_google_err;
 use super::{AppState, CmdError};
+use crate::db::google as google_db;
 use crate::db::google_tasks::{self as gdb, Filters, NeutralStatus, TaskRow};
 use crate::google::calendar;
 use crate::google::client::{paginate, Paged};
 use crate::google::tasks::{self, ParsedList, ParsedTask, TaskChange, TaskPatch};
-use crate::google::{GoogleError, GoogleState};
+use crate::google::{GoogleAccountHandle, GoogleError};
+use crate::modules::ModuleId;
 
 /// Pages read per request (100 per page).
 const MAX_LIST_PAGES: usize = 10;
@@ -65,6 +67,7 @@ fn updated_min(state: &gdb::ListSync, now: OffsetDateTime) -> Option<String> {
 /// module disabled) discards the result.
 pub async fn sync_tasks_logic<LL, LLF, FT, FTF>(
     pool: &SqlitePool,
+    account_id: &str,
     generation: &AtomicU64,
     now: OffsetDateTime,
     list_lists: LL,
@@ -124,7 +127,7 @@ where
         .await
         .map_err(internal)?;
     }
-    crate::db::save_setting(pool, gdb::SYNCED_AT_KEY, &stamp)
+    google_db::save_sync_value(pool, account_id, gdb::SYNCED_AT_KEY, &stamp)
         .await
         .map_err(internal)?;
     Ok(TasksSyncSummary {
@@ -133,22 +136,32 @@ where
     })
 }
 
-async fn live_lists(g: &GoogleState) -> Result<Vec<ParsedList>, GoogleError> {
+async fn tasks_account_id(pool: &SqlitePool) -> Result<String, CmdError> {
+    google_db::accounts_for_service(pool, ModuleId::GoogleTasks)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .next()
+        .map(|a| a.id)
+        .ok_or(CmdError::GoogleNotConfigured)
+}
+
+async fn live_lists(handle: &GoogleAccountHandle) -> Result<Vec<ParsedList>, GoogleError> {
     let paged = paginate("items", MAX_LIST_PAGES, |t| async move {
-        g.get_json(&tasks::lists_url(t.as_deref())).await
+        handle.get_json(&tasks::lists_url(t.as_deref())).await
     })
     .await?;
     Ok(tasks::parse_lists(&paged.items))
 }
 
 async fn live_tasks(
-    g: &GoogleState,
+    handle: &GoogleAccountHandle,
     list_id: String,
     updated_min: Option<String>,
 ) -> Result<Paged, GoogleError> {
     paginate("items", MAX_TASK_PAGES, |t| {
         let url = tasks::tasks_url(&list_id, updated_min.as_deref(), t.as_deref());
-        async move { g.get_json(&url).await }
+        async move { handle.get_json(&url).await }
     })
     .await
 }
@@ -395,13 +408,16 @@ pub struct CalendarArgs {
 pub async fn sync_google_tasks(state: State<'_, AppState>) -> Result<TasksSyncSummary, CmdError> {
     state.require(crate::modules::ModuleId::GoogleTasks)?;
     let _g = state.google.tasks_lock.lock().await;
-    let g = &state.google;
+    let aid = tasks_account_id(&state.pool).await?;
+    let handle = state.google.account(&aid);
+    let h = handle.as_ref();
     sync_tasks_logic(
         &state.pool,
-        &g.tasks_generation,
+        &aid,
+        &state.google.tasks_generation,
         OffsetDateTime::now_utc(),
-        || live_lists(g),
-        |list, min| live_tasks(g, list, min),
+        || live_lists(h),
+        |list, min| live_tasks(h, list, min),
     )
     .await
 }
@@ -475,13 +491,17 @@ pub async fn create_google_task(
 ) -> Result<TaskRow, CmdError> {
     state.require(crate::modules::ModuleId::GoogleTasks)?;
     let _g = state.google.tasks_lock.lock().await;
-    let g = &state.google;
+    let aid = tasks_account_id(&state.pool).await?;
+    let handle = state.google.account(&aid);
     create_task_logic(
         &state.pool,
-        &g.tasks_generation,
+        &state.google.tasks_generation,
         OffsetDateTime::now_utc(),
         input,
-        |m, url, body| async move { g.send_json(m, &url, body.as_ref()).await },
+        |m, url, body| {
+            let h = handle.clone();
+            async move { h.send_json(m, &url, body.as_ref()).await }
+        },
     )
     .await
 }
@@ -494,14 +514,18 @@ pub async fn update_google_task(
 ) -> Result<TaskRow, CmdError> {
     state.require(crate::modules::ModuleId::GoogleTasks)?;
     let _g = state.google.tasks_lock.lock().await;
-    let g = &state.google;
+    let aid = tasks_account_id(&state.pool).await?;
+    let handle = state.google.account(&aid);
     update_task_logic(
         &state.pool,
-        &g.tasks_generation,
+        &state.google.tasks_generation,
         OffsetDateTime::now_utc(),
         &id,
         patch,
-        |m, url, body| async move { g.send_json(m, &url, body.as_ref()).await },
+        |m, url, body| {
+            let h = handle.clone();
+            async move { h.send_json(m, &url, body.as_ref()).await }
+        },
     )
     .await
 }
@@ -510,12 +534,16 @@ pub async fn update_google_task(
 pub async fn delete_google_task(state: State<'_, AppState>, id: String) -> Result<(), CmdError> {
     state.require(crate::modules::ModuleId::GoogleTasks)?;
     let _g = state.google.tasks_lock.lock().await;
-    let g = &state.google;
+    let aid = tasks_account_id(&state.pool).await?;
+    let handle = state.google.account(&aid);
     delete_task_logic(
         &state.pool,
-        &g.tasks_generation,
+        &state.google.tasks_generation,
         &id,
-        |m, url, body| async move { g.send_json(m, &url, body.as_ref()).await },
+        |m, url, body| {
+            let h = handle.clone();
+            async move { h.send_json(m, &url, body.as_ref()).await }
+        },
     )
     .await
 }
@@ -560,6 +588,9 @@ mod tests {
     #[tokio::test]
     async fn first_sync_reads_in_full_then_incrementally_with_updated_min() {
         let (_d, pool) = pool().await;
+        google_db::upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
         let gen = AtomicU64::new(0);
         let seen: Mutex<Vec<Option<String>>> = Mutex::new(Vec::new());
         let run = |now: &str, items: Vec<Value>| {
@@ -571,6 +602,7 @@ mod tests {
             async move {
                 sync_tasks_logic(
                     pool,
+                    "a1",
                     gen,
                     now,
                     || async { Ok(lists()) },
@@ -605,11 +637,15 @@ mod tests {
     #[tokio::test]
     async fn a_week_old_full_read_forces_a_full_read_again() {
         let (_d, pool) = pool().await;
+        google_db::upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
         let gen = AtomicU64::new(0);
         let mins: Mutex<Vec<Option<String>>> = Mutex::new(Vec::new());
         for now in ["2026-12-01T00:00:00Z", "2026-12-09T00:00:00Z"] {
             sync_tasks_logic(
                 &pool,
+                "a1",
                 &gen,
                 at(now),
                 || async { Ok(lists()) },
@@ -627,9 +663,13 @@ mod tests {
     #[tokio::test]
     async fn a_generation_change_discards_the_read_and_writes_nothing() {
         let (_d, pool) = pool().await;
+        google_db::upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
         let gen = AtomicU64::new(0);
         let r = sync_tasks_logic(
             &pool,
+            "a1",
             &gen,
             at("2026-12-10T10:00:00Z"),
             || async { Ok(lists()) },
@@ -650,9 +690,13 @@ mod tests {
     #[tokio::test]
     async fn auth_failures_abort_but_an_unreadable_list_is_skipped() {
         let (_d, pool) = pool().await;
+        google_db::upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
         let gen = AtomicU64::new(0);
         let r = sync_tasks_logic(
             &pool,
+            "a1",
             &gen,
             at("2026-12-10T10:00:00Z"),
             || async { Ok(lists()) },
@@ -662,6 +706,7 @@ mod tests {
         assert!(matches!(r, Err(CmdError::GoogleAuth)));
         let r = sync_tasks_logic(
             &pool,
+            "a1",
             &gen,
             at("2026-12-10T10:00:00Z"),
             || async { Ok(lists()) },

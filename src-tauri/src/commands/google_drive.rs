@@ -12,10 +12,12 @@ use super::docs::DocsSyncResult;
 use super::google::map_google_err;
 use super::{AppState, CmdError};
 use crate::db::docs::{self as ddb, DocFile};
+use crate::db::google as google_db;
 use crate::db::google_drive as gdrive_db;
 use crate::google::client::paginate;
 use crate::google::drive::{self, DriveItem, ItemKind, PickFolder, Root};
-use crate::google::{GoogleError, GoogleState};
+use crate::google::{valid_account_id, GoogleError, GoogleState};
+use crate::modules::ModuleId;
 
 /// `files.list`/`drives.list` pages read for the picker (100 entries each).
 const MAX_PICK_PAGES: usize = 3;
@@ -81,10 +83,41 @@ where
     Ok(out)
 }
 
+/// Resolve which Google Drive account to use for picker / add-source calls.
+/// When `account_id` is omitted, succeeds only if exactly one account serves Drive.
+pub async fn resolve_drive_account(
+    pool: &SqlitePool,
+    account_id: Option<&str>,
+) -> Result<String, CmdError> {
+    let assigned = google_db::accounts_for_service(pool, ModuleId::GoogleDrive)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    match account_id {
+        Some(id) => {
+            if !valid_account_id(id) {
+                return Err(CmdError::InvalidInput);
+            }
+            if assigned.iter().any(|a| a.id == id) {
+                Ok(id.to_string())
+            } else {
+                Err(CmdError::GoogleNotConfigured)
+            }
+        }
+        None => match assigned.as_slice() {
+            [only] => Ok(only.id.clone()),
+            [] => Err(CmdError::GoogleNotConfigured),
+            _ => Err(CmdError::InvalidInput),
+        },
+    }
+}
+
 /// Add a picked folder (or shared drive) as a docs source after checking it
-/// exists; the display name defaults to the folder's own name.
+/// exists; the display name defaults to the folder's own name. If the source
+/// already exists without a Google account (after sign-out), checks it again
+/// and relinks it while keeping its name and position.
 pub async fn add_drive_source_logic<F, Fut>(
     pool: &SqlitePool,
+    account_id: &str,
     location: String,
     name: Option<String>,
     now: String,
@@ -97,26 +130,36 @@ where
     let root = Root::parse(&location).ok_or(CmdError::InvalidInput)?;
     let location = root.location();
     let id = ddb::gdrive_source_id(&location);
-    // Answer a duplicate locally, before spending a request on it.
-    if ddb::load_docs_source(pool, &id)
+    // Answer a linked duplicate locally, before spending a request on it. An
+    // unlinked source (signed out earlier) is re-checked and relinked instead.
+    let relink = match ddb::load_docs_source(pool, &id)
         .await
         .map_err(|_| CmdError::Internal)?
-        .is_some()
     {
-        return Err(CmdError::DuplicateDocsSource);
-    }
+        Some(existing) if existing.account_id.is_some() => {
+            return Err(CmdError::DuplicateDocsSource);
+        }
+        Some(_) => true,
+        None => false,
+    };
     let meta = fetch(drive::root_meta_url(&root))
         .await
         .map_err(map_google_err)?;
     let found = drive::parse_root_name(&root, &meta).map_err(map_google_err)?;
-    let label = name
-        .map(|n| n.trim().to_string())
-        .filter(|n| !n.is_empty())
-        .unwrap_or(found);
-    let inserted = ddb::insert_gdrive_docs_source(pool, &label, &location, &now)
-        .await
-        .map_err(|_| CmdError::Internal)?;
-    if !inserted {
+    let saved = if relink {
+        ddb::relink_gdrive_docs_source(pool, &id, account_id)
+            .await
+            .map_err(|_| CmdError::Internal)?
+    } else {
+        let label = name
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(found);
+        ddb::insert_gdrive_docs_source(pool, &label, &location, account_id, &now)
+            .await
+            .map_err(|_| CmdError::Internal)?
+    };
+    if !saved {
         return Err(CmdError::DuplicateDocsSource);
     }
     ddb::load_docs_source(pool, &id)
@@ -263,12 +306,24 @@ where
     })
 }
 
-/// Sync with the live Drive API. The caller holds `drive_lock`.
+/// Sync with the live Drive API using the source's own Google account handle.
+/// Never uses another account's token. The caller holds `drive_lock`.
 pub async fn sync_live(
     g: &GoogleState,
     pool: &SqlitePool,
     source: &ddb::DocsSource,
 ) -> Result<DocsSyncResult, CmdError> {
+    let account_id = source
+        .account_id
+        .as_deref()
+        .ok_or(CmdError::GoogleNotConfigured)?;
+    let assigned = google_db::accounts_for_service(pool, ModuleId::GoogleDrive)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    if !assigned.iter().any(|a| a.id == account_id) {
+        return Err(CmdError::GoogleNotConfigured);
+    }
+    let handle = g.account(account_id);
     let root = source
         .location
         .as_deref()
@@ -281,9 +336,13 @@ pub async fn sync_live(
         now_iso(),
         |parent, page| {
             let url = drive::children_url(&root, &parent, page.as_deref());
-            async move { g.get_json(&url).await }
+            let h = handle.clone();
+            async move { h.get_json(&url).await }
         },
-        |url| async move { g.get_text(&url, drive::MAX_FETCH_BYTES).await },
+        |url| {
+            let h = handle.clone();
+            async move { h.get_text(&url, drive::MAX_FETCH_BYTES).await }
+        },
     )
     .await
 }
@@ -293,29 +352,42 @@ pub async fn sync_live(
 #[tauri::command]
 pub async fn list_google_drive_folders(
     state: State<'_, AppState>,
+    account_id: Option<String>,
     parent: Option<String>,
     search: Option<String>,
 ) -> Result<Vec<PickFolder>, CmdError> {
     state.require(crate::modules::ModuleId::GoogleDrive)?;
-    let g = &state.google;
-    list_folders_logic(parent, search, |url| async move { g.get_json(&url).await }).await
+    let aid = resolve_drive_account(&state.pool, account_id.as_deref()).await?;
+    let handle = state.google.account(&aid);
+    list_folders_logic(parent, search, |url| {
+        let h = handle.clone();
+        async move { h.get_json(&url).await }
+    })
+    .await
 }
 
 /// Add a picked Drive folder as a Docs source. Owned by Docs (sources are Docs
-/// config) and also needs the Drive module, whose sign-in checks the folder.
+/// config) and also needs the Drive module, whose account checks the folder.
 #[tauri::command]
 pub async fn add_gdrive_docs_source(
     state: State<'_, AppState>,
+    account_id: Option<String>,
     location: String,
     name: Option<String>,
 ) -> Result<ddb::DocsSource, CmdError> {
     state.require(crate::modules::ModuleId::Docs)?;
     state.require(crate::modules::ModuleId::GoogleDrive)?;
     let _g = state.google.drive_lock.lock().await;
-    let g = &state.google;
-    add_drive_source_logic(&state.pool, location, name, now_iso(), |url| async move {
-        g.get_json(&url).await
-    })
+    let aid = resolve_drive_account(&state.pool, account_id.as_deref()).await?;
+    let handle = state.google.account(&aid);
+    add_drive_source_logic(
+        &state.pool,
+        &aid,
+        location,
+        name,
+        now_iso(),
+        |url| async move { handle.get_json(&url).await },
+    )
     .await
 }
 
@@ -349,9 +421,17 @@ mod tests {
     }
 
     async fn source(pool: &SqlitePool) -> ddb::DocsSource {
-        add_drive_source_logic(pool, "folder/root".into(), None, "now".into(), |_| async {
-            Ok(json!({"id":"root","name":"Handbook","mimeType":drive::FOLDER_MIME}))
-        })
+        google_db::upsert_account(pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
+        add_drive_source_logic(
+            pool,
+            "a1",
+            "folder/root".into(),
+            None,
+            "now".into(),
+            |_| async { Ok(json!({"id":"root","name":"Handbook","mimeType":drive::FOLDER_MIME})) },
+        )
         .await
         .unwrap()
     }
@@ -412,28 +492,47 @@ mod tests {
         assert_eq!(s.id, "gdrive:folder/root");
         assert_eq!(s.kind, DocsSourceKind::Gdrive);
         assert_eq!(s.name, "Handbook");
+        assert_eq!(s.account_id.as_deref(), Some("a1"));
+        assert_eq!(s.account_email.as_deref(), Some("me@corp.example"));
         assert_eq!(
             s.url.as_deref(),
-            Some("https://drive.google.com/drive/folders/root")
+            Some("https://drive.google.com/drive/folders/root?authuser=me%40corp.example")
         );
-        let again =
-            add_drive_source_logic(&pool, "folder/root".into(), None, "n".into(), |_| async {
-                unreachable!("a duplicate costs no request")
-            })
-            .await;
+        let again = add_drive_source_logic(
+            &pool,
+            "a1",
+            "folder/root".into(),
+            None,
+            "n".into(),
+            |_| async { unreachable!("a duplicate costs no request") },
+        )
+        .await;
         assert!(matches!(again, Err(CmdError::DuplicateDocsSource)));
-        let bad = add_drive_source_logic(&pool, "folder/a b".into(), None, "n".into(), |_| async {
-            unreachable!()
-        })
+        let bad = add_drive_source_logic(
+            &pool,
+            "a1",
+            "folder/a b".into(),
+            None,
+            "n".into(),
+            |_| async { unreachable!() },
+        )
         .await;
         assert!(matches!(bad, Err(CmdError::InvalidInput)));
-        let bin = add_drive_source_logic(&pool, "folder/x".into(), None, "n".into(), |_| async {
-            Ok(json!({"id":"x","name":"Old","mimeType":drive::FOLDER_MIME,"trashed":true}))
-        })
+        let bin = add_drive_source_logic(
+            &pool,
+            "a1",
+            "folder/x".into(),
+            None,
+            "n".into(),
+            |_| async {
+                Ok(json!({"id":"x","name":"Old","mimeType":drive::FOLDER_MIME,"trashed":true}))
+            },
+        )
         .await;
         assert!(matches!(bin, Err(CmdError::GoogleApi)));
         let named = add_drive_source_logic(
             &pool,
+            "a1",
             "drive/D1".into(),
             Some(" Team ".into()),
             "n".into(),
@@ -442,6 +541,74 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(named.name, "Team");
+    }
+
+    #[tokio::test]
+    async fn readding_an_unlinked_folder_links_it_and_keeps_its_name() {
+        let (_d, pool) = pool().await;
+        google_db::upsert_account(&pool, "a1", Some("old@corp.example"), &[], "t1")
+            .await
+            .unwrap();
+        let initial = add_drive_source_logic(
+            &pool,
+            "a1",
+            "folder/root".into(),
+            Some("My Handbook".into()),
+            "now".into(),
+            |_| async { Ok(json!({"id":"root","name":"Handbook","mimeType":drive::FOLDER_MIME})) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(initial.name, "My Handbook");
+
+        ddb::wipe_gdrive_cache_for_account(&pool, "a1", true)
+            .await
+            .unwrap();
+        assert_eq!(
+            ddb::load_docs_source(&pool, &initial.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .account_id,
+            None
+        );
+
+        ddb::insert_local_docs_source(&pool, "Notes", "/notes", "now")
+            .await
+            .unwrap();
+        google_db::upsert_account(&pool, "a2", Some("new@corp.example"), &[], "t2")
+            .await
+            .unwrap();
+
+        let relinked = add_drive_source_logic(
+            &pool,
+            "a2",
+            "folder/root".into(),
+            Some("Ignored Name".into()),
+            "later".into(),
+            |_| async { Ok(json!({"id":"root","name":"Renamed","mimeType":drive::FOLDER_MIME})) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(relinked.id, initial.id);
+        assert_eq!(relinked.name, "My Handbook");
+        assert_eq!(relinked.account_id.as_deref(), Some("a2"));
+        assert_eq!(relinked.account_email.as_deref(), Some("new@corp.example"));
+
+        let ordered = ddb::list_docs_sources(&pool).await.unwrap();
+        assert_eq!(ordered[0].id, initial.id);
+        assert_eq!(ordered[1].id, "local:/notes");
+
+        let dup = add_drive_source_logic(
+            &pool,
+            "a2",
+            "folder/root".into(),
+            None,
+            "again".into(),
+            |_| async { unreachable!("a linked duplicate costs no request") },
+        )
+        .await;
+        assert!(matches!(dup, Err(CmdError::DuplicateDocsSource)));
     }
 
     #[tokio::test]
@@ -489,7 +656,7 @@ mod tests {
                 .await
                 .unwrap()
                 .as_deref(),
-            Some("https://docs.google.com/document/d/d1/edit")
+            Some("https://docs.google.com/document/d/d1/edit?authuser=me%40corp.example")
         );
         assert_eq!(
             gdrive_db::load_web_link(&pool, &s.id, "A").await.unwrap(),
@@ -796,6 +963,40 @@ mod tests {
         assert!(matches!(
             list_folders_logic(None, Some("x".repeat(101)), no_fetch).await,
             Err(CmdError::InvalidInput)
+        ));
+    }
+
+    #[tokio::test]
+    async fn resolve_drive_account_requires_explicit_id_when_multiple_accounts_serve_drive() {
+        let (_d, pool) = pool().await;
+        assert!(matches!(
+            resolve_drive_account(&pool, None).await,
+            Err(CmdError::GoogleNotConfigured)
+        ));
+        google_db::upsert_account(&pool, "a1", Some("one@corp.example"), &[], "t")
+            .await
+            .unwrap();
+        google_db::assign_service(&pool, "a1", ModuleId::GoogleDrive)
+            .await
+            .unwrap();
+        assert_eq!(resolve_drive_account(&pool, None).await.unwrap(), "a1");
+        google_db::upsert_account(&pool, "a2", Some("two@corp.example"), &[], "t")
+            .await
+            .unwrap();
+        google_db::assign_service(&pool, "a2", ModuleId::GoogleDrive)
+            .await
+            .unwrap();
+        assert!(matches!(
+            resolve_drive_account(&pool, None).await,
+            Err(CmdError::InvalidInput)
+        ));
+        assert_eq!(
+            resolve_drive_account(&pool, Some("a2")).await.unwrap(),
+            "a2"
+        );
+        assert!(matches!(
+            resolve_drive_account(&pool, Some("unknown")).await,
+            Err(CmdError::GoogleNotConfigured)
         ));
     }
 }

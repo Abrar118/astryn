@@ -57,6 +57,7 @@ function SourceRow({
   source,
   index,
   semantic,
+  showDriveAccount,
   onRename,
   onRemove,
   busy,
@@ -64,6 +65,7 @@ function SourceRow({
   source: DocsSource;
   index: SourceIndexStatus | undefined;
   semantic: boolean;
+  showDriveAccount: boolean;
   onRename: (name: string) => void;
   onRemove: () => void;
   busy: boolean;
@@ -87,7 +89,7 @@ function SourceRow({
       <div className="flex items-center gap-3">
         <IndicatorLamp tone={source.available ? (source.lastSyncedAt ? "success" : "off") : "warning"} />
         <Input
-          aria-label={`Name for ${sourceDetail(source)}`}
+          aria-label={`Name for ${sourceDetail(source, showDriveAccount)}`}
           value={draft}
           disabled={busy}
           onChange={(e) => setDraft(e.currentTarget.value)}
@@ -121,8 +123,8 @@ function SourceRow({
       </div>
       <p className="flex min-w-0 items-center gap-1.5 pl-5 text-[12px] text-muted-foreground">
         <SourceKindIcon kind={source.kind} className="size-3.5 shrink-0" />
-        <span className="truncate" title={sourceDetail(source)}>
-          {sourceDetail(source)}
+        <span className="truncate" title={sourceDetail(source, showDriveAccount)}>
+          {sourceDetail(source, showDriveAccount)}
           {" — "}
           {freshness(source)}
           {source.available && ` · ${searchable(index, semantic)}`}
@@ -130,6 +132,11 @@ function SourceRow({
           {!source.available && ` · ${unavailableReason(source.kind)}`}
         </span>
       </p>
+      {source.kind === "gdrive" && !source.accountId && (
+        <p className="pl-5 text-[12px] text-muted-foreground">
+          No Google account. Add this folder again in Settings, Google.
+        </p>
+      )}
     </li>
   );
 }
@@ -138,6 +145,9 @@ export function DocsSection() {
   const qc = useQueryClient();
   const { data: sources } = useDocsSources();
   const { data: status } = useDocsStatus();
+  const showDriveAccount =
+    (status?.googleDriveAccountCount ?? 0) > 1
+    || new Set((sources ?? []).filter((s) => s.kind === "gdrive" && s.accountId).map((s) => s.accountId)).size > 1;
   const { data: indexStatus } = useDocsIndexStatus();
   const { data: semantic } = useSemanticSearch();
   const progress = useDocsProgress();
@@ -310,6 +320,7 @@ export function DocsSection() {
                 source={s}
                 index={indexStatus?.find((i) => i.sourceId === s.id)}
                 semantic={!!semantic?.enabled && semantic.modelPresent}
+                showDriveAccount={showDriveAccount}
                 busy={busy}
                 onRename={(name) => renameMut.mutate({ id: s.id, name })}
                 onRemove={() => removeMut.mutate(s.id)}

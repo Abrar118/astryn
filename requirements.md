@@ -42,6 +42,7 @@
 - **Tray.** `[CHOICE]` Closing the main window keeps the app running behind a tray icon (Settings → Appearance; off by default on Linux). Release builds allow one running copy.
 - **Agent access** also offers read-only Jira, merge request and, behind a separate off-by-default switch, Google Chat mention tools (`mcp/work.rs`). Live verification against real accounts is pending for this list.
 - **WhatsApp module.** `[CHOICE]` WhatsApp Web in one window per account. A deliberate exception to the Rust-only network rule: the window is WhatsApp's own page, gets no Tauri capability, and Astryn reads only its title.
+- **Several Google accounts (Phase 2a).** Multiple Google accounts share one user-supplied OAuth client (`google_client_id`, keychain `google_client_secret`) while each account keeps its own refresh token (`google_refresh_token` for migrated `default`, `google_refresh_token.<id>` for added accounts), granted scopes, service assignments (`google_accounts`, `google_account_services`, `google_account_sync`, migration 0080), and per-account access-token handle. Gmail, Calendar and Drive accept any number of accounts; Chat and Tasks accept one account (moving either wipes its old cache). Sync runs account by account so one failing account never stops or wipes the others, and Google links use `authuser=<email>`.
 
 **Planned:** multiple color themes (§3 UI direction).
 
@@ -89,7 +90,7 @@ The user already lives in Linear for issue tracking at work. The point of this a
 Owner decision, 2026-12-30. Built in this order; each step must build and run on its own before the next starts.
 
 10. **Lighter app, simpler navigation** — a disabled module loads no screen code, opens no provider connection and runs no timer or sync (its compiled Rust code stays in the binary). A sidebar with Today, Inbox, Work, Calendar, Docs and Settings replaces the dock.
-11. **Several Google accounts** — sign-in, scopes and sync state per account, with the owner choosing which account serves Gmail, Calendar, Drive, Chat and Tasks. Gmail also reads message text, read mail and sent mail, to find threads left unanswered.
+11. **Several Google accounts** — sign-in, scopes and sync state per account, with the owner choosing which account serves Gmail, Calendar, Drive, Chat and Tasks (**Phase 2a shipped**, migration 0080). Gmail body/read/sent reading for unanswered-thread triage remains for the next step.
 12. **Assistant** — a local model (Qwen4 through the owner's llama.cpp router) triages new items and offers a morning brief, chat, memory and an approval queue. It shares one tool set with the MCP server. Without a model, the fixed ranking still works.
 13. **Phone companion** — a small web app for the brief, chat, approvals and notifications, reached only over the owner's private network (Tailscale) with its own login. The MCP port stays loopback-only.
 14. **Actions** — calendar events, Jira comments and transitions, starting Claude Code or Antigravity in an allowlisted project folder, pushing a branch and opening a PR or MR.

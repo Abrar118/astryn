@@ -444,6 +444,7 @@ pub fn run() {
             commands::google::google_sign_in,
             commands::google::cancel_google_sign_in,
             commands::google::google_sign_out,
+            commands::google::set_google_account_service,
             commands::google::list_google_calendars,
             commands::google::set_google_calendars,
             commands::google::sync_google_calendar,

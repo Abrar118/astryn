@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::oauth::{self, TokenGrant};
-use super::{CachedToken, GoogleError, GoogleState, CLIENT_ID_KEY};
+use super::{CachedToken, GoogleAccountHandle, GoogleError, CLIENT_ID_KEY};
 
 /// Backoff attempts after the first try (so up to 4 requests).
 const MAX_RETRIES: u32 = 3;
@@ -203,7 +203,7 @@ where
     Ok(out)
 }
 
-impl GoogleState {
+impl GoogleAccountHandle {
     /// The OAuth client ID (a setting) and secret (keychain).
     async fn client_config(&self) -> Result<(String, String), GoogleError> {
         let id = crate::db::load_setting(&self.pool, CLIENT_ID_KEY)
@@ -220,8 +220,9 @@ impl GoogleState {
         Ok((id, secret))
     }
 
-    /// A valid access token, refreshing it (once, shared by all concurrent
-    /// callers) when missing or near expiry. A rotated refresh token is stored.
+    /// A valid access token for this account, refreshing it (once, shared by
+    /// all concurrent callers of this account) when missing or near expiry. A
+    /// rotated refresh token is stored under this account only.
     pub async fn access_token(&self) -> Result<String, GoogleError> {
         let mut slot = self.token.lock().await;
         if let Some(t) = slot.as_ref().filter(|t| t.fresh(Instant::now())) {
@@ -229,7 +230,8 @@ impl GoogleState {
         }
         let (client_id, client_secret) = self.client_config().await?;
         let creds = self.creds.clone();
-        let refresh = tokio::task::spawn_blocking(move || creds.refresh_token())
+        let account_id = self.account_id.clone();
+        let refresh = tokio::task::spawn_blocking(move || creds.refresh_token(&account_id))
             .await
             .map_err(|_| GoogleError::NotConfigured)?
             .map_err(|_| GoogleError::NotConfigured)?
@@ -240,7 +242,11 @@ impl GoogleState {
             .await?;
         if let Some(rotated) = grant.refresh_token.clone() {
             let creds = self.creds.clone();
-            let _ = tokio::task::spawn_blocking(move || creds.save_refresh_token(&rotated)).await;
+            let account_id = self.account_id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                creds.save_refresh_token(&account_id, &rotated)
+            })
+            .await;
         }
         let token = grant.access_token.clone();
         *slot = Some(CachedToken::new(

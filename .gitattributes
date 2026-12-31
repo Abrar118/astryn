@@ -1,0 +1,2 @@
+# sqlx checksums each migration by its bytes, so every checkout must have the same line endings.
+src-tauri/migrations/*.sql text eol=lf

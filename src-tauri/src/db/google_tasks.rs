@@ -18,7 +18,7 @@ pub async fn wipe_tasks_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM google_task_lists")
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM settings WHERE key = ?1")
+    sqlx::query("DELETE FROM google_account_sync WHERE key = ?1")
         .bind(SYNCED_AT_KEY)
         .execute(&mut *tx)
         .await?;
@@ -305,8 +305,28 @@ const FILTER: &str = "(?1 IS NULL OR t.list_id = ?1)
     AND (?2 IS NULL OR ?2 = 'gt_me') AND ?3 IS NULL";
 const ORDER: &str = "l.position, t.position, t.number";
 
+async fn attach_tasks_authuser(pool: &SqlitePool, rows: &mut [TaskRow]) -> Result<(), sqlx::Error> {
+    if !rows.iter().any(|r| !r.url.is_empty()) {
+        return Ok(());
+    }
+    let email =
+        crate::db::google::accounts_for_service(pool, crate::modules::ModuleId::GoogleTasks)
+            .await?
+            .into_iter()
+            .next()
+            .and_then(|a| a.email);
+    if email.is_some() {
+        for r in rows {
+            if !r.url.is_empty() {
+                r.url = crate::google::with_authuser(&r.url, email.as_deref());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn list_tasks(pool: &SqlitePool, f: &Filters) -> Result<Vec<TaskRow>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    let mut rows: Vec<TaskRow> = sqlx::query_as(&format!(
         "{} WHERE {FILTER} ORDER BY {ORDER}",
         task_select()
     ))
@@ -314,7 +334,9 @@ pub async fn list_tasks(pool: &SqlitePool, f: &Filters) -> Result<Vec<TaskRow>, 
     .bind(&f.assignee_id)
     .bind(&f.project_id)
     .fetch_all(pool)
-    .await
+    .await?;
+    attach_tasks_authuser(pool, &mut rows).await?;
+    Ok(rows)
 }
 
 /// Tasks due in `[start, end)`.
@@ -324,7 +346,7 @@ pub async fn list_calendar(
     end: &str,
     f: &Filters,
 ) -> Result<Vec<TaskRow>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    let mut rows: Vec<TaskRow> = sqlx::query_as(&format!(
         "{} WHERE {FILTER} AND t.due_date >= ?4 AND t.due_date < ?5
          ORDER BY t.due_date, t.number",
         task_select()
@@ -335,11 +357,13 @@ pub async fn list_calendar(
     .bind(start)
     .bind(end)
     .fetch_all(pool)
-    .await
+    .await?;
+    attach_tasks_authuser(pool, &mut rows).await?;
+    Ok(rows)
 }
 
 pub async fn list_unscheduled(pool: &SqlitePool, f: &Filters) -> Result<Vec<TaskRow>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    let mut rows: Vec<TaskRow> = sqlx::query_as(&format!(
         "{} WHERE {FILTER} AND t.due_date IS NULL ORDER BY t.number",
         task_select()
     ))
@@ -347,24 +371,32 @@ pub async fn list_unscheduled(pool: &SqlitePool, f: &Filters) -> Result<Vec<Task
     .bind(&f.assignee_id)
     .bind(&f.project_id)
     .fetch_all(pool)
-    .await
+    .await?;
+    attach_tasks_authuser(pool, &mut rows).await?;
+    Ok(rows)
 }
 
 pub async fn get_task(pool: &SqlitePool, id: &str) -> Result<Option<TaskRow>, sqlx::Error> {
-    sqlx::query_as(&format!("{} WHERE t.id = ?1", task_select()))
+    let mut row: Option<TaskRow> = sqlx::query_as(&format!("{} WHERE t.id = ?1", task_select()))
         .bind(id)
         .fetch_optional(pool)
-        .await
+        .await?;
+    if let Some(r) = row.as_mut() {
+        attach_tasks_authuser(pool, std::slice::from_mut(r)).await?;
+    }
+    Ok(row)
 }
 
 pub async fn subtasks(pool: &SqlitePool, parent: &str) -> Result<Vec<TaskRow>, sqlx::Error> {
-    sqlx::query_as(&format!(
+    let mut rows: Vec<TaskRow> = sqlx::query_as(&format!(
         "{} WHERE t.parent_id = ?1 ORDER BY t.position, t.number",
         task_select()
     ))
     .bind(parent)
     .fetch_all(pool)
-    .await
+    .await?;
+    attach_tasks_authuser(pool, &mut rows).await?;
+    Ok(rows)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
@@ -618,11 +650,14 @@ mod tests {
     #[tokio::test]
     async fn wipe_clears_everything() {
         let (_d, pool) = pool().await;
+        crate::db::google::upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
         upsert_lists(&pool, &[list("L1", "Home")]).await.unwrap();
         upsert_task(&pool, "gt_L1", &task("1", "a"), "n")
             .await
             .unwrap();
-        crate::db::save_setting(&pool, SYNCED_AT_KEY, "x")
+        crate::db::google::save_sync_value(&pool, "a1", SYNCED_AT_KEY, "x")
             .await
             .unwrap();
         wipe_tasks_cache(&pool).await.unwrap();
@@ -632,7 +667,9 @@ mod tests {
             .is_empty());
         assert!(list_options(&pool).await.unwrap().is_empty());
         assert_eq!(
-            crate::db::load_setting(&pool, SYNCED_AT_KEY).await.unwrap(),
+            crate::db::google::load_sync_value(&pool, "a1", SYNCED_AT_KEY)
+                .await
+                .unwrap(),
             None
         );
     }

@@ -25,7 +25,7 @@ const cmd = vi.hoisted(() => ({
   removeDocsSource: vi.fn().mockResolvedValue(undefined),
   setGithubToken: vi.fn().mockResolvedValue(undefined),
   getClickupStatus: vi.fn().mockResolvedValue({ state: "not_configured" }),
-  getGoogleStatus: vi.fn().mockResolvedValue({ state: "not_configured", clientId: null, hasClientSecret: false, email: null, scopes: [], reconnect: [] }),
+  getGoogleStatus: vi.fn().mockResolvedValue({ clientId: null, hasClientSecret: false, accounts: [] }),
   listGoogleCalendars: vi.fn().mockResolvedValue({ calendars: [], lastSyncedAt: null }),
   getBitbucketStatus: vi.fn().mockResolvedValue({ state: "not_configured" }),
   getJiraStatus: vi.fn().mockResolvedValue({ state: "not_configured", name: null, site: null, email: null, projectKeys: [] }),

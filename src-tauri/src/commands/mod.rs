@@ -218,6 +218,8 @@ pub enum CmdError {
     GoogleInvalidConfig,
     #[error("Google sign-in didn't complete. Start again.")]
     GoogleSignInFailed,
+    #[error("Signed in as a different Google account. Choose the account you are reconnecting.")]
+    GoogleAccountMismatch,
     #[error("No Jira API token is configured.")]
     JiraNotConfigured,
     #[error("Jira rejected the credentials. Check the email and API token.")]

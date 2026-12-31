@@ -14,6 +14,9 @@ import {
   syncGoogleCalendar,
   syncGoogleChat,
   syncGoogleTasks,
+  type AccountSyncResult,
+  type GoogleAccountStatus,
+  type GoogleStatus,
   type IssueFilters,
   type ModuleId,
 } from "./commands";
@@ -35,6 +38,44 @@ export function useGoogleStatus(enabled = true) {
   return useQuery({ queryKey: GOOGLE_STATUS_KEY, queryFn: getGoogleStatus, enabled: enabled && on });
 }
 
+/** Accounts assigned to serve `module`. */
+export function accountsForService(status: GoogleStatus | undefined, module: ModuleId): GoogleAccountStatus[] {
+  return (status?.accounts ?? []).filter((a) => a.services.includes(module));
+}
+
+/** True when `account` is signed in, assigned to `module`, and covers its scopes. */
+export function accountCanServe(account: GoogleAccountStatus, module: ModuleId): boolean {
+  const signedIn = account.state === "connected" || account.state === "unverified";
+  return signedIn && account.services.includes(module) && !account.reconnect.includes(module);
+}
+
+/** Human-readable summary naming every account that failed a multi-account sync. */
+export function formatAccountFailures(accounts: readonly AccountSyncResult[]): string {
+  return accounts
+    .filter((a) => !a.ok)
+    .map((a) => {
+      const who = a.email ?? a.accountId;
+      const reason = a.message ?? a.error ?? "sync failed";
+      return `${who} — ${reason}`;
+    })
+    .join("; ");
+}
+
+/** Ready when at least one assigned account is signed in and covers `module`'s scopes. */
+export function useGoogleReady(module: ModuleId): {
+  ready: boolean;
+  needsReconnect: boolean;
+  loaded: boolean;
+  accounts: GoogleAccountStatus[];
+} {
+  const on = useModules().isActive(module);
+  const { data: status } = useGoogleStatus(on);
+  const accounts = accountsForService(status, module);
+  const ready = accounts.some((a) => accountCanServe(a, module));
+  const needsReconnect = accounts.some((a) => a.reconnect.includes(module));
+  return { ready, needsReconnect, loaded: !!status, accounts };
+}
+
 export function useGoogleCalendars() {
   const on = useModules().isActive("google-calendar");
   return useQuery({ queryKey: ["google-calendars"], queryFn: listGoogleCalendars, enabled: on });
@@ -52,24 +93,28 @@ export function useGoogleEvents(range: { start: string; end: string }) {
 
 /**
  * Keep the cache fresh while a planner screen is open: one sync per five
- * minutes once signed in, then re-read the cached events. A failure shows one
- * toast; the cached events stay on screen.
+ * minutes once at least one calendar account is ready, then re-read cached
+ * events. Per-account failures name the failing account(s); cached events stay.
  */
 export function useGoogleCalendarSync() {
   const on = useModules().isActive("google-calendar");
-  const { data: status } = useGoogleStatus(on);
+  const { ready } = useGoogleReady("google-calendar");
   const qc = useQueryClient();
-  const signedIn = status?.state === "connected" || status?.state === "unverified";
   const sync = useQuery({
     queryKey: ["google-calendar-sync"],
     queryFn: async () => {
       const r = await syncGoogleCalendar();
-      syncOk("google-calendar");
+      const failed = r.accounts.filter((a) => !a.ok);
+      if (failed.length > 0) {
+        syncFailed("google-calendar", "Google Calendar sync failed", formatAccountFailures(failed));
+      } else {
+        syncOk("google-calendar");
+      }
       void qc.invalidateQueries({ queryKey: ["google-events"] });
       void qc.invalidateQueries({ queryKey: ["google-calendars"] });
       return r;
     },
-    enabled: on && signedIn,
+    enabled: on && ready,
     ...liveSync(PLANNER_EVERY_MS),
   });
   useEffect(() => {
@@ -90,9 +135,7 @@ export function invalidateGoogleTaskReads(qc: QueryClient) {
 
 /**
  * Keep the Google Tasks cache fresh while any screen that reads tasks is open:
- * one sync per five minutes once signed in, then re-read the cached tasks. A
- * failure shows one toast (the query is shared, so this runs once per fetch);
- * the cached tasks stay on screen.
+ * one sync per five minutes once an account serves Google Tasks.
  */
 export function useGoogleTasksSync() {
   const on = useModules().isActive("google-tasks");
@@ -101,14 +144,15 @@ export function useGoogleTasksSync() {
     queryKey: ["google-tasks-sync"],
     queryFn: async () => {
       const status = await getGoogleStatus();
-      // Not signed in, or the grant predates the tasks scope: Settings, Google asks to reconnect.
-      if (status.state === "not_configured" || status.reconnect.includes("google-tasks")) return null;
+      const acct = accountsForService(status, "google-tasks").find((a) => accountCanServe(a, "google-tasks"));
+      if (!acct) return null;
       try {
         const r = await syncGoogleTasks();
         invalidateGoogleTaskReads(qc);
         return r;
       } catch (err) {
-        gooeyToast.error("Google Tasks sync failed", { description: errorText(err) });
+        const who = acct.email ? `${acct.email} — ` : "";
+        gooeyToast.error("Google Tasks sync failed", { description: `${who}${errorText(err)}` });
         throw err;
       }
     },
@@ -138,15 +182,6 @@ export function useGoogleTaskDetail(id: string | null) {
   });
 }
 
-/** Signed in, and the grant covers `module`'s scopes: the module may read Google. */
-export function useGoogleReady(module: ModuleId): { ready: boolean; needsReconnect: boolean; loaded: boolean } {
-  const on = useModules().isActive(module);
-  const { data: status } = useGoogleStatus(on);
-  const signedIn = status?.state === "connected" || status?.state === "unverified";
-  const needsReconnect = !!status?.reconnect.includes(module);
-  return { ready: signedIn && !needsReconnect, needsReconnect, loaded: !!status };
-}
-
 export function useGoogleChatCatchup() {
   const on = useModules().isActive("google-chat");
   return useQuery({ queryKey: ["google-chat-catchup"], queryFn: getGoogleChatCatchup, enabled: on });
@@ -156,6 +191,8 @@ export function useGoogleChatCatchup() {
 export function useGoogleChatSync(enabled: boolean) {
   const qc = useQueryClient();
   const on = useModules().isActive("google-chat");
+  const { accounts } = useGoogleReady("google-chat");
+  const email = accounts[0]?.email;
   const sync = useQuery({
     queryKey: ["google-chat-sync"],
     enabled: enabled && on,
@@ -168,8 +205,11 @@ export function useGoogleChatSync(enabled: boolean) {
     },
   });
   useEffect(() => {
-    if (sync.error) syncFailed("google-chat", "Couldn't refresh Google Chat", errorText(sync.error));
-  }, [sync.error]);
+    if (sync.error) {
+      const prefix = email ? `${email} — ` : "";
+      syncFailed("google-chat", "Couldn't refresh Google Chat", `${prefix}${errorText(sync.error)}`);
+    }
+  }, [sync.error, email]);
   return sync;
 }
 
@@ -191,6 +231,10 @@ export function useGmailSync(enabled: boolean) {
     queryFn: async () => {
       const r = await syncGmail();
       await qc.invalidateQueries({ queryKey: ["gmail-inbox"] });
+      const failed = r.accounts.filter((a) => !a.ok);
+      if (failed.length > 0) {
+        gooeyToast.error("Couldn't refresh Gmail", { description: formatAccountFailures(failed) });
+      }
       return r;
     },
   });

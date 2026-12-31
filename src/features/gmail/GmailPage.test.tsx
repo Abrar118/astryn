@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { GmailInbox } from "@/lib/commands";
+import type { GmailInbox, GoogleAccountStatus } from "@/lib/commands";
 
 const hooks = vi.hoisted(() => ({
   useGmailInbox: vi.fn(),
   useGmailSync: vi.fn(),
   useGoogleReady: vi.fn(),
-  useGoogleStatus: vi.fn(),
+  formatAccountFailures: (accounts: { email: string | null; accountId: string; message: string | null; ok: boolean }[]) =>
+    accounts
+      .filter((a) => !a.ok)
+      .map((a) => `${a.email ?? a.accountId} — ${a.message ?? "sync failed"}`)
+      .join("; "),
 }));
 const setActiveView = vi.hoisted(() => vi.fn());
 const openUrl = vi.hoisted(() => vi.fn());
@@ -24,19 +28,66 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+const acct1: GoogleAccountStatus = {
+  id: "a1",
+  state: "connected",
+  email: "work@corp.example",
+  scopes: [],
+  services: ["gmail"],
+  reconnect: [],
+};
+const acct2: GoogleAccountStatus = {
+  id: "a2",
+  state: "connected",
+  email: "home@gmail.example",
+  scopes: [],
+  services: ["gmail"],
+  reconnect: [],
+};
+
 const inbox: GmailInbox = {
   lastSyncedAt: null,
   threads: [
-    { threadId: "t1", fromName: "Ada Lovelace", fromAddr: "ada@x.example", subject: "Engine review", snippet: "See the attached notes", dateMs: Date.now() - 5 * 60_000, category: "primary", important: true, starred: false, messageCount: 2 },
-    { threadId: "t2", fromName: null, fromAddr: "news@x.example", subject: "Weekly digest", snippet: "", dateMs: Date.now() - 3 * 86_400_000, category: "updates", important: false, starred: true, messageCount: 1 },
+    {
+      accountId: "a1",
+      accountEmail: "work@corp.example",
+      threadId: "t1",
+      fromName: "Ada Lovelace",
+      fromAddr: "ada@x.example",
+      subject: "Engine review",
+      snippet: "See the attached notes",
+      dateMs: Date.now() - 5 * 60_000,
+      category: "primary",
+      important: true,
+      starred: false,
+      messageCount: 2,
+    },
+    {
+      accountId: "a2",
+      accountEmail: "home@gmail.example",
+      threadId: "t2",
+      fromName: null,
+      fromAddr: "news@x.example",
+      subject: "Weekly digest",
+      snippet: "",
+      dateMs: Date.now() - 3 * 86_400_000,
+      category: "updates",
+      important: false,
+      starred: true,
+      messageCount: 1,
+    },
   ],
 };
 
-function setup(ready = true, data: GmailInbox | undefined = inbox) {
-  hooks.useGoogleStatus.mockReturnValue({ data: { state: "connected", email: "me@corp.example", reconnect: [] } });
-  hooks.useGoogleReady.mockReturnValue({ ready, needsReconnect: false, loaded: true });
+function setup(
+  ready = true,
+  data: GmailInbox | undefined = inbox,
+  accounts: GoogleAccountStatus[] = [acct1],
+  syncData?: { accounts: { accountId: string; email: string | null; ok: boolean; error: string | null; message: string | null }[] },
+) {
+  hooks.useGoogleReady.mockReturnValue({ ready, needsReconnect: false, loaded: true, accounts });
   hooks.useGmailInbox.mockReturnValue({ data });
-  hooks.useGmailSync.mockReturnValue({ isFetching: false, isError: false, refetch: vi.fn() });
+  hooks.useGmailSync.mockReturnValue({ isFetching: false, isError: false, data: syncData, refetch: vi.fn() });
 }
 
 describe("GmailPage", () => {
@@ -50,6 +101,26 @@ describe("GmailPage", () => {
     expect(screen.getByRole("button", { name: /^All/ }).textContent).toContain("2");
     expect(screen.getByRole("button", { name: /^Updates/ }).textContent).toContain("1");
     expect(screen.queryByRole("button", { name: /^Social/ })).toBeNull();
+    // Single account: hides per-row account email.
+    expect(screen.queryByText("work@corp.example")).toBeNull();
+  });
+
+  it("shows each thread's account email when more than one account serves Gmail", () => {
+    setup(true, inbox, [acct1, acct2]);
+    render(<GmailPage />);
+    expect(screen.getByText("work@corp.example")).toBeTruthy();
+    expect(screen.getByText("home@gmail.example")).toBeTruthy();
+  });
+
+  it("shows which account failed when one account fails sync", () => {
+    setup(true, inbox, [acct1, acct2], {
+      accounts: [
+        { accountId: "a1", email: "work@corp.example", ok: false, error: "auth", message: "Google sign-in expired. Sign in again." },
+        { accountId: "a2", email: "home@gmail.example", ok: true, error: null, message: null },
+      ],
+    });
+    render(<GmailPage />);
+    expect(screen.getByRole("alert").textContent).toContain("work@corp.example");
   });
 
   it("filters by category", () => {
@@ -60,17 +131,19 @@ describe("GmailPage", () => {
     expect(screen.queryByText("Engine review")).toBeNull();
   });
 
-  it("opens a thread in Gmail through the Rust-built link", async () => {
+  it("opens a thread in Gmail through the Rust-built link for its account", async () => {
     setup();
-    gmailOpenLink.mockResolvedValue("https://mail.google.com/mail/u/0/#inbox/t1");
+    gmailOpenLink.mockResolvedValue("https://mail.google.com/mail/?authuser=work%40corp.example#inbox/t1");
     render(<GmailPage />);
     fireEvent.click(screen.getByRole("button", { name: /Open in Gmail: Engine review/ }));
-    await waitFor(() => expect(openUrl).toHaveBeenCalledWith("https://mail.google.com/mail/u/0/#inbox/t1"));
-    expect(gmailOpenLink).toHaveBeenCalledWith("t1");
+    await waitFor(() =>
+      expect(openUrl).toHaveBeenCalledWith("https://mail.google.com/mail/?authuser=work%40corp.example#inbox/t1"),
+    );
+    expect(gmailOpenLink).toHaveBeenCalledWith("a1", "t1");
   });
 
   it("asks to sign in and deep-links to Settings when Google is not ready", () => {
-    setup(false);
+    setup(false, inbox, []);
     render(<GmailPage />);
     fireEvent.click(screen.getByRole("button", { name: "Open Google settings" }));
     expect(setActiveView).toHaveBeenCalledWith("settings");

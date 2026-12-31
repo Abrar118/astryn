@@ -7,7 +7,6 @@ const hooks = vi.hoisted(() => ({
   useGoogleChatCatchup: vi.fn(),
   useGoogleChatSync: vi.fn(),
   useGoogleReady: vi.fn(),
-  useGoogleStatus: vi.fn(),
 }));
 const setActiveView = vi.hoisted(() => vi.fn());
 const openUrl = vi.hoisted(() => vi.fn());
@@ -35,8 +34,14 @@ const board: ChatCatchup = {
 };
 
 function setup(ready: boolean, needsReconnect = false) {
-  hooks.useGoogleStatus.mockReturnValue({ data: { state: "connected", email: "me@corp.example", reconnect: [] } });
-  hooks.useGoogleReady.mockReturnValue({ ready, needsReconnect, loaded: true });
+  hooks.useGoogleReady.mockReturnValue({
+    ready,
+    needsReconnect,
+    loaded: true,
+    accounts: [
+      { id: "a1", state: "connected", email: "me@corp.example", scopes: [], services: ["google-chat"], reconnect: [] },
+    ],
+  });
   hooks.useGoogleChatCatchup.mockReturnValue({ data: board });
   hooks.useGoogleChatSync.mockReturnValue({ isFetching: false, isError: false, refetch: vi.fn() });
 }

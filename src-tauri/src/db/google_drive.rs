@@ -67,18 +67,24 @@ pub async fn replace_stamps(
     tx.commit().await
 }
 
-/// Where a cached document opens in Google (`None` for a folder or unknown path).
+/// Where a cached document opens in Google (`None` for a folder or unknown path),
+/// carrying `authuser=<email>` for the Drive source's owning account.
 pub async fn load_web_link(
     pool: &SqlitePool,
     source_id: &str,
     path: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-    let row: Option<(Option<String>,)> = sqlx::query_as(
-        "SELECT web_view_link FROM google_drive_files WHERE source_id = ?1 AND path = ?2",
+    let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT f.web_view_link, NULLIF(a.email, '')
+         FROM google_drive_files f
+         LEFT JOIN docs_sources s ON s.id = f.source_id
+         LEFT JOIN google_accounts a ON a.id = s.google_account_id
+         WHERE f.source_id = ?1 AND f.path = ?2",
     )
     .bind(source_id)
     .bind(path)
     .fetch_optional(pool)
     .await?;
-    Ok(row.and_then(|r| r.0))
+    Ok(row
+        .and_then(|(link, email)| link.map(|u| crate::google::with_authuser(&u, email.as_deref()))))
 }

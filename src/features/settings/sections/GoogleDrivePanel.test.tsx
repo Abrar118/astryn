@@ -2,18 +2,42 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { GoogleAccountStatus } from "@/lib/commands";
 
 const cmd = vi.hoisted(() => ({
   listGoogleDriveFolders: vi.fn(),
-  addGdriveDocsSource: vi.fn(async (location: string) => ({ id: `gdrive:${location}`, name: "Specs", kind: "gdrive" })),
+  addGdriveDocsSource: vi.fn(async (_accountId: string | null, location: string) => ({
+    id: `gdrive:${location}`,
+    name: "Specs",
+    kind: "gdrive",
+  })),
   errorText: (e: unknown) => String(e),
 }));
-const sources = vi.hoisted(() => ({ current: [] as { kind: string; location: string | null }[] }));
+const sources = vi.hoisted(() => ({
+  current: [] as { kind: string; location: string | null; accountId?: string | null }[],
+}));
 vi.mock("@/lib/commands", () => cmd);
 vi.mock("@/lib/queries", () => ({ useDocsSources: () => ({ data: sources.current }) }));
 vi.mock("goey-toast", () => ({ gooeyToast: { success: vi.fn(), error: vi.fn() } }));
 
 import { GoogleDrivePanel } from "./GoogleDrivePanel";
+
+const ONE: GoogleAccountStatus = {
+  id: "a1",
+  state: "connected",
+  email: "work@corp.example",
+  scopes: [],
+  services: ["google-drive"],
+  reconnect: [],
+};
+const TWO: GoogleAccountStatus = {
+  id: "a2",
+  state: "connected",
+  email: "home@gmail.example",
+  scopes: [],
+  services: ["google-drive"],
+  reconnect: [],
+};
 
 afterEach(() => {
   cleanup();
@@ -21,46 +45,68 @@ afterEach(() => {
   sources.current = [];
 });
 
-function renderIt() {
+function renderIt(accounts: GoogleAccountStatus[] = [ONE]) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <GoogleDrivePanel />
+      <GoogleDrivePanel accounts={accounts} />
     </QueryClientProvider>,
   );
 }
 
 describe("GoogleDrivePanel", () => {
-  it("lists shared drives and folders and adds the one the user picks", async () => {
+  it("lists shared drives and folders and adds the one the user picks without an account selector for one account", async () => {
     cmd.listGoogleDriveFolders.mockResolvedValue([
       { location: "drive/D1", name: "Engineering" },
       { location: "folder/F1", name: "Specs" },
     ]);
-    renderIt();
+    renderIt([ONE]);
+    expect(screen.queryByLabelText("Google Drive account")).toBeNull();
     expect(await screen.findByRole("button", { name: "Open Engineering" })).toBeInTheDocument();
-    expect(cmd.listGoogleDriveFolders).toHaveBeenCalledWith(null, null);
+    expect(cmd.listGoogleDriveFolders).toHaveBeenCalledWith("a1", null, null);
 
     fireEvent.click(screen.getByRole("button", { name: "Add Specs" }));
-    await waitFor(() => expect(cmd.addGdriveDocsSource).toHaveBeenCalledWith("folder/F1"));
+    await waitFor(() => expect(cmd.addGdriveDocsSource).toHaveBeenCalledWith("a1", "folder/F1"));
+  });
+
+  it("asks which account when more than one serves Drive", async () => {
+    cmd.listGoogleDriveFolders.mockResolvedValue([{ location: "folder/F1", name: "Specs" }]);
+    renderIt([ONE, TWO]);
+    const select = await screen.findByLabelText("Google Drive account");
+    expect(cmd.listGoogleDriveFolders).toHaveBeenCalledWith("a1", null, null);
+
+    fireEvent.change(select, { target: { value: "a2" } });
+    await waitFor(() => expect(cmd.listGoogleDriveFolders).toHaveBeenCalledWith("a2", null, null));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add Specs" }));
+    await waitFor(() => expect(cmd.addGdriveDocsSource).toHaveBeenCalledWith("a2", "folder/F1"));
   });
 
   it("marks folders that are already sources instead of offering Add", async () => {
-    sources.current = [{ kind: "gdrive", location: "folder/F1" }];
+    sources.current = [{ kind: "gdrive", location: "folder/F1", accountId: "a1" }];
     cmd.listGoogleDriveFolders.mockResolvedValue([{ location: "folder/F1", name: "Specs" }]);
     renderIt();
     expect(await screen.findByText("Added")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Specs" })).toBeNull();
   });
 
+  it("offers Add for an unlinked Drive source so it can be linked again", async () => {
+    sources.current = [{ kind: "gdrive", location: "folder/F1", accountId: null }];
+    cmd.listGoogleDriveFolders.mockResolvedValue([{ location: "folder/F1", name: "Specs" }]);
+    renderIt();
+    expect(await screen.findByRole("button", { name: "Add Specs" })).toBeInTheDocument();
+    expect(screen.queryByText("Added")).toBeNull();
+  });
+
   it("drills into a folder and searches by name", async () => {
     cmd.listGoogleDriveFolders.mockResolvedValue([{ location: "folder/F1", name: "Specs" }]);
     renderIt();
     fireEvent.click(await screen.findByRole("button", { name: "Open Specs" }));
-    await waitFor(() => expect(cmd.listGoogleDriveFolders).toHaveBeenCalledWith("folder/F1", null));
+    await waitFor(() => expect(cmd.listGoogleDriveFolders).toHaveBeenCalledWith("a1", "folder/F1", null));
 
     fireEvent.change(screen.getByLabelText("Search Drive folders"), { target: { value: " plans " } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    await waitFor(() => expect(cmd.listGoogleDriveFolders).toHaveBeenCalledWith(null, "plans"));
+    await waitFor(() => expect(cmd.listGoogleDriveFolders).toHaveBeenCalledWith("a1", null, "plans"));
   });
 
   it("shows why the list could not load", async () => {

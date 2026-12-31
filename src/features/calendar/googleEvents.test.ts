@@ -3,15 +3,17 @@ import type { GoogleEvent } from "@/lib/commands";
 import { dhakaWallClock, eventTimeLabel, eventsOnDay, toCalendarEvent } from "./googleEvents";
 
 const ev = (over: Partial<GoogleEvent>): GoogleEvent => ({
-  id: "a", calendarId: "me", calendarName: "Work", calendarColor: null, title: "Standup", description: null,
-  location: null, htmlLink: null, meetLink: null, allDay: false, startAt: "2026-12-06T20:30:00Z",
-  endAt: "2026-12-06T21:00:00Z", startDay: "2026-12-07", endDay: "2026-12-07", attendeeCount: 0, ...over,
+  accountId: "a1", accountEmail: "work@corp.example", id: "a", calendarId: "me", calendarName: "Work",
+  calendarColor: null, title: "Standup", description: null, location: null, htmlLink: null, meetLink: null,
+  allDay: false, startAt: "2026-12-06T20:30:00Z", endAt: "2026-12-06T21:00:00Z", startDay: "2026-12-07",
+  endDay: "2026-12-07", attendeeCount: 0, ...over,
 });
 
 describe("Google event helpers", () => {
   it("draws timed events at their Asia/Dhaka wall-clock time whatever the machine zone", () => {
     expect(dhakaWallClock("2026-12-06T20:30:00Z")).toBe("2026-12-07T02:30:00");
     const input = toCalendarEvent(ev({}));
+    expect(input.id).toBe("google:a1:me:a");
     expect(input.start).toBe("2026-12-07T02:30:00");
     expect(input.allDay).toBe(false);
     expect(input.editable).toBe(false);

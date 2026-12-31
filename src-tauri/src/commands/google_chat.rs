@@ -15,13 +15,15 @@ use time::OffsetDateTime;
 
 use super::google::map_google_err;
 use super::{AppState, CmdError};
+use crate::db::google as gdb;
 use crate::db::google_chat as cdb;
 use crate::db::slack::ThreadRow;
 use crate::db::teams::{ChatConversationRow, ChatMessageRow};
 use crate::google::calendar::format_instant;
 use crate::google::chat::{self, ParsedMessage, ParsedSpace};
 use crate::google::client::paginate;
-use crate::google::{GoogleError, GoogleState};
+use crate::google::{GoogleAccountHandle, GoogleError};
+use crate::modules::ModuleId;
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -55,7 +57,7 @@ pub trait ChatApi {
     async fn my_membership(&self, space: &str) -> Result<Value, GoogleError>;
 }
 
-impl ChatApi for GoogleState {
+impl ChatApi for GoogleAccountHandle {
     async fn spaces(&self) -> Result<Vec<Value>, GoogleError> {
         let paged = paginate("spaces", chat::MAX_SPACE_PAGES, |t| async move {
             self.get_json(&chat::spaces_url(t.as_deref())).await
@@ -234,10 +236,11 @@ fn message_row(space_id: &str, m: &ParsedMessage, me: Option<&str>) -> cdb::Mess
 }
 
 /// Read the account's spaces and rebuild the catch-up cache. A failure leaves
-/// the prior cache untouched; a generation change (sign-out, module disabled
-/// mid-flight) discards the result.
+/// the prior cache untouched; a generation change (sign-out, account move,
+/// module disabled mid-flight) discards the result.
 pub async fn sync_logic<A: ChatApi>(
     pool: &SqlitePool,
+    account_id: &str,
     generation: &AtomicU64,
     api: &A,
     now: OffsetDateTime,
@@ -252,8 +255,8 @@ pub async fn sync_logic<A: ChatApi>(
     spaces.sort_by_key(|s| std::cmp::Reverse(s.last_active));
     spaces.truncate(chat::MAX_SPACES);
 
-    // The viewer's own Chat id: stored once, looked up from my membership.
-    let mut me = crate::db::load_setting(pool, cdb::USER_ID_KEY)
+    // The viewer's own Chat id: stored once per account, looked up from my membership.
+    let mut me = gdb::load_sync_value(pool, account_id, cdb::USER_ID_KEY)
         .await
         .map_err(db_err)?;
     if me.is_none() {
@@ -360,6 +363,7 @@ pub async fn sync_logic<A: ChatApi>(
     }
     cdb::replace_catchup(
         pool,
+        account_id,
         &space_rows,
         &thread_rows,
         &msg_rows,
@@ -381,7 +385,7 @@ pub async fn catchup_logic(pool: &SqlitePool) -> Result<ChatCatchup, CmdError> {
         conversations: cdb::list_conversations(pool).await.map_err(e)?,
         mentions: cdb::list_mentions(pool).await.map_err(e)?,
         threads: cdb::list_threads(pool).await.map_err(e)?,
-        last_synced_at: crate::db::load_setting(pool, cdb::SYNCED_AT_KEY)
+        last_synced_at: gdb::latest_sync_value(pool, cdb::SYNCED_AT_KEY)
             .await
             .map_err(e)?,
     })
@@ -393,10 +397,18 @@ pub async fn catchup_logic(pool: &SqlitePool) -> Result<ChatCatchup, CmdError> {
 pub async fn sync_google_chat(state: State<'_, AppState>) -> Result<ChatSyncSummary, CmdError> {
     state.require(crate::modules::ModuleId::GoogleChat)?;
     let _g = state.google.chat_lock.lock().await;
+    let acct = gdb::accounts_for_service(&state.pool, ModuleId::GoogleChat)
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .into_iter()
+        .next()
+        .ok_or(CmdError::GoogleNotConfigured)?;
+    let handle = state.google.account(&acct.id);
     sync_logic(
         &state.pool,
+        &acct.id,
         &state.google.chat_generation,
-        &state.google,
+        handle.as_ref(),
         OffsetDateTime::now_utc(),
     )
     .await
@@ -419,7 +431,7 @@ pub async fn get_google_chat_messages(
         .map_err(|_| CmdError::Internal)
 }
 
-/// The https Google Chat link for a space (`room/<id>`, or `dm/<id>`).
+/// The https Google Chat link for a space (`room/<id>`, or `dm/<id>`), with `authuser`.
 #[tauri::command]
 pub async fn google_chat_open_link(
     state: State<'_, AppState>,
@@ -429,8 +441,18 @@ pub async fn google_chat_open_link(
     let kind = cdb::space_kind(&state.pool, &conversation_id)
         .await
         .map_err(|_| CmdError::Internal)?;
-    chat::open_url(&conversation_id, kind.as_deref().unwrap_or("channel"))
-        .ok_or(CmdError::InvalidInput)
+    let email = gdb::accounts_for_service(&state.pool, ModuleId::GoogleChat)
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .into_iter()
+        .next()
+        .and_then(|a| a.email);
+    chat::open_url(
+        &conversation_id,
+        kind.as_deref().unwrap_or("channel"),
+        email.as_deref(),
+    )
+    .ok_or(CmdError::InvalidInput)
 }
 
 #[cfg(test)]
@@ -582,9 +604,12 @@ mod tests {
     #[tokio::test]
     async fn sync_builds_unread_mentions_and_threads_and_skips_quiet_spaces() {
         let (_d, pool) = pool().await;
+        gdb::upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
         let fake = scenario();
         let gen = AtomicU64::new(0);
-        let summary = sync_logic(&pool, &gen, &fake, now()).await.unwrap();
+        let summary = sync_logic(&pool, "a1", &gen, &fake, now()).await.unwrap();
         assert_eq!(
             summary,
             ChatSyncSummary {
@@ -623,7 +648,7 @@ mod tests {
         );
         assert!(board.last_synced_at.is_some());
         assert_eq!(
-            crate::db::load_setting(&pool, cdb::USER_ID_KEY)
+            gdb::load_sync_value(&pool, "a1", cdb::USER_ID_KEY)
                 .await
                 .unwrap()
                 .as_deref(),
@@ -634,6 +659,9 @@ mod tests {
     #[tokio::test]
     async fn a_thread_i_never_posted_in_is_not_listed() {
         let (_d, pool) = pool().await;
+        gdb::upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
         let mut fake = scenario();
         let mut reply = msg(
             "B",
@@ -646,7 +674,7 @@ mod tests {
         reply["thread"] = json!({"name": "spaces/B/threads/T1"});
         fake.messages
             .insert("thread.name = spaces/B/threads/T1".into(), Ok(vec![reply]));
-        sync_logic(&pool, &AtomicU64::new(0), &fake, now())
+        sync_logic(&pool, "a1", &AtomicU64::new(0), &fake, now())
             .await
             .unwrap();
         assert!(catchup_logic(&pool).await.unwrap().threads.is_empty());
@@ -655,10 +683,13 @@ mod tests {
     #[tokio::test]
     async fn a_generation_change_discards_the_sync() {
         let (_d, pool) = pool().await;
+        gdb::upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
         let gen = Arc::new(AtomicU64::new(0));
         let mut fake = scenario();
         fake.bump = Some(gen.clone());
-        let res = sync_logic(&pool, &gen, &fake, now()).await;
+        let res = sync_logic(&pool, "a1", &gen, &fake, now()).await;
         assert!(matches!(res, Err(CmdError::WorkspaceChanged)));
         assert!(catchup_logic(&pool).await.unwrap().conversations.is_empty());
     }
@@ -666,15 +697,18 @@ mod tests {
     #[tokio::test]
     async fn an_unreadable_space_is_skipped_but_auth_failures_keep_the_cache() {
         let (_d, pool) = pool().await;
+        gdb::upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
         let gen = AtomicU64::new(0);
         let mut fake = scenario();
         fake.read.insert("A".into(), Err(GoogleError::Forbidden));
-        let ok = sync_logic(&pool, &gen, &fake, now()).await.unwrap();
+        let ok = sync_logic(&pool, "a1", &gen, &fake, now()).await.unwrap();
         assert_eq!(ok.conversation_count, 1);
 
         let mut fake = scenario();
         fake.messages.insert("A".into(), Err(GoogleError::Auth));
-        let res = sync_logic(&pool, &gen, &fake, now()).await;
+        let res = sync_logic(&pool, "a1", &gen, &fake, now()).await;
         assert!(matches!(res, Err(CmdError::GoogleAuth)));
         // The earlier cache (space B only) is untouched.
         let board = catchup_logic(&pool).await.unwrap();

@@ -3,6 +3,8 @@
 
 use sqlx::SqlitePool;
 
+use crate::db::google::save_sync_value_tx;
+
 use super::slack::ThreadRow;
 use super::teams::{ChatConversationRow, ChatMessageRow};
 
@@ -49,26 +51,11 @@ pub struct ThreadInsert {
     pub latest_message_id: String,
 }
 
-async fn upsert_setting(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    key: &str,
-    value: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO settings (key, value) VALUES (?1, ?2)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    )
-    .bind(key)
-    .bind(value)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
 /// Whole-cache replace in one transaction (all-or-nothing, like Teams). The
-/// viewer's Chat id is stored with it when it is known.
+/// viewer's Chat id and sync time are stored under `account_id`.
 pub async fn replace_catchup(
     pool: &SqlitePool,
+    account_id: &str,
     spaces: &[SpaceInsert],
     threads: &[ThreadInsert],
     messages: &[MessageInsert],
@@ -134,9 +121,9 @@ pub async fn replace_catchup(
         .await?;
     }
     if let Some(u) = user_id {
-        upsert_setting(&mut tx, USER_ID_KEY, u).await?;
+        save_sync_value_tx(&mut tx, account_id, USER_ID_KEY, u).await?;
     }
-    upsert_setting(&mut tx, SYNCED_AT_KEY, synced_at).await?;
+    save_sync_value_tx(&mut tx, account_id, SYNCED_AT_KEY, synced_at).await?;
     tx.commit().await
 }
 
@@ -148,7 +135,7 @@ pub async fn wipe_chat_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query("DELETE FROM settings WHERE key IN (?1, ?2)")
+    sqlx::query("DELETE FROM google_account_sync WHERE key IN (?1, ?2)")
         .bind(USER_ID_KEY)
         .bind(SYNCED_AT_KEY)
         .execute(&mut *tx)
@@ -256,9 +243,13 @@ mod tests {
     #[tokio::test]
     async fn migration_replace_and_reads_work_on_a_temp_db() {
         let (_d, pool) = pool().await;
+        crate::db::google::upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
         assert!(list_conversations(&pool).await.unwrap().is_empty());
         replace_catchup(
             &pool,
+            "a1",
             &[
                 space("A", "2026-12-10T10:00:01Z"),
                 space("B", "2026-12-10T10:00:05Z"),
@@ -299,19 +290,19 @@ mod tests {
         );
         assert_eq!(space_kind(&pool, "A").await.unwrap().as_deref(), Some("dm"));
         assert_eq!(
-            crate::db::load_setting(&pool, USER_ID_KEY)
+            crate::db::google::load_sync_value(&pool, "a1", USER_ID_KEY)
                 .await
                 .unwrap()
                 .as_deref(),
             Some("users/1")
         );
         // A second sync replaces the first and keeps the identity when none is given.
-        replace_catchup(&pool, &[], &[], &[], None, "2026-12-10T10:06:00Z")
+        replace_catchup(&pool, "a1", &[], &[], &[], None, "2026-12-10T10:06:00Z")
             .await
             .unwrap();
         assert!(list_conversations(&pool).await.unwrap().is_empty());
         assert!(list_threads(&pool).await.unwrap().is_empty());
-        assert!(crate::db::load_setting(&pool, USER_ID_KEY)
+        assert!(crate::db::google::load_sync_value(&pool, "a1", USER_ID_KEY)
             .await
             .unwrap()
             .is_some());
@@ -320,8 +311,12 @@ mod tests {
     #[tokio::test]
     async fn wipe_clears_rows_identity_and_sync_time() {
         let (_d, pool) = pool().await;
+        crate::db::google::upsert_account(&pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
         replace_catchup(
             &pool,
+            "a1",
             &[space("A", "t")],
             &[],
             &[msg("A", "1", false)],
@@ -334,11 +329,15 @@ mod tests {
         assert!(list_conversations(&pool).await.unwrap().is_empty());
         assert!(list_space_messages(&pool, "A").await.unwrap().is_empty());
         assert_eq!(
-            crate::db::load_setting(&pool, USER_ID_KEY).await.unwrap(),
+            crate::db::google::load_sync_value(&pool, "a1", USER_ID_KEY)
+                .await
+                .unwrap(),
             None
         );
         assert_eq!(
-            crate::db::load_setting(&pool, SYNCED_AT_KEY).await.unwrap(),
+            crate::db::google::load_sync_value(&pool, "a1", SYNCED_AT_KEY)
+                .await
+                .unwrap(),
             None
         );
     }

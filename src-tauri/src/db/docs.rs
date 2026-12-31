@@ -68,6 +68,9 @@ pub struct DocsSource {
     /// False while the provider behind the source is turned off (e.g. a GitHub
     /// repository with the GitHub module disabled). Set by the command layer.
     pub available: bool,
+    /// Google Drive only: the Google account that owns this source.
+    pub account_id: Option<String>,
+    pub account_email: Option<String>,
 }
 
 /// The row shape of the sources ⋈ meta query; `url` is derived, not stored.
@@ -80,6 +83,8 @@ struct SourceRow {
     repo: Option<String>,
     branch: Option<String>,
     location: Option<String>,
+    account_id: Option<String>,
+    account_email: Option<String>,
     last_synced_at: Option<String>,
     file_count: i64,
     truncated: bool,
@@ -89,6 +94,7 @@ impl SourceRow {
     /// `None` for a kind this build doesn't know (e.g. after a downgrade).
     fn into_source(self) -> Option<DocsSource> {
         let kind = DocsSourceKind::parse(&self.kind)?;
+        let account_email = self.account_email.filter(|e| !e.is_empty());
         let url = match (kind, &self.owner, &self.repo, &self.branch) {
             (DocsSourceKind::Github, Some(o), Some(r), Some(b)) => {
                 Some(format!("https://github.com/{o}/{r}/tree/{b}"))
@@ -102,7 +108,7 @@ impl SourceRow {
                 .location
                 .as_deref()
                 .and_then(crate::google::drive::Root::parse)
-                .map(|r| r.web_url()),
+                .map(|r| r.web_url(account_email.as_deref())),
             _ => None,
         };
         Some(DocsSource {
@@ -118,6 +124,8 @@ impl SourceRow {
             file_count: self.file_count,
             truncated: self.truncated,
             available: true,
+            account_id: self.account_id,
+            account_email,
         })
     }
 }
@@ -135,11 +143,14 @@ pub fn local_source_id(location: &str) -> String {
 }
 
 const SOURCE_SELECT: &str = "SELECT s.id, s.kind, s.name, s.owner, s.repo, s.branch, s.location,
+            s.google_account_id AS account_id,
+            NULLIF(a.email, '') AS account_email,
             m.last_synced_at,
             COALESCE(m.file_count, 0) AS file_count,
             COALESCE(m.truncated, 0)  AS truncated
      FROM docs_sources s
-     LEFT JOIN docs_sync_meta m ON m.source_id = s.id";
+     LEFT JOIN docs_sync_meta m ON m.source_id = s.id
+     LEFT JOIN google_accounts a ON a.id = s.google_account_id";
 
 /// All configured sources in insertion order.
 pub async fn list_docs_sources(pool: &SqlitePool) -> Result<Vec<DocsSource>, sqlx::Error> {
@@ -248,32 +259,53 @@ pub fn gdrive_source_id(location: &str) -> String {
     format!("gdrive:{location}")
 }
 
-/// Append a Google Drive source (`location` = `"folder/<id>"` or `"drive/<id>"`).
-/// Returns `false` if that folder is already a source.
+/// Append a Google Drive source (`location` = `"folder/<id>"` or `"drive/<id>"`)
+/// owned by `account_id`. Returns `false` if that folder is already a source.
 pub async fn insert_gdrive_docs_source(
     pool: &SqlitePool,
     name: &str,
     location: &str,
+    account_id: &str,
     created_at: &str,
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
-        "INSERT INTO docs_sources (id, kind, name, location, position, created_at)
-         VALUES (?1, 'gdrive', ?2, ?3,
-                 (SELECT COALESCE(MAX(position) + 1, 0) FROM docs_sources), ?4)
+        "INSERT INTO docs_sources (id, kind, name, location, google_account_id, position, created_at)
+         VALUES (?1, 'gdrive', ?2, ?3, ?4,
+                 (SELECT COALESCE(MAX(position) + 1, 0) FROM docs_sources), ?5)
          ON CONFLICT(id) DO NOTHING",
     )
     .bind(gdrive_source_id(location))
     .bind(name)
     .bind(location)
+    .bind(account_id)
     .bind(created_at)
     .execute(pool)
     .await?;
     Ok(result.rows_affected() > 0)
 }
 
+/// Relink an unlinked Google Drive source (`google_account_id IS NULL`) to
+/// `account_id`, keeping its name and position. Returns `false` if no unlinked
+/// row matched.
+pub async fn relink_gdrive_docs_source(
+    pool: &SqlitePool,
+    id: &str,
+    account_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE docs_sources SET google_account_id = ?2
+         WHERE id = ?1 AND google_account_id IS NULL",
+    )
+    .bind(id)
+    .bind(account_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
 /// Drop every Google Drive source's cached documents, export stamps and search
-/// index (sign-out, account switch or module data removal). The picked folders
-/// stay — they are Docs configuration, and signing in again simply re-exports them.
+/// index (module data removal or OAuth client change). The picked folders stay
+/// — they are Docs configuration.
 pub async fn wipe_gdrive_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     for table in [
@@ -287,6 +319,43 @@ pub async fn wipe_gdrive_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             "DELETE FROM {table} WHERE source_id IN
                (SELECT id FROM docs_sources WHERE kind = 'gdrive')"
         ))
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+/// Drop cached documents, export stamps and search index for `account_id`'s
+/// Drive sources only. Other accounts' Drive sources and caches stay untouched.
+/// When `detach_account` is true (sign-out), clears `google_account_id` on
+/// those sources so they don't point at a removed account.
+pub async fn wipe_gdrive_cache_for_account(
+    pool: &SqlitePool,
+    account_id: &str,
+    detach_account: bool,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    for table in [
+        "docs_files",
+        "docs_sync_meta",
+        "doc_chunks",
+        "doc_indexed_files",
+        "google_drive_files",
+    ] {
+        sqlx::query(&format!(
+            "DELETE FROM {table} WHERE source_id IN
+               (SELECT id FROM docs_sources WHERE kind = 'gdrive' AND google_account_id = ?1)"
+        ))
+        .bind(account_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if detach_account {
+        sqlx::query(
+            "UPDATE docs_sources SET google_account_id = NULL
+             WHERE kind = 'gdrive' AND google_account_id = ?1",
+        )
+        .bind(account_id)
         .execute(&mut *tx)
         .await?;
     }

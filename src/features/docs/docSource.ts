@@ -23,10 +23,14 @@ export function unavailableReason(kind: DocsSourceKind): string {
 }
 
 /** Secondary line for a source in the picker and Settings. */
-export function sourceDetail(source: DocsSource): string {
+export function sourceDetail(source: DocsSource, showDriveAccount = false): string {
   if (source.kind === "local") return source.location ?? "";
   if (source.kind === "clickup") return "ClickUp Doc";
-  if (source.kind === "gdrive") return "Google Drive folder";
+  if (source.kind === "gdrive") {
+    return showDriveAccount && source.accountEmail
+      ? `Google Drive · ${source.accountEmail}`
+      : "Google Drive folder";
+  }
   return `${source.owner}/${source.repo} · ${source.branch}`;
 }
 
