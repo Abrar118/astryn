@@ -1,0 +1,11 @@
+//! Local assistant client and helpers.
+
+pub mod approvals;
+pub mod chat;
+pub mod engine;
+pub mod items;
+pub mod router;
+pub mod schedule;
+pub mod store;
+pub mod tools;
+pub mod triage;

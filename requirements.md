@@ -597,6 +597,12 @@ The original F5 (daily standup: Done / In-progress / Blocked buckets) and F6 (we
 - **Behavior:** in the drawer, an "Docs & links" section to add a URL with optional title, note, and tags; list/edit/delete. Local-first (survives offline). `[CHOICE]` optional "also push to Linear as an attachment" toggle via `attachmentCreate`.
 - **AC:** links persist across restarts; editing/deleting works; they're scoped to the correct issue.
 
+### Assistant (Phase 3) `[REQ]`
+- **Ownership:** owned by the `Llm` module; all commands require `ModuleId::Llm`. Turning `Llm` off or removing its data bumps the assistant generation and calls `engine::shut_down` (unloading only a model Astryn loaded itself). On exit (`RunEvent::Exit`), shutdown runs with a 5-second timeout.
+- **Model lifecycle:** talks only to a local loopback `llama.cpp` router (`http://127.0.0.1` / `localhost` / `[::1]`). `assistant_status` returns `off` without a request when disabled. `OtherModelLoaded` errors keep the model's name so the UI can offer Replace.
+- **Triage & brief:** `list_attention` collects ranked items across enabled modules and works while the assistant is off (fixed order, no request). Labels record the current item version computed in Rust; unknown keys return `InvalidInput`. Two background timers (`assistant/schedule.rs`, every 30 s) return immediately when `Llm` or the assistant is off. One claims due reminders (`Reminder` notification). The other runs any due brief slot (no brief times are set by default; turning the assistant on or changing the times never runs a slot that already passed) (up to 4 hours late, crossing midnight, never with `replace: true`, never retried; emits `assistant-brief-changed` and notifies `Your brief is ready` without content), and unloads idle owned models. If the router is down, another model is loaded, or generation fails, a deterministic Rust fallback brief is saved with `byModel: false` and a one-line reason.
+- **Chat, tools & approvals:** chat shares MCP tools (plus `list_attention`, `list_reminders`, `set_reminder`, `propose_memory`; excludes `generate_report`) and streams via a Tauri `Channel<String>`. Untrusted data in triage and brief prompts sits inside `<item>` tags with no tools. Write tools and `propose_memory` create pending approvals digested by `(kind, payload)`. At startup, `fail_running` marks any interrupted `running` approval as `failed`.
+
 ---
 
 ## 10. Project structure

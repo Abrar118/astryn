@@ -8,6 +8,8 @@
 
 use serde::Serialize;
 
+/// Provider id of a local llama.cpp router server.
+pub const LLAMACPP: &str = "llamacpp";
 /// Provider id of the on-device model.
 pub const LOCAL: &str = "local";
 /// Provider id for any other OpenAI-compatible endpoint.
@@ -40,7 +42,16 @@ pub struct Preset {
     pub probe: Probe,
 }
 
-pub static PRESETS: [Preset; 6] = [
+pub static PRESETS: [Preset; 7] = [
+    Preset {
+        id: LLAMACPP,
+        label: "llama.cpp on this computer",
+        base_url: "http://127.0.0.1:8080",
+        default_model: "qwen4-35b-a3b",
+        needs_key: true,
+        url_style: UrlStyle::V1,
+        probe: Probe::Models,
+    },
     Preset {
         id: "ollama",
         label: "Ollama (local)",
@@ -164,7 +175,9 @@ mod tests {
     fn presets_are_well_formed_and_the_list_ends_with_local() {
         for p in &PRESETS {
             assert!(
-                p.base_url.starts_with("https://") || p.base_url.starts_with("http://localhost")
+                p.base_url.starts_with("https://")
+                    || p.base_url.starts_with("http://localhost")
+                    || p.base_url.starts_with("http://127.0.0.1")
             );
             assert!(!p.default_model.is_empty(), "{}", p.id);
         }

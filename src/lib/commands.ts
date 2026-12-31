@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type Channel } from "@tauri-apps/api/core";
 
 export type ConnectionStatus =
   | { state: "not_configured" }
@@ -1527,6 +1527,8 @@ export type McpStatus = {
   readWrite: boolean;
   /** Whether agents may read Google Chat mentions. */
   chat: boolean;
+  /** Whether agents may read Gmail messages. */
+  mail: boolean;
   port: number;
   listening: boolean;
   /** What the agent's MCP config launches (not a secret). */
@@ -1539,8 +1541,10 @@ export const getKeepRunning = (): Promise<boolean> => invoke("get_keep_running")
 export const setKeepRunning = (on: boolean): Promise<boolean> => invoke("set_keep_running", { on });
 
 export const getMcpStatus = (): Promise<McpStatus> => invoke("get_mcp_status");
-export const setMcpAccess = (access: Pick<McpStatus, "enabled" | "readWrite" | "chat">): Promise<McpStatus> =>
-  invoke("set_mcp_access", access);
+export const setMcpAccess = (
+  access: Pick<McpStatus, "enabled" | "readWrite" | "chat"> & { mail?: boolean },
+): Promise<McpStatus> =>
+  invoke("set_mcp_access", { ...access, mail: access.mail ?? null });
 export const regenerateMcpToken = (): Promise<McpStatus> => invoke("regenerate_mcp_token");
 export const getJiraStatus = (): Promise<JiraStatus> => invoke("get_jira_status");
 export const testJiraConnection = (): Promise<JiraStatus> => invoke("test_jira_connection");
@@ -1567,3 +1571,120 @@ export const listWhatsappAccounts = (): Promise<WhatsappAccount[]> => invoke("li
 export const addWhatsappAccount = (name: string): Promise<void> => invoke("add_whatsapp_account", { name });
 export const openWhatsappAccount = (id: string): Promise<void> => invoke("open_whatsapp_account", { id });
 export const removeWhatsappAccount = (id: string): Promise<void> => invoke("remove_whatsapp_account", { id });
+
+// ---- Local assistant (llama.cpp router on this computer) ----
+
+export type AssistantRouterState = "off" | "down" | "ready" | "unauthorized" | "error";
+
+export type AssistantStatus = {
+  enabled: boolean;
+  configured: boolean;
+  router: AssistantRouterState;
+  ourModel: string | null;
+  ourModelLoaded: boolean;
+  otherModel: string | null;
+};
+
+export type AssistantSettings = {
+  enabled: boolean;
+  briefTimes: string[];
+  idleMinutes: number;
+};
+
+export type AssistantBrief = {
+  day: string;
+  content: string;
+  byModel: boolean;
+  createdAt: string;
+};
+
+export type RankedItem = {
+  key: string;
+  version: string;
+  source: "ticket" | "meeting" | "pr" | "mail" | "chat";
+  context: string;
+  title: string;
+  detail: string;
+  rank: number;
+  sortAt: string;
+  priority: string | null;
+  reason: string | null;
+  action: string | null;
+  labelled: boolean | null;
+};
+
+export type LabelStats = {
+  labelled: number;
+  missedUrgent: number;
+  falseAlarms: number;
+  unscored: number;
+};
+
+export type AssistantMessage = {
+  id: number;
+  role: string;
+  content: string;
+  createdAt: string;
+};
+
+export type AssistantMemory = {
+  id: number;
+  text: string;
+  createdAt: string;
+};
+
+export type AssistantReminder = {
+  id: number;
+  text: string;
+  dueAt: string;
+  notifiedAt: string | null;
+  doneAt: string | null;
+  createdAt: string;
+};
+
+export type AssistantApproval = {
+  id: number;
+  kind: string;
+  payload: string;
+  summary: string;
+  status: string;
+  result: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+  digest: string;
+};
+
+export const assistantStatus = (): Promise<AssistantStatus> => invoke("assistant_status");
+export const getAssistantSettings = (): Promise<AssistantSettings> => invoke("get_assistant_settings");
+export const setAssistantSettings = (settings: AssistantSettings): Promise<AssistantSettings> =>
+  invoke("set_assistant_settings", { settings });
+export const runAssistantBrief = (replace: boolean): Promise<AssistantBrief> =>
+  invoke("run_assistant_brief", { replace });
+export const getAssistantBrief = (): Promise<AssistantBrief | null> => invoke("get_assistant_brief");
+export const listAttention = (): Promise<RankedItem[]> => invoke("list_attention");
+export const triageNow = (replace: boolean): Promise<number> => invoke("triage_now", { replace });
+export const labelAttention = (itemKey: string, urgent: boolean): Promise<void> =>
+  invoke("label_attention", { itemKey, urgent });
+export const getLabelStats = (): Promise<LabelStats> => invoke("get_label_stats");
+export const assistantSend = (
+  text: string,
+  replace: boolean,
+  onText: Channel<string>,
+): Promise<AssistantMessage> => invoke("assistant_send", { text, replace, onText });
+export const assistantCancel = (): Promise<void> => invoke("assistant_cancel");
+export const assistantHistory = (): Promise<AssistantMessage[]> => invoke("assistant_history");
+export const assistantClearHistory = (): Promise<void> => invoke("assistant_clear_history");
+export const listAssistantMemories = (): Promise<AssistantMemory[]> => invoke("list_assistant_memories");
+export const deleteAssistantMemory = (id: number): Promise<void> => invoke("delete_assistant_memory", { id });
+export const listAssistantReminders = (): Promise<AssistantReminder[]> => invoke("list_assistant_reminders");
+export const addAssistantReminder = (text: string, dueAt: string): Promise<AssistantReminder> =>
+  invoke("add_assistant_reminder", { text, dueAt });
+export const completeAssistantReminder = (id: number): Promise<void> =>
+  invoke("complete_assistant_reminder", { id });
+export const deleteAssistantReminder = (id: number): Promise<void> =>
+  invoke("delete_assistant_reminder", { id });
+export const listAssistantApprovals = (): Promise<AssistantApproval[]> => invoke("list_assistant_approvals");
+export const approveAssistantAction = (id: number, digest: string): Promise<Omit<AssistantApproval, "digest">> =>
+  invoke("approve_assistant_action", { id, digest });
+export const rejectAssistantAction = (id: number): Promise<Omit<AssistantApproval, "digest">> =>
+  invoke("reject_assistant_action", { id });

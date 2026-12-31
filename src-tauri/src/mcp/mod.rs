@@ -11,9 +11,10 @@
 //! `tools.rs`; nothing here exposes credentials or provider connections.
 
 mod auth;
+mod mail;
 mod protocol;
 pub mod shim;
-mod tools;
+pub(crate) mod tools;
 mod window;
 mod work;
 
@@ -37,6 +38,7 @@ pub const TOKEN_ACCOUNT: &str = "mcp_token";
 const ENABLED_KEY: &str = "mcp_enabled";
 const READ_WRITE_KEY: &str = "mcp_read_write";
 const CHAT_KEY: &str = "mcp_chat";
+const MAIL_KEY: &str = "mcp_mail";
 /// Longest request line accepted.
 const MAX_LINE: u64 = 1 << 20;
 const MAX_CONNECTIONS: usize = 8;
@@ -48,6 +50,8 @@ pub struct McpSettings {
     pub read_write: bool,
     /// Chat mentions are other people's messages, so they have their own switch.
     pub chat: bool,
+    /// Mail is other people's messages, so it has its own switch.
+    pub mail: bool,
 }
 
 #[derive(Serialize)]
@@ -56,6 +60,7 @@ pub struct McpStatus {
     pub enabled: bool,
     pub read_write: bool,
     pub chat: bool,
+    pub mail: bool,
     pub port: u16,
     pub listening: bool,
     /// What to put in the agent's MCP config (not a secret).
@@ -91,6 +96,7 @@ impl McpState {
             enabled: s.enabled,
             read_write: s.read_write,
             chat: s.chat,
+            mail: s.mail,
             port: DEFAULT_PORT,
             listening: *self.listening.lock().unwrap_or_else(|e| e.into_inner()),
             command: std::env::current_exe()
@@ -107,13 +113,15 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<McpSettings, sqlx::Error
         enabled: flag(db::load_setting(pool, ENABLED_KEY).await?),
         read_write: flag(db::load_setting(pool, READ_WRITE_KEY).await?),
         chat: flag(db::load_setting(pool, CHAT_KEY).await?),
+        mail: flag(db::load_setting(pool, MAIL_KEY).await?),
     })
 }
 
 async fn save_settings(pool: &SqlitePool, s: McpSettings) -> Result<(), sqlx::Error> {
     db::save_setting(pool, ENABLED_KEY, &s.enabled.to_string()).await?;
     db::save_setting(pool, READ_WRITE_KEY, &s.read_write.to_string()).await?;
-    db::save_setting(pool, CHAT_KEY, &s.chat.to_string()).await
+    db::save_setting(pool, CHAT_KEY, &s.chat.to_string()).await?;
+    db::save_setting(pool, MAIL_KEY, &s.mail.to_string()).await
 }
 
 fn new_token() -> Result<String, CmdError> {
@@ -342,9 +350,18 @@ mod tests {
             enabled: true,
             read_write: false,
             chat: true,
+            mail: false,
         };
         save_settings(&pool, chat_only).await.unwrap();
         assert_eq!(load_settings(&pool).await.unwrap(), chat_only);
+        let mail_only = McpSettings {
+            enabled: true,
+            read_write: false,
+            chat: false,
+            mail: true,
+        };
+        save_settings(&pool, mail_only).await.unwrap();
+        assert_eq!(load_settings(&pool).await.unwrap(), mail_only);
     }
 
     #[test]

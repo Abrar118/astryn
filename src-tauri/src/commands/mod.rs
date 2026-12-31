@@ -21,6 +21,7 @@ use crate::secrets::SecretStore;
 
 const LINEAR_KEY_ACCOUNT: &str = "linear_api_key";
 
+pub mod assistant;
 pub mod bitbucket;
 pub mod clickup;
 pub mod doc_links;
@@ -44,7 +45,7 @@ pub mod teams;
 pub mod whatsapp;
 
 const GITHUB_TOKEN_ACCOUNT: &str = "github_token";
-const LLM_API_KEY_ACCOUNT: &str = "llm_api_key";
+pub(crate) const LLM_API_KEY_ACCOUNT: &str = "llm_api_key";
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -228,6 +229,8 @@ pub enum CmdError {
     JiraForbidden,
     #[error("Jira rejected the request.")]
     JiraApi,
+    #[error("{0}")]
+    Assistant(String),
 }
 
 impl serde::Serialize for CmdError {
@@ -335,6 +338,7 @@ pub struct AppState {
     /// The id of the LATEST generate_report call; an in-flight LLM stream
     /// stops as soon as a newer generation claims this slot.
     pub llm_generation: AtomicU64,
+    pub assistant: crate::assistant::engine::AssistantState,
     pub bitbucket: crate::bitbucket::BitbucketState,
     pub gitlab: crate::gitlab::GitlabState,
     pub google: crate::google::GoogleState,
@@ -1503,6 +1507,90 @@ pub async fn create_label(
         name: l.name,
         color: l.color,
     })
+}
+
+/// An `AppState` over a temporary database with fake credentials.
+#[cfg(test)]
+pub(crate) async fn test_state(
+    enabled: &[crate::modules::ModuleId],
+) -> (tempfile::TempDir, AppState) {
+    use std::collections::{BTreeSet, HashMap};
+    use std::sync::atomic::AtomicU64;
+    use std::sync::{Arc, Mutex, RwLock};
+
+    use crate::bitbucket::{BitbucketClient, BitbucketState};
+    use crate::clickup::ClickUpClient;
+    use crate::github::GitHubClient;
+    use crate::gitlab::{GitlabState, GlabCli};
+    use crate::google::client::GoogleApi;
+    use crate::google::GoogleState;
+    use crate::jira::{JiraClient, JiraState, KeychainTokenProvider};
+    use crate::linear::{LinearClient, PersonalKeyProvider};
+    use crate::link_preview::cache::PreviewCache;
+    use crate::modules::ModuleState;
+    use crate::secrets::fake::FakeSecretStore;
+    use crate::secrets::SecretStore;
+    use crate::slack::SlackClient;
+    use crate::teams::GraphClient;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = crate::db::init_pool(&dir.path().join("astryn/t.db"))
+        .await
+        .unwrap();
+    let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
+    let state = AppState {
+        pool: pool.clone(),
+        modules: RwLock::new(ModuleState {
+            enabled: enabled.iter().copied().collect(),
+            onboarded: true,
+        }),
+        screens: RwLock::new(BTreeSet::new()),
+        secret_store: store.clone(),
+        credentials: Arc::new(PersonalKeyProvider::new(store.clone(), "linear_api_key")),
+        linear: LinearClient::new().unwrap(),
+        workspace_lock: tokio::sync::Mutex::new(()),
+        workspace_generation: AtomicU64::new(0),
+        rate_limited_until: AtomicU64::new(0),
+        link_preview_cache: tokio::sync::Mutex::new(PreviewCache::new(
+            1,
+            std::time::Duration::from_secs(1),
+        )),
+        link_preview_inflight: Mutex::new(HashMap::new()),
+        github_credentials: Arc::new(crate::github::fake::FakeGitHubCreds(None)),
+        github: GitHubClient::new().unwrap(),
+        github_lock: tokio::sync::Mutex::new(()),
+        github_generation: AtomicU64::new(0),
+        slack_credentials: Arc::new(crate::slack::fake::FakeSlackCreds(None)),
+        slack: SlackClient::new().unwrap(),
+        slack_lock: tokio::sync::Mutex::new(()),
+        slack_generation: AtomicU64::new(0),
+        teams_credentials: Arc::new(crate::teams::fake::FakeTeamsCreds::default()),
+        teams: GraphClient::new().unwrap(),
+        teams_lock: tokio::sync::Mutex::new(()),
+        teams_generation: AtomicU64::new(0),
+        teams_pending: tokio::sync::Mutex::new(None),
+        clickup_credentials: Arc::new(crate::clickup::fake::FakeClickUpCreds(None)),
+        clickup: ClickUpClient::new().unwrap(),
+        clickup_lock: tokio::sync::Mutex::new(()),
+        clickup_generation: AtomicU64::new(0),
+        llm_generation: AtomicU64::new(0),
+        assistant: crate::assistant::engine::AssistantState::default(),
+        bitbucket: BitbucketState::new(
+            Arc::new(crate::bitbucket::fake::FakeBitbucketCreds(None)),
+            BitbucketClient::new().unwrap(),
+        ),
+        gitlab: GitlabState::new(GlabCli::system()),
+        google: GoogleState::new(
+            crate::google::fake::creds(),
+            GoogleApi::new().unwrap(),
+            pool,
+        ),
+        jira: JiraState::new(
+            Arc::new(KeychainTokenProvider::new(store, "jira_api_token")),
+            JiraClient::new().unwrap(),
+        ),
+    };
+    (dir, state)
 }
 
 #[cfg(test)]

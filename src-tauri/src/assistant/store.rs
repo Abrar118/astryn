@@ -1,0 +1,848 @@
+//! Storage for the local assistant.
+
+use std::collections::HashSet;
+
+use serde::Serialize;
+use sqlx::SqlitePool;
+
+const MAX_MEMORIES: i64 = 50;
+
+const TABLES: [&str; 7] = [
+    "assistant_triage",
+    "assistant_labels",
+    "assistant_reminders",
+    "assistant_memories",
+    "assistant_messages",
+    "assistant_approvals",
+    "assistant_briefs",
+];
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriageRow {
+    pub item_key: String,
+    pub version: String,
+    pub priority: String,
+    pub reason: String,
+    pub suggested_action: String,
+    pub model: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelRow {
+    pub item_key: String,
+    pub version: String,
+    pub urgent: bool,
+    pub model_priority: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelStats {
+    pub labelled: i64,
+    pub missed_urgent: i64,
+    pub false_alarms: i64,
+    pub unscored: i64,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReminderRow {
+    pub id: i64,
+    pub text: String,
+    pub due_at: String,
+    pub notified_at: Option<String>,
+    pub done_at: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRow {
+    pub id: i64,
+    pub text: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageRow {
+    pub id: i64,
+    pub role: String,
+    pub content: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalRow {
+    pub id: i64,
+    pub kind: String,
+    pub payload: String,
+    pub summary: String,
+    pub status: String,
+    pub result: Option<String>,
+    pub created_at: String,
+    pub decided_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BriefRow {
+    pub day: String,
+    pub content: String,
+    pub by_model: bool,
+    pub created_at: String,
+}
+
+pub async fn save_triage(pool: &SqlitePool, rows: &[TriageRow]) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    for r in rows {
+        sqlx::query(
+            "INSERT INTO assistant_triage
+               (item_key, version, priority, reason, suggested_action, model, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(item_key) DO UPDATE SET
+               version = excluded.version,
+               priority = excluded.priority,
+               reason = excluded.reason,
+               suggested_action = excluded.suggested_action,
+               model = excluded.model,
+               created_at = excluded.created_at",
+        )
+        .bind(&r.item_key)
+        .bind(&r.version)
+        .bind(&r.priority)
+        .bind(&r.reason)
+        .bind(&r.suggested_action)
+        .bind(&r.model)
+        .bind(&r.created_at)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+pub async fn load_triage(pool: &SqlitePool) -> Result<Vec<TriageRow>, sqlx::Error> {
+    sqlx::query_as::<_, TriageRow>(
+        "SELECT item_key, version, priority, reason, suggested_action, model, created_at
+         FROM assistant_triage
+         ORDER BY item_key ASC",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Deletes triage rows whose key is not in `keep_keys`.
+/// Reads existing keys and deletes one by one in a transaction to avoid SQL variable limits.
+pub async fn prune_triage(pool: &SqlitePool, keep_keys: &[String]) -> Result<(), sqlx::Error> {
+    let keep: HashSet<&str> = keep_keys.iter().map(String::as_str).collect();
+    let mut tx = pool.begin().await?;
+    let existing: Vec<String> = sqlx::query_scalar("SELECT item_key FROM assistant_triage")
+        .fetch_all(&mut *tx)
+        .await?;
+    for key in existing {
+        if !keep.contains(key.as_str()) {
+            sqlx::query("DELETE FROM assistant_triage WHERE item_key = ?1")
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await
+}
+
+pub async fn save_label(
+    pool: &SqlitePool,
+    item_key: &str,
+    version: &str,
+    urgent: bool,
+    now: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO assistant_labels (item_key, version, urgent, model_priority, created_at)
+         VALUES (
+           ?1,
+           ?2,
+           ?3,
+           (SELECT priority FROM assistant_triage WHERE item_key = ?1 AND version = ?2),
+           ?4
+         )
+         ON CONFLICT(item_key) DO UPDATE SET
+           version = excluded.version,
+           urgent = excluded.urgent,
+           model_priority = excluded.model_priority,
+           created_at = excluded.created_at",
+    )
+    .bind(item_key)
+    .bind(version)
+    .bind(urgent)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn load_labels(pool: &SqlitePool) -> Result<Vec<LabelRow>, sqlx::Error> {
+    sqlx::query_as::<_, LabelRow>(
+        "SELECT item_key, version, urgent, model_priority, created_at
+         FROM assistant_labels
+         ORDER BY item_key ASC",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn label_stats(pool: &SqlitePool) -> Result<LabelStats, sqlx::Error> {
+    sqlx::query_as::<_, LabelStats>(
+        "SELECT
+           COUNT(*) AS labelled,
+           COALESCE(SUM(CASE WHEN model_priority IS NOT NULL AND urgent = 1 AND model_priority != 'urgent' THEN 1 ELSE 0 END), 0) AS missed_urgent,
+           COALESCE(SUM(CASE WHEN model_priority IS NOT NULL AND urgent = 0 AND model_priority = 'urgent' THEN 1 ELSE 0 END), 0) AS false_alarms,
+           COALESCE(SUM(CASE WHEN model_priority IS NULL THEN 1 ELSE 0 END), 0) AS unscored
+         FROM assistant_labels",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn add_reminder(
+    pool: &SqlitePool,
+    text: &str,
+    due_at: &str,
+    now: &str,
+) -> Result<i64, sqlx::Error> {
+    let res = sqlx::query(
+        "INSERT INTO assistant_reminders (text, due_at, created_at)
+         VALUES (?1, ?2, ?3)",
+    )
+    .bind(text)
+    .bind(due_at)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(res.last_insert_rowid())
+}
+
+pub async fn list_reminders(pool: &SqlitePool) -> Result<Vec<ReminderRow>, sqlx::Error> {
+    sqlx::query_as::<_, ReminderRow>(
+        "SELECT id, text, due_at, notified_at, done_at, created_at
+         FROM assistant_reminders
+         WHERE done_at IS NULL
+         ORDER BY due_at ASC, id ASC",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn claim_due_reminders(
+    pool: &SqlitePool,
+    now: &str,
+) -> Result<Vec<ReminderRow>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let mut rows = sqlx::query_as::<_, ReminderRow>(
+        "UPDATE assistant_reminders
+         SET notified_at = ?1
+         WHERE notified_at IS NULL AND done_at IS NULL AND due_at <= ?1
+         RETURNING id, text, due_at, notified_at, done_at, created_at",
+    )
+    .bind(now)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    rows.sort_by(|a, b| a.due_at.cmp(&b.due_at).then_with(|| a.id.cmp(&b.id)));
+    Ok(rows)
+}
+
+pub async fn complete_reminder(pool: &SqlitePool, id: i64, now: &str) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "UPDATE assistant_reminders
+         SET done_at = ?1
+         WHERE id = ?2 AND done_at IS NULL",
+    )
+    .bind(now)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() == 1)
+}
+
+pub async fn delete_reminder(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query("DELETE FROM assistant_reminders WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected() == 1)
+}
+
+/// Inserts a memory unless 50 already exist, checking the count in the same SQL statement.
+pub async fn add_memory(
+    pool: &SqlitePool,
+    text: &str,
+    now: &str,
+) -> Result<Option<i64>, sqlx::Error> {
+    let res = sqlx::query(
+        "INSERT INTO assistant_memories (text, created_at)
+         SELECT ?1, ?2
+         WHERE (SELECT COUNT(*) FROM assistant_memories) < ?3",
+    )
+    .bind(text)
+    .bind(now)
+    .bind(MAX_MEMORIES)
+    .execute(pool)
+    .await?;
+    if res.rows_affected() == 1 {
+        Ok(Some(res.last_insert_rowid()))
+    } else {
+        Ok(None)
+    }
+}
+
+pub async fn list_memories(pool: &SqlitePool) -> Result<Vec<MemoryRow>, sqlx::Error> {
+    sqlx::query_as::<_, MemoryRow>(
+        "SELECT id, text, created_at
+         FROM assistant_memories
+         ORDER BY created_at ASC, id ASC",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn delete_memory(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query("DELETE FROM assistant_memories WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected() == 1)
+}
+
+pub async fn add_message(
+    pool: &SqlitePool,
+    role: &str,
+    content: &str,
+    now: &str,
+) -> Result<i64, sqlx::Error> {
+    let res = sqlx::query(
+        "INSERT INTO assistant_messages (role, content, created_at)
+         VALUES (?1, ?2, ?3)",
+    )
+    .bind(role)
+    .bind(content)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(res.last_insert_rowid())
+}
+
+/// Returns the newest `limit` messages ordered oldest first.
+pub async fn list_messages(pool: &SqlitePool, limit: i64) -> Result<Vec<MessageRow>, sqlx::Error> {
+    sqlx::query_as::<_, MessageRow>(
+        "SELECT id, role, content, created_at
+         FROM (
+           SELECT id, role, content, created_at
+           FROM assistant_messages
+           ORDER BY id DESC
+           LIMIT ?1
+         )
+         ORDER BY id ASC",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn clear_messages(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM assistant_messages")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn add_approval(
+    pool: &SqlitePool,
+    kind: &str,
+    payload: &str,
+    summary: &str,
+    now: &str,
+) -> Result<i64, sqlx::Error> {
+    let res = sqlx::query(
+        "INSERT INTO assistant_approvals (kind, payload, summary, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+    )
+    .bind(kind)
+    .bind(payload)
+    .bind(summary)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(res.last_insert_rowid())
+}
+
+/// Lists up to `limit` approvals with pending rows first, then newest first.
+pub async fn list_approvals(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<ApprovalRow>, sqlx::Error> {
+    sqlx::query_as::<_, ApprovalRow>(
+        "SELECT id, kind, payload, summary, status, result, created_at, decided_at
+         FROM assistant_approvals
+         ORDER BY (status = 'pending') DESC, id DESC
+         LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn get_approval(pool: &SqlitePool, id: i64) -> Result<Option<ApprovalRow>, sqlx::Error> {
+    sqlx::query_as::<_, ApprovalRow>(
+        "SELECT id, kind, payload, summary, status, result, created_at, decided_at
+         FROM assistant_approvals
+         WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn claim_approval(pool: &SqlitePool, id: i64, now: &str) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "UPDATE assistant_approvals
+         SET status = 'running', decided_at = ?1
+         WHERE id = ?2 AND status = 'pending'",
+    )
+    .bind(now)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() == 1)
+}
+
+pub async fn reject_approval(pool: &SqlitePool, id: i64, now: &str) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "UPDATE assistant_approvals
+         SET status = 'rejected', decided_at = ?1
+         WHERE id = ?2 AND status = 'pending'",
+    )
+    .bind(now)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() == 1)
+}
+
+pub async fn finish_approval(
+    pool: &SqlitePool,
+    id: i64,
+    ok: bool,
+    result: &str,
+) -> Result<(), sqlx::Error> {
+    let status = if ok { "done" } else { "failed" };
+    sqlx::query(
+        "UPDATE assistant_approvals
+         SET status = ?1, result = ?2
+         WHERE id = ?3 AND status = 'running'",
+    )
+    .bind(status)
+    .bind(result)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Marks every in-flight approval as failed at startup; never reverts to pending.
+pub async fn fail_running(pool: &SqlitePool, note: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE assistant_approvals
+         SET status = 'failed', result = ?1
+         WHERE status = 'running'",
+    )
+    .bind(note)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn save_brief(
+    pool: &SqlitePool,
+    day: &str,
+    content: &str,
+    by_model: bool,
+    now: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO assistant_briefs (day, content, by_model, created_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(day) DO UPDATE SET
+           content = excluded.content,
+           by_model = excluded.by_model,
+           created_at = excluded.created_at",
+    )
+    .bind(day)
+    .bind(content)
+    .bind(by_model)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn latest_brief(pool: &SqlitePool) -> Result<Option<BriefRow>, sqlx::Error> {
+    sqlx::query_as::<_, BriefRow>(
+        "SELECT day, content, by_model, created_at
+         FROM assistant_briefs
+         ORDER BY day DESC
+         LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Deletes every row across all seven assistant tables in one transaction.
+pub async fn wipe(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    for table in TABLES {
+        sqlx::query(&format!("DELETE FROM {table}"))
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn pool() -> (tempfile::TempDir, SqlitePool) {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::db::init_pool(&dir.path().join("astryn/t.db"))
+            .await
+            .unwrap();
+        (dir, pool)
+    }
+
+    fn triage(key: &str, version: &str, priority: &str) -> TriageRow {
+        TriageRow {
+            item_key: key.into(),
+            version: version.into(),
+            priority: priority.into(),
+            reason: "reason".into(),
+            suggested_action: "action".into(),
+            model: "local".into(),
+            created_at: "2026-12-30T09:00:00Z".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn label_stats_counts_all_four_cases() {
+        let (_d, pool) = pool().await;
+        let now = "2026-12-30T09:00:00Z";
+        assert_eq!(
+            label_stats(&pool).await.unwrap(),
+            LabelStats {
+                labelled: 0,
+                missed_urgent: 0,
+                false_alarms: 0,
+                unscored: 0,
+            }
+        );
+
+        save_triage(
+            &pool,
+            &[
+                triage("tp", "v1", "urgent"),
+                triage("tn", "v1", "later"),
+                triage("missed", "v1", "today"),
+                triage("false_alarm", "v1", "urgent"),
+            ],
+        )
+        .await
+        .unwrap();
+
+        save_label(&pool, "tp", "v1", true, now).await.unwrap();
+        save_label(&pool, "tn", "v1", false, now).await.unwrap();
+        save_label(&pool, "missed", "v1", true, now).await.unwrap();
+        save_label(&pool, "false_alarm", "v1", false, now)
+            .await
+            .unwrap();
+        save_label(&pool, "unscored_urgent", "v1", true, now)
+            .await
+            .unwrap();
+        save_label(&pool, "unscored_not_urgent", "v1", false, now)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            label_stats(&pool).await.unwrap(),
+            LabelStats {
+                labelled: 6,
+                missed_urgent: 1,
+                false_alarms: 1,
+                unscored: 2,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn label_keeps_old_model_priority_when_triage_changes_later() {
+        let (_d, pool) = pool().await;
+        save_triage(&pool, &[triage("k1", "v1", "later")])
+            .await
+            .unwrap();
+        save_label(&pool, "k1", "v1", true, "2026-12-30T09:00:00Z")
+            .await
+            .unwrap();
+        save_triage(&pool, &[triage("k1", "v1", "urgent")])
+            .await
+            .unwrap();
+
+        let priority: Option<String> =
+            sqlx::query_scalar("SELECT model_priority FROM assistant_labels WHERE item_key = 'k1'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(priority.as_deref(), Some("later"));
+        assert_eq!(label_stats(&pool).await.unwrap().missed_urgent, 1);
+    }
+
+    #[tokio::test]
+    async fn label_with_different_version_is_unscored() {
+        let (_d, pool) = pool().await;
+        save_triage(&pool, &[triage("k1", "v1", "urgent")])
+            .await
+            .unwrap();
+        save_label(&pool, "k1", "v2", false, "2026-12-30T09:00:00Z")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            load_labels(&pool).await.unwrap(),
+            vec![LabelRow {
+                item_key: "k1".into(),
+                version: "v2".into(),
+                urgent: false,
+                model_priority: None,
+                created_at: "2026-12-30T09:00:00Z".into(),
+            }]
+        );
+        assert_eq!(
+            label_stats(&pool).await.unwrap(),
+            LabelStats {
+                labelled: 1,
+                missed_urgent: 0,
+                false_alarms: 0,
+                unscored: 1,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn prune_triage_removes_only_unlisted_keys() {
+        let (_d, pool) = pool().await;
+        save_triage(
+            &pool,
+            &[triage("a", "v1", "today"), triage("b", "v1", "later")],
+        )
+        .await
+        .unwrap();
+        prune_triage(&pool, &["b".to_string()]).await.unwrap();
+        let rows = load_triage(&pool).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].item_key, "b");
+    }
+
+    #[tokio::test]
+    async fn due_reminder_is_claimed_once_and_done_reminder_is_never_claimed() {
+        let (_d, pool) = pool().await;
+        let now = "2026-12-30T10:00:00Z";
+        let due_id = add_reminder(&pool, "due", "2026-12-30T09:30:00Z", now)
+            .await
+            .unwrap();
+        let future_id = add_reminder(&pool, "future", "2026-12-30T11:00:00Z", now)
+            .await
+            .unwrap();
+        let done_id = add_reminder(&pool, "done", "2026-12-30T09:00:00Z", now)
+            .await
+            .unwrap();
+        assert!(complete_reminder(&pool, done_id, now).await.unwrap());
+        assert!(!complete_reminder(&pool, done_id, now).await.unwrap());
+
+        let listed = list_reminders(&pool).await.unwrap();
+        assert_eq!(
+            listed.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![due_id, future_id]
+        );
+
+        let claimed = claim_due_reminders(&pool, now).await.unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].id, due_id);
+        assert_eq!(claimed[0].notified_at.as_deref(), Some(now));
+
+        assert!(claim_due_reminders(&pool, now).await.unwrap().is_empty());
+        assert!(delete_reminder(&pool, future_id).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn memories_are_capped_at_fifty() {
+        let (_d, pool) = pool().await;
+        let now = "2026-12-30T09:00:00Z";
+        for i in 0..50 {
+            let id = add_memory(&pool, &format!("mem {i}"), now).await.unwrap();
+            assert!(id.is_some(), "expected insert {i} to succeed");
+        }
+        assert_eq!(add_memory(&pool, "mem 50", now).await.unwrap(), None);
+        let memories = list_memories(&pool).await.unwrap();
+        assert_eq!(memories.len(), 50);
+        assert!(delete_memory(&pool, memories[0].id).await.unwrap());
+        assert!(add_memory(&pool, "mem 51", now).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn messages_return_newest_limit_oldest_first() {
+        let (_d, pool) = pool().await;
+        let now = "2026-12-30T09:00:00Z";
+        for i in 1..=5 {
+            add_message(&pool, "user", &format!("m{i}"), now)
+                .await
+                .unwrap();
+        }
+        let msgs = list_messages(&pool, 3).await.unwrap();
+        assert_eq!(
+            msgs.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(),
+            vec!["m3", "m4", "m5"]
+        );
+        clear_messages(&pool).await.unwrap();
+        assert!(list_messages(&pool, 10).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn concurrent_claim_approval_gives_exactly_one_true() {
+        let (_d, pool) = pool().await;
+        let id = add_approval(&pool, "kind", "{}", "summary", "2026-12-30T09:00:00Z")
+            .await
+            .unwrap();
+        let (a, b) = tokio::join!(
+            claim_approval(&pool, id, "2026-12-30T09:01:00Z"),
+            claim_approval(&pool, id, "2026-12-30T09:01:01Z"),
+        );
+        let wins = [a.unwrap(), b.unwrap()].into_iter().filter(|&x| x).count();
+        assert_eq!(wins, 1);
+        let row = get_approval(&pool, id).await.unwrap().unwrap();
+        assert_eq!(row.status, "running");
+        assert!(row.decided_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn reject_after_claim_is_false_and_finish_after_reject_changes_nothing() {
+        let (_d, pool) = pool().await;
+        let now = "2026-12-30T09:00:00Z";
+        let claimed = add_approval(&pool, "k", "{}", "s1", now).await.unwrap();
+        let rejected = add_approval(&pool, "k", "{}", "s2", now).await.unwrap();
+
+        assert!(claim_approval(&pool, claimed, now).await.unwrap());
+        assert!(!reject_approval(&pool, claimed, now).await.unwrap());
+        assert_eq!(
+            get_approval(&pool, claimed).await.unwrap().unwrap().status,
+            "running"
+        );
+
+        assert!(reject_approval(&pool, rejected, now).await.unwrap());
+        finish_approval(&pool, rejected, true, "should not apply")
+            .await
+            .unwrap();
+        let row = get_approval(&pool, rejected).await.unwrap().unwrap();
+        assert_eq!(row.status, "rejected");
+        assert_eq!(row.result, None);
+    }
+
+    #[tokio::test]
+    async fn fail_running_only_fails_running_approvals() {
+        let (_d, pool) = pool().await;
+        let now = "2026-12-30T09:00:00Z";
+        let pending = add_approval(&pool, "k", "{}", "pending", now)
+            .await
+            .unwrap();
+        let running = add_approval(&pool, "k", "{}", "running", now)
+            .await
+            .unwrap();
+        let done = add_approval(&pool, "k", "{}", "done", now).await.unwrap();
+        let rejected = add_approval(&pool, "k", "{}", "rejected", now)
+            .await
+            .unwrap();
+
+        assert!(claim_approval(&pool, running, now).await.unwrap());
+        assert!(claim_approval(&pool, done, now).await.unwrap());
+        finish_approval(&pool, done, true, "ok").await.unwrap();
+        assert!(reject_approval(&pool, rejected, now).await.unwrap());
+
+        let listed = list_approvals(&pool, 10).await.unwrap();
+        assert_eq!(listed[0].id, pending);
+
+        fail_running(&pool, "app restarted").await.unwrap();
+        assert_eq!(
+            get_approval(&pool, pending).await.unwrap().unwrap().status,
+            "pending"
+        );
+        let running_row = get_approval(&pool, running).await.unwrap().unwrap();
+        assert_eq!(running_row.status, "failed");
+        assert_eq!(running_row.result.as_deref(), Some("app restarted"));
+        let done_row = get_approval(&pool, done).await.unwrap().unwrap();
+        assert_eq!(done_row.status, "done");
+        assert_eq!(done_row.result.as_deref(), Some("ok"));
+        assert_eq!(
+            get_approval(&pool, rejected).await.unwrap().unwrap().status,
+            "rejected"
+        );
+    }
+
+    #[tokio::test]
+    async fn briefs_upsert_and_return_latest() {
+        let (_d, pool) = pool().await;
+        assert_eq!(latest_brief(&pool).await.unwrap(), None);
+        save_brief(&pool, "2026-12-29", "old", false, "2026-12-29T09:00:00Z")
+            .await
+            .unwrap();
+        save_brief(&pool, "2026-12-30", "v1", false, "2026-12-30T09:00:00Z")
+            .await
+            .unwrap();
+        save_brief(&pool, "2026-12-30", "v2", true, "2026-12-30T09:05:00Z")
+            .await
+            .unwrap();
+
+        let latest = latest_brief(&pool).await.unwrap().unwrap();
+        assert_eq!(latest.day, "2026-12-30");
+        assert_eq!(latest.content, "v2");
+        assert!(latest.by_model);
+    }
+
+    #[tokio::test]
+    async fn wipe_empties_all_seven_tables() {
+        let (_d, pool) = pool().await;
+        let now = "2026-12-30T09:00:00Z";
+        save_triage(&pool, &[triage("k1", "v1", "today")])
+            .await
+            .unwrap();
+        save_label(&pool, "k1", "v1", true, now).await.unwrap();
+        add_reminder(&pool, "rem", now, now).await.unwrap();
+        add_memory(&pool, "mem", now).await.unwrap();
+        add_message(&pool, "user", "hi", now).await.unwrap();
+        add_approval(&pool, "kind", "{}", "sum", now).await.unwrap();
+        save_brief(&pool, "2026-12-30", "brief", true, now)
+            .await
+            .unwrap();
+
+        wipe(&pool).await.unwrap();
+
+        for table in TABLES {
+            let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(n, 0, "{table} not emptied");
+        }
+    }
+}
