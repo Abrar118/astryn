@@ -6,7 +6,7 @@
 
 web
 
-Rendered in a Tauri 2 desktop webview on macOS, Windows, and Linux. Desktop-only; no mobile or browser-hosted target.
+Rendered in a Tauri 2 desktop webview on macOS, Windows, and Linux. The desktop app is the product. Planned: a small phone web app for the assistant only (brief, chat, approvals), served by the desktop app over the owner's private network. No public hosting.
 
 ## Users
 

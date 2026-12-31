@@ -84,6 +84,22 @@ The user already lives in Linear for issue tracking at work. The point of this a
 
 9. **Slack catch-up board** — read-only unread mentions/DMs/threads/channels for one workspace. Surfaces what needs attention since last session, with Linear issue chips on relevant messages and an "Open in Slack" deep link. Auth is session-token auto-extraction on macOS or a pasted `xoxp` user token (see §4); no OAuth server required.
 
+### In scope (Phase 3): personal assistant `[REQ]`
+
+Owner decision, 2026-12-30. Built in this order; each step must build and run on its own before the next starts.
+
+10. **Lighter app, simpler navigation** — a disabled module loads no screen code, opens no provider connection and runs no timer or sync (its compiled Rust code stays in the binary). A sidebar with Today, Inbox, Work, Calendar, Docs and Settings replaces the dock.
+11. **Several Google accounts** — sign-in, scopes and sync state per account, with the owner choosing which account serves Gmail, Calendar, Drive, Chat and Tasks. Gmail also reads message text, read mail and sent mail, to find threads left unanswered.
+12. **Assistant** — a local model (Qwen4 through the owner's llama.cpp router) triages new items and offers a morning brief, chat, memory and an approval queue. It shares one tool set with the MCP server. Without a model, the fixed ranking still works.
+13. **Phone companion** — a small web app for the brief, chat, approvals and notifications, reached only over the owner's private network (Tailscale) with its own login. The MCP port stays loopback-only.
+14. **Actions** — calendar events, Jira comments and transitions, starting Claude Code or Antigravity in an allowlisted project folder, pushing a branch and opening a PR or MR.
+
+Assistant rules:
+
+- Without approval it may only read, summarize and set private reminders. Every other action needs the owner's explicit approval.
+- The step that reads mail, chat or ticket text has no tools, because that text is untrusted.
+- It never pushes to a default branch.
+
 ### Out of scope `[EXT]`
 
 - Slack huddles (live socket), reply/compose, mark-as-read, multi-workspace Slack, and Slack/Discord OAuth.
@@ -661,4 +677,4 @@ Resolved during build:
 
 ## 14. Non-goals restated `[EXT]`
 
-The following remain out of scope: **Slack huddles** (live socket), **reply/compose** in Slack from within Astryn, **mark-as-read** write-back, **multi-workspace** Slack, **Slack/Discord OAuth** (the Phase 2 iter 1 flow uses session-token auto-extraction on macOS or a user-pasted `xoxp` token), **Windows/Linux Slack auto-extraction** (different DPAPI/libsecret key-derivation path; the manual `xoxp` fallback covers these platforms today), **Discord integration**, **multi-user / team sharing**, and **OAuth-based Linear auth**. Leave clean seams (provider trait for auth, source-agnostic `activity` table, `SlackCredentialProvider` for a future OAuth swap) but implement none of the above yet. LLM use is limited to the optional Reports prose pass (§13 item 6); broader LLM features remain a future phase.
+The following remain out of scope: **Slack huddles** (live socket), **reply/compose** in Slack from within Astryn, **mark-as-read** write-back, **multi-workspace** Slack, **Slack/Discord OAuth** (the Phase 2 iter 1 flow uses session-token auto-extraction on macOS or a user-pasted `xoxp` token), **Windows/Linux Slack auto-extraction** (different DPAPI/libsecret key-derivation path; the manual `xoxp` fallback covers these platforms today), **Discord integration**, **multi-user / team sharing**, and **OAuth-based Linear auth**. Leave clean seams (provider trait for auth, source-agnostic `activity` table, `SlackCredentialProvider` for a future OAuth swap) but implement none of the above yet. LLM use covers the optional Reports prose pass (§13 item 6) and the Phase 3 assistant (§2); other LLM features remain out of scope.
