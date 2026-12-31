@@ -100,7 +100,10 @@ fn parse_embeddings(v: &Value, expected: usize) -> Result<Vec<Vec<f32>>, String>
         .and_then(Value::as_array)
         .ok_or_else(|| "missing data array".to_string())?;
     if items.len() != expected {
-        return Err(format!("expected {expected} embeddings, got {}", items.len()));
+        return Err(format!(
+            "expected {expected} embeddings, got {}",
+            items.len()
+        ));
     }
     let mut indexed = Vec::with_capacity(expected);
     for item in items {
@@ -114,10 +117,7 @@ fn parse_embeddings(v: &Value, expected: usize) -> Result<Vec<Vec<f32>>, String>
             .and_then(Value::as_array)
             .ok_or_else(|| "missing embedding vector".to_string())?;
         if raw.len() != EMBEDDING_DIM {
-            return Err(format!(
-                "expected {EMBEDDING_DIM} dims, got {}",
-                raw.len()
-            ));
+            return Err(format!("expected {EMBEDDING_DIM} dims, got {}", raw.len()));
         }
         let mut vec = Vec::with_capacity(EMBEDDING_DIM);
         for num in raw {
@@ -262,7 +262,9 @@ impl LlamaEmbedder {
 
     fn warm_up(&self) -> Result<(), String> {
         let mut vecs = self.embed_raw(&["warm up".to_string()])?;
-        let v = vecs.pop().ok_or_else(|| "empty trial embedding".to_string())?;
+        let v = vecs
+            .pop()
+            .ok_or_else(|| "empty trial embedding".to_string())?;
         if v.len() != EMBEDDING_DIM || !v.iter().all(|x| x.is_finite()) {
             return Err("invalid trial embedding".to_string());
         }
@@ -397,11 +399,16 @@ mod tests {
         let gpu = LlamaEmbedder::start(&server, &dir).unwrap();
 
         let mut texts: Vec<String> = (0..35)
-            .map(|i| format!("Document {i}: annual leave policy and deployment steps for team {i}."))
+            .map(|i| {
+                format!("Document {i}: annual leave policy and deployment steps for team {i}.")
+            })
             .collect();
         // Five passages deliberately longer than 512 tokens to verify truncation parity.
         for i in 0..5 {
-            texts.push(format!("Long doc {i}: {}", "architecture design review notes ".repeat(220)));
+            texts.push(format!(
+                "Long doc {i}: {}",
+                "architecture design review notes ".repeat(220)
+            ));
         }
         assert_eq!(texts.len(), 40);
 

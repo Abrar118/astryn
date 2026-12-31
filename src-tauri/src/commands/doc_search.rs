@@ -68,9 +68,7 @@ pub fn validate_gpu_server_path(path: &Path) -> Result<(), CmdError> {
         )));
     }
     if !path.is_file() {
-        return Err(CmdError::Assistant(
-            "That file can't be read.".to_string(),
-        ));
+        return Err(CmdError::Assistant("That file can't be read.".to_string()));
     }
     Ok(())
 }

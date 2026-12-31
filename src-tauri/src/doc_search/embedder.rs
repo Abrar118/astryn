@@ -62,8 +62,8 @@ pub(crate) fn pick_device() -> (Device, bool) {
 /// Padding is enabled for batched candle tensors and disabled for llama-server.
 pub(crate) fn load_tokenizer(dir: &Path, pad: bool) -> Result<Tokenizer, String> {
     let err = |what: &str, e: &dyn std::fmt::Display| format!("{what}: {e}");
-    let mut tokenizer = Tokenizer::from_file(dir.join("tokenizer.json"))
-        .map_err(|e| err("tokenizer.json", &e))?;
+    let mut tokenizer =
+        Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| err("tokenizer.json", &e))?;
     if pad {
         tokenizer.with_padding(Some(PaddingParams::default()));
     } else {

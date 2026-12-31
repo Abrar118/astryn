@@ -13,8 +13,7 @@ use crate::phone::{events, guard, server, store};
 
 pub const PHONE_CHANGED_EVENT: &str = "phone-changed";
 const PAIRING_EXPIRES_IN_SECONDS: u64 = 300;
-const INVALID_HOST_MSG: &str =
-    "Enter this PC's full Tailscale name, like my-pc.tail1234.ts.net.";
+const INVALID_HOST_MSG: &str = "Enter this PC's full Tailscale name, like my-pc.tail1234.ts.net.";
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
