@@ -4,6 +4,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Conversation } from "./Conversation";
 import type { ChannelView, MessageRow } from "./api";
 
+const renderCounter = vi.hoisted(() => ({ dayKeyCalls: 0 }));
+
+vi.mock("./events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./events")>();
+  return {
+    ...actual,
+    dhakaDayKey: (...args: Parameters<typeof actual.dhakaDayKey>) => {
+      renderCounter.dayKeyCalls += 1;
+      return actual.dhakaDayKey(...args);
+    },
+  };
+});
+
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -296,5 +309,120 @@ describe("Conversation", () => {
     textarea.dispatchEvent(enterEvent);
     expect(enterEvent.defaultPrevented).toBe(false);
     expect(screen.getByRole("button", { name: "Send" })).toHaveClass("on");
+  });
+
+  it("does not re-render MessageList while streaming or typing", () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+    const messages: MessageRow[] = [
+      { id: 1, role: "user", content: "Hi", createdAt: "2026-12-30T03:00:00Z" },
+    ];
+    const channels = [MAIN_CHANNEL, WORK_CHANNEL];
+    const onDraftChange = vi.fn();
+    const onBack = vi.fn();
+    const onOpenChannel = vi.fn();
+    const onChannelUpdated = vi.fn();
+    const onChannelDeleted = vi.fn();
+    const onChannelRead = vi.fn();
+    const onMessageSent = vi.fn();
+    const onStopRequested = vi.fn();
+    const onSignedOut = vi.fn();
+
+    renderCounter.dayKeyCalls = 0;
+    const { rerender } = render(
+      <Conversation
+        channel={WORK_CHANNEL}
+        channels={channels}
+        messages={messages}
+        loading={false}
+        loadError={null}
+        draft=""
+        streaming={null}
+        onDraftChange={onDraftChange}
+        onBack={onBack}
+        onOpenChannel={onOpenChannel}
+        onChannelUpdated={onChannelUpdated}
+        onChannelDeleted={onChannelDeleted}
+        onChannelRead={onChannelRead}
+        onMessageSent={onMessageSent}
+        onStopRequested={onStopRequested}
+        onSignedOut={onSignedOut}
+      />,
+    );
+    expect(renderCounter.dayKeyCalls).toBe(1);
+
+    renderCounter.dayKeyCalls = 0;
+    for (const text of ["H", "He", "Hello", "Hello world"]) {
+      rerender(
+        <Conversation
+          channel={WORK_CHANNEL}
+          channels={channels}
+          messages={messages}
+          loading={false}
+          loadError={null}
+          draft=""
+          streaming={{ channelId: WORK_CHANNEL.id, text }}
+          onDraftChange={onDraftChange}
+          onBack={onBack}
+          onOpenChannel={onOpenChannel}
+          onChannelUpdated={onChannelUpdated}
+          onChannelDeleted={onChannelDeleted}
+          onChannelRead={onChannelRead}
+          onMessageSent={onMessageSent}
+          onStopRequested={onStopRequested}
+          onSignedOut={onSignedOut}
+        />,
+      );
+    }
+    expect(renderCounter.dayKeyCalls).toBe(0);
+
+    for (const draft of ["a", "ab", "abc"]) {
+      rerender(
+        <Conversation
+          channel={WORK_CHANNEL}
+          channels={channels}
+          messages={messages}
+          loading={false}
+          loadError={null}
+          draft={draft}
+          streaming={{ channelId: WORK_CHANNEL.id, text: "Hello world" }}
+          onDraftChange={onDraftChange}
+          onBack={onBack}
+          onOpenChannel={onOpenChannel}
+          onChannelUpdated={onChannelUpdated}
+          onChannelDeleted={onChannelDeleted}
+          onChannelRead={onChannelRead}
+          onMessageSent={onMessageSent}
+          onStopRequested={onStopRequested}
+          onSignedOut={onSignedOut}
+        />,
+      );
+    }
+    expect(renderCounter.dayKeyCalls).toBe(0);
+
+    const nextMessages: MessageRow[] = [
+      ...messages,
+      { id: 2, role: "assistant", content: "Hello world", createdAt: "2026-12-30T03:01:00Z" },
+    ];
+    rerender(
+      <Conversation
+        channel={WORK_CHANNEL}
+        channels={channels}
+        messages={nextMessages}
+        loading={false}
+        loadError={null}
+        draft="abc"
+        streaming={null}
+        onDraftChange={onDraftChange}
+        onBack={onBack}
+        onOpenChannel={onOpenChannel}
+        onChannelUpdated={onChannelUpdated}
+        onChannelDeleted={onChannelDeleted}
+        onChannelRead={onChannelRead}
+        onMessageSent={onMessageSent}
+        onStopRequested={onStopRequested}
+        onSignedOut={onSignedOut}
+      />,
+    );
+    expect(renderCounter.dayKeyCalls).toBe(2);
   });
 });

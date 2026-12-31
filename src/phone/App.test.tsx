@@ -346,4 +346,245 @@ describe("phone App", () => {
     await act(async () => FakeEventSource.instances[0].emit("chat-done", '{"channelId":2}'));
     await waitFor(() => expect(screen.getByLabelText("Message in Main")).toHaveValue("Keep me"));
   });
+
+  it("shows cached channel rows immediately when reopening and then replaces them with refreshed rows", async () => {
+    let calls = 0;
+    let resolveSecond = (_: Response) => {};
+    const firstRows = [
+      { id: 1, role: "assistant", content: "Old message", createdAt: "2026-12-30T03:00:00Z" },
+    ];
+    const secondRows = [
+      ...firstRows,
+      { id: 2, role: "assistant", content: "New message", createdAt: "2026-12-30T03:05:00Z" },
+    ];
+    fetchMock.mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/chat?channel=1") {
+        calls += 1;
+        if (calls === 1) {
+          return Promise.resolve(jsonResponse(200, firstRows));
+        }
+        return new Promise<Response>((resolve) => {
+          resolveSecond = resolve;
+        });
+      }
+      return mockRoutes()(input);
+    });
+
+    render(<App />);
+    await screen.findByText("Waiting for your OK");
+    fireEvent.click(screen.getByRole("button", { name: /Chat/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Main/ }));
+    expect(await screen.findByText("Old message")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to channels" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Main/ }));
+
+    expect(screen.getByText("Old message")).toBeInTheDocument();
+    expect(screen.queryByText("Loading conversation…")).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveSecond(jsonResponse(200, secondRows));
+    });
+    expect(await screen.findByText("New message")).toBeInTheDocument();
+    expect(screen.getByText("Old message")).toBeInTheDocument();
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("ignores a late chat answer for another channel", async () => {
+    let resolveMain = (_: Response) => {};
+    let resolveWork = (_: Response) => {};
+    fetchMock.mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/chat?channel=1") {
+        return new Promise<Response>((resolve) => {
+          resolveMain = resolve;
+        });
+      }
+      if (url === "/api/chat?channel=2") {
+        return new Promise<Response>((resolve) => {
+          resolveWork = resolve;
+        });
+      }
+      return mockRoutes()(input);
+    });
+
+    render(<App />);
+    await screen.findByText("Waiting for your OK");
+    fireEvent.click(screen.getByRole("button", { name: /Chat/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Main/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to channels" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Work/ }));
+
+    await act(async () => {
+      resolveWork(
+        jsonResponse(200, [
+          { id: 20, role: "assistant", content: "Work answer", createdAt: "2026-12-30T03:05:00Z" },
+        ]),
+      );
+    });
+    expect(await screen.findByText("Work answer")).toBeInTheDocument();
+
+    await act(async () => {
+      resolveMain(
+        jsonResponse(200, [
+          {
+            id: 10,
+            role: "assistant",
+            content: "Stale main answer",
+            createdAt: "2026-12-30T03:01:00Z",
+          },
+        ]),
+      );
+    });
+    expect(screen.getByText("Work answer")).toBeInTheDocument();
+    expect(screen.queryByText("Stale main answer")).not.toBeInTheDocument();
+  });
+
+  it("batches streaming deltas per animation frame and completes cleanly on done", async () => {
+    let nextRafId = 1;
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      rafCallbacks.delete(id);
+    });
+
+    let done = false;
+    fetchMock.mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/chat?channel=1") {
+        const rows = done
+          ? [{ id: 5, role: "assistant", content: "Hello world!", createdAt: "2026-12-30T03:20:00Z" }]
+          : [];
+        return Promise.resolve(jsonResponse(200, rows));
+      }
+      return mockRoutes()(input);
+    });
+
+    render(<App />);
+    await screen.findByText("Waiting for your OK");
+    fireEvent.click(screen.getByRole("button", { name: /Chat/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Main/ }));
+    await screen.findByLabelText("Message in Main");
+
+    act(() => {
+      const es = FakeEventSource.instances[0];
+      es.emit("chat-text", '{"channelId":1,"delta":"Hello "}');
+      es.emit("chat-text", '{"channelId":1,"delta":"world"}');
+      es.emit("chat-text", '{"channelId":1,"delta":"!"}');
+    });
+
+    expect(rafCallbacks.size).toBe(1);
+    expect(screen.queryByText("Hello world!")).not.toBeInTheDocument();
+
+    act(() => {
+      const pending = Array.from(rafCallbacks.values());
+      rafCallbacks.clear();
+      for (const cb of pending) {
+        cb(0);
+      }
+    });
+    expect(screen.getByText("Hello world!")).toBeInTheDocument();
+
+    done = true;
+    await act(async () => {
+      const es = FakeEventSource.instances[0];
+      es.emit("chat-text", '{"channelId":1,"delta":" trailing"}');
+      es.emit("chat-done", '{"channelId":1}');
+    });
+    expect(rafCallbacks.size).toBe(0);
+    expect(await screen.findByText("Hello world!")).toBeInTheDocument();
+    expect(screen.queryByText(/trailing/)).not.toBeInTheDocument();
+  });
+
+  it("clears cached channel messages when signed out", async () => {
+    let signedOut = false;
+    let resolveAfterSignIn = (_: Response) => {};
+    let chatCalls = 0;
+    fetchMock.mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/state" && signedOut) {
+        return Promise.resolve(jsonResponse(401, { error: "Sign in required." }));
+      }
+      if (url === "/api/pair" && init?.method === "POST") {
+        signedOut = false;
+        return Promise.resolve(jsonResponse(200, { ok: true }));
+      }
+      if (url === "/api/chat?channel=1") {
+        chatCalls += 1;
+        if (chatCalls === 1) {
+          return Promise.resolve(
+            jsonResponse(200, [
+              { id: 1, role: "assistant", content: "Private note", createdAt: "2026-12-30T03:00:00Z" },
+            ]),
+          );
+        }
+        return new Promise<Response>((resolve) => {
+          resolveAfterSignIn = resolve;
+        });
+      }
+      return mockRoutes()(input);
+    });
+
+    render(<App />);
+    await screen.findByText("Waiting for your OK");
+    fireEvent.click(screen.getByRole("button", { name: /Chat/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Main/ }));
+    expect(await screen.findByText("Private note")).toBeInTheDocument();
+
+    signedOut = true;
+    await act(async () => {
+      FakeEventSource.instances[0].emit("resync", "{}");
+    });
+    expect(await screen.findByRole("heading", { name: "Pair this iPhone" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("8-digit code"), { target: { value: "12345678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pair this iPhone" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: /Main/ }));
+    expect(screen.queryByText("Private note")).not.toBeInTheDocument();
+    expect(screen.getByText("Loading conversation…")).toBeInTheDocument();
+
+    await act(async () => {
+      resolveAfterSignIn(jsonResponse(200, []));
+    });
+  });
+
+  it("shows a non-blocking update bar without reloading when the service worker updates", async () => {
+    const prevDescriptor = Object.getOwnPropertyDescriptor(window.navigator, "serviceWorker");
+    const swTarget = new EventTarget();
+    Object.defineProperty(window.navigator, "serviceWorker", {
+      configurable: true,
+      value: swTarget,
+    });
+    try {
+      fetchMock.mockImplementation(mockRoutes());
+
+      render(<App />);
+      await screen.findByText("Waiting for your OK");
+      fireEvent.click(screen.getByRole("button", { name: /Chat/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /Main/ }));
+      const box = await screen.findByLabelText("Message in Main");
+      fireEvent.change(box, { target: { value: "Unsent draft" } });
+
+      act(() => {
+        swTarget.dispatchEvent(new MessageEvent("message", { data: { type: "updated" } }));
+      });
+
+      expect(screen.getByText("Astryn was updated")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+      expect(screen.getByLabelText("Message in Main")).toHaveValue("Unsent draft");
+    } finally {
+      if (prevDescriptor) {
+        Object.defineProperty(window.navigator, "serviceWorker", prevDescriptor);
+      } else {
+        delete (window.navigator as { serviceWorker?: unknown }).serviceWorker;
+      }
+    }
+  });
 });

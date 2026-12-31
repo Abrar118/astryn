@@ -1154,6 +1154,11 @@ button.row:hover {
   font-size: 12px;
 }
 
+.msg {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 80px;
+}
+
 .msg.me {
   align-self: flex-end;
   max-width: 84%;
@@ -1761,6 +1766,22 @@ input.field.code[aria-invalid="true"] {
   padding: 6px 18px;
   min-height: 50px;
   border-radius: 18px;
+  font-size: 13.5px;
+}
+
+.update-bar {
+  position: absolute;
+  top: calc(var(--safe-t) + 62px);
+  left: calc(10px + var(--safe-l));
+  right: calc(10px + var(--safe-r));
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px 4px 16px;
+  min-height: 44px;
+  border-radius: 14px;
   font-size: 13.5px;
 }
 
