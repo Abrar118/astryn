@@ -354,7 +354,7 @@ export function PrDrawer({
           data-testid="pr-drawer-scroll"
           role="tabpanel"
           aria-labelledby={`pr-drawer-${tab}-tab`}
-          className="min-h-0 flex-1 overflow-y-auto pb-24"
+          className="min-h-0 flex-1 overflow-y-auto pb-6"
         >
           {tab === "overview" ? (
             <PrDrawerOverview seed={pr} detail={detail} />

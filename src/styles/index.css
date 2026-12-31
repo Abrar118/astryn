@@ -1604,7 +1604,7 @@
 .docs-reader {
   max-width: 720px;
   margin-inline: auto;
-  padding: 32px 40px 112px;
+  padding: 32px 40px 40px;
 }
 
 /* Links read as text with a muted rule, not in the key (the key is for now, selection and focus). */
@@ -1677,10 +1677,6 @@
 .dark .tint-indigo { color: #818cf8; }
 .dark .tint-cyan { color: #22d3ee; }
 
-/* Dock icons, brand marks included, follow the theme: white on dark, black on light. */
-.dock-icon,
-.dark .dock-icon { color: var(--foreground); }
-
 /* ── This Week board ──
    The week as a planner on the faceplate: Overdue, then a column per day
    divided by hairlines, with the needle standing at the start of today.
@@ -1721,7 +1717,7 @@
   border-bottom: 1px solid var(--border);
 }
 
-/* Each column scrolls on its own; the bottom clears the dock. */
+/* Each column scrolls on its own. */
 .week-col-body {
   display: flex;
   flex: 1;
@@ -1729,7 +1725,7 @@
   gap: 6px;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 8px 112px;
+  padding: 8px 8px 16px;
 }
 
 /* Where a dragged card will land: accent fill under a key rule along the top. */
@@ -1781,7 +1777,7 @@
     flex-wrap: wrap;
     align-content: flex-start;
     height: auto;
-    padding-bottom: 112px;
+    padding-bottom: 16px;
   }
 
   .week-col {

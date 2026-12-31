@@ -587,7 +587,7 @@ function MyTickets({
           {tickets.length > 0 && <span className="ml-2 font-normal tabular-nums text-muted-foreground">{tickets.length}</span>}
         </SectionTitle>
         <button type="button" onClick={onOpenAll} className="dash-control flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-foreground underline-offset-4 hover:underline">
-          All issues
+          All tickets
           <ChevronRight className="size-3.5 text-muted-foreground" />
         </button>
       </div>
@@ -1009,7 +1009,7 @@ export function DashboardPage() {
 
   return (
     <main className="dashboard-surface drawer-scrollbar h-full overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 px-6 pt-6 pb-28">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 px-6 pt-6 pb-8">
         <header className="dash-head">
           <h1 className="text-[20px] font-semibold tracking-tight text-foreground">{dateLabel}</h1>
           <SourceLamps sources={sources} />

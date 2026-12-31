@@ -44,7 +44,7 @@ describe("PaneTabStrip", () => {
 
   it("clicking a tab selects it", () => {
     renderStrip();
-    fireEvent.click(screen.getByText("Issues"));
+    fireEvent.click(screen.getByText("Tickets"));
     expect(ws.selectTab).toHaveBeenCalledWith("tab-3");
   });
 

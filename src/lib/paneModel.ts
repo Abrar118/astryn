@@ -394,6 +394,14 @@ export function openDocInRightSplit(
   return { ...state, panes: [state.panes[0], right], focusedPaneId: right.id, seq: state.seq + 1 };
 }
 
+/** Open `view` in the right pane (creating a split if currently single), leaving the left pane untouched. */
+export function openViewInRightSplit(state: WorkspaceState, view: ViewKind): WorkspaceState {
+  if (state.panes.length === 2) return addTabIn(state, state.panes[1].id, view);
+  const id = `tab-${state.seq}`;
+  const right: Pane = { id: nextPaneId(state.panes), tabs: [{ id, view }], activeTabId: id };
+  return { ...state, panes: [state.panes[0], right], focusedPaneId: right.id, seq: state.seq + 1 };
+}
+
 /** Throws if any global invariant is violated. Test-only guard. */
 export function assertInvariants(state: WorkspaceState): void {
   if (state.panes.length < 1 || state.panes.length > 2) throw new Error("panes length out of range");

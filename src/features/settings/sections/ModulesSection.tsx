@@ -157,7 +157,7 @@ export function ModulesSection() {
               })}
             </ul>
             {m.id === "linear" && (
-              <span className="text-[12px] text-muted-foreground">Calendar and the Dashboard always stay on.</span>
+              <span className="text-[12px] text-muted-foreground">Calendar and Today always stay on.</span>
             )}
           </div>
         )}

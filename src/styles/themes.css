@@ -3,7 +3,7 @@
    `dark:` variants keep working. Every block defines the same tokens.
 
    Surface model (Linear-style): the app chrome (`--sidebar`: window frame, tab
-   strip, dock) is the darkest dark surface / the greyest light one; each pane
+   strip, sidebar) is the darkest dark surface / the greyest light one; each pane
    is a lighter raised panel (`--background`, inset and rounded by the shell)
    with `--card` / `--popover` stepping up inside it. Separation comes from
    that tonal step, so `--border` is a barely-there hairline. Secondary text and

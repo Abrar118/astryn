@@ -215,16 +215,28 @@ components:
   tab-active:
     backgroundColor: "{colors.graphite-card}"
     textColor: "{colors.graphite-foreground}"
-  dock:
+  sidebar:
     backgroundColor: "{colors.graphite-sidebar}"
-    rounded: "{rounded.2xl}"
-    padding: "6px"
-  dock-button:
+    padding: "8px"
+  sidebar-item:
     textColor: "{colors.graphite-muted-foreground}"
-    rounded: "{rounded.xl}"
-    size: "44px"
-  dock-button-active:
-    textColor: "{colors.graphite-primary}"
+    rounded: "{rounded.sm}"
+    height: "32px"
+    padding: "0 10px"
+  sidebar-item-active:
+    backgroundColor: "{colors.graphite-card}"
+    textColor: "{colors.graphite-foreground}"
+  group-tabs:
+    backgroundColor: "{colors.graphite-background}"
+    padding: "6px 12px"
+  group-tab:
+    textColor: "{colors.graphite-muted-foreground}"
+    rounded: "{rounded.sm}"
+    height: "28px"
+    padding: "0 10px"
+  group-tab-active:
+    backgroundColor: "{colors.graphite-accent}"
+    textColor: "{colors.graphite-foreground}"
   page-header:
     textColor: "{colors.graphite-foreground}"
     typography: "{typography.headline}"
@@ -280,7 +292,7 @@ components:
 
 **Creative North Star: "The Instrument Face"**
 
-Astryn is built like one well-made appliance from the Rams-era Braun lineage: a darker matte body holding a lighter faceplate, and on that faceplate only what the owner needs to read. The body (tab strip, dock, side columns such as Settings and the Tasks spaces) and the faceplate (content, panels) differ by lightness alone, in the same hue. Hairlines divide the faceplate into zones and lists; nothing at rest casts a shadow.
+Astryn is built like one well-made appliance from the Rams-era Braun lineage: a darker matte body holding a lighter faceplate, and on that faceplate only what the owner needs to read. The body (left sidebar, workspace tab strip, side columns such as Settings and the Tasks spaces) and the faceplate (content, panels) differ by lightness alone, in the same hue. Hairlines divide the faceplate into zones and lists; nothing at rest casts a shadow.
 
 Color is a signal channel. One functional key, a signal yellow on the dark finishes and a deep ochre on the light ones, marks "now", selection and focus, and it is the same key in all four finishes. Every other hue reports state (success, warning, destructive, info, merged) or is data passed through from Linear or chosen by the owner for a local-task status. State is shown on round indicator lamps: a lit lamp reports something, an unlit ring means there is nothing to report. A screen with nothing wrong is almost colorless.
 
@@ -300,7 +312,7 @@ The system ships as four finishes of the same appliance sharing one token contra
 Tinted near-neutrals in two tones, one shared yellow/ochre key and a five-token state vocabulary; all values are OKLCH in `src/styles/themes.css`, selected by `data-theme` on `<html>` (dark finishes also carry `.dark`).
 
 ### Primary
-- **Signal Yellow** (graphite-primary, charcoal-primary): the key on the dark finishes. The needle at "now" (Dashboard dial, Calendar, Tasks timeline), the active dock item, the selected band key, the selected heat week, the selected finish, a drop target's edge, selection tint, text caret, the focus ring.
+- **Signal Yellow** (graphite-primary, charcoal-primary): the key on the dark finishes. The needle at "now" (Dashboard dial, Calendar, Tasks timeline), the active sidebar icon and group-tab underline, the selected band key, the selected heat week, the selected finish, a drop target's edge, selection tint, text caret, the focus ring.
 - **Deep Ochre** (paper-primary, stone-primary): the same key darkened for the light finishes so it holds contrast on near-white; same roles.
 - **Primary Foreground** (`*-primary-foreground`): text drawn on a filled key (near-black on yellow, near-white on ochre).
 
@@ -308,7 +320,7 @@ Tinted near-neutrals in two tones, one shared yellow/ochre key and a five-token 
 - **State tokens** (`*-success`, `*-warning`, `*-destructive`, `*-info`, `*-merged`): the only other hues. Success = connected, approved, passing, healthy. Warning = degraded, unverified, sync failed, changes requested; it is an orange (hue 52 to 60) so it never reads as the yellow key. Destructive = overdue, failing, urgent, conflict. Info = in progress or informational: review requested, CI pending, a report streaming, "commented", Medium priority. Merged = merged PR state. Diff rows tint additions and deletions with 12% success or destructive; hunk headers stay muted.
 
 ### Neutral
-- **Body** (`*-sidebar`): the darker tone of the shell (lighter-grey body on Paper and Stone), carrying the tab strip, the dock and side columns. Its own hover (`*-sidebar-accent`) and hairline (`*-sidebar-border`) keep chrome states on the body tone.
+- **Body** (`*-sidebar`): the darker tone of the shell (lighter-grey body on Paper and Stone), carrying the left sidebar, the workspace tab strip and side columns. Its own hover (`*-sidebar-accent`) and hairline (`*-sidebar-border`) keep chrome states on the body tone.
 - **Faceplate canvas** (`*-background`): the content area; most screens set their lists straight on it.
 - **Faceplate panel** (`*-card`): bounded panels (Dashboard face, Settings module groups, Reports, Docs reader), the active tab and the current item in a body-tone column (so it reads as part of the faceplate), task cards, code blocks; one lightness step above background.
 - **Popover** (`*-popover`): menus, hover cards, the palette, modals; one step above card.
@@ -360,9 +372,9 @@ Tinted near-neutrals in two tones, one shared yellow/ochre key and a five-token 
 
 ## Layout
 
-A full-bleed desktop canvas in the body tone: a tab strip per pane on the body, an optional two-pane split, and a bottom-centred dock 16px above the edge. Content sits on the faceplate. Spacing follows Tailwind's 4px grid; observed rhythm is 4/6/8px inside controls, 12px between rows and blocks, 16px horizontal inset for headers and rows, 20px horizontal readout padding.
+A full-bleed desktop canvas in the body tone: a slim left sidebar on the body (six places: Today, Inbox, Work, Calendar, Docs, plus Refresh and Settings at the bottom; collapsible to icons with tooltips, and auto-collapsing in narrow windows), an on-demand workspace tab strip per pane (hidden while there is one pane with one tab), an optional two-pane split, and a compact top-of-pane group tab row whenever a place has more than one active screen. Content sits on the faceplate. Spacing follows Tailwind's 4px grid; observed rhythm is 4/6/8px inside controls, 12px between rows and blocks, 16px horizontal inset for headers and rows, 20px horizontal readout padding.
 
-Working screens are full-bleed faceplates, not centred card stacks: a page header, then hairline-divided zones (toolbar, readout strip, list, rail) running edge to edge, with side columns (Settings sections, Tasks spaces, the Calendar's unscheduled rail, the Inbox list) divided by a vertical hairline. Reading and overview screens centre a column instead: the Dashboard (max 1200px, 24px side padding), the Docs reader (max 720px, 32px/40px padding), Reports (max 860px), the module picker (max 680px). Every scrolling screen leaves 112px bottom clearance for the dock.
+Working screens are full-bleed faceplates, not centred card stacks: a page header, then hairline-divided zones (toolbar, readout strip, list, rail) running edge to edge, with side columns (Settings sections, Tasks spaces, the Calendar's unscheduled rail, the Inbox list) divided by a vertical hairline. Reading and overview screens centre a column instead: Today (max 1200px, 24px side padding), the Docs reader (max 720px, 32px/40px padding), Reports (max 760px), the module picker (max 680px).
 
 Screens reflow by container queries on their own pane width, never the window: the Dashboard at 460/640/900px, Tasks at 560/720/820px (row columns drop, the spaces column narrows), the Calendar at 760px (the rail narrows). Only active, configured sources render numbers; an unconfigured source shows "set up" or the setup row instead of zero. App-wide zoom, icon scale and editor font scale are owner settings and must not be fought with fixed pixel layouts.
 
@@ -371,7 +383,7 @@ Screens reflow by container queries on their own pane width, never the window: t
 
 ## Elevation & Depth
 
-Flat. Depth comes from the two-tone shell (body darker than faceplate in the dark finishes, greyer than it in the light ones), from one lightness step between background, card and popover, and from 1px hairlines. Nothing in the layout casts a shadow at rest, including the dock and tab strip. Shadows appear only on transient overlays, colored by the finish's `--overlay-shadow` (45% black on dark finishes, a 16% tinted ink on light ones).
+Flat. Depth comes from the two-tone shell (body darker than faceplate in the dark finishes, greyer than it in the light ones), from one lightness step between background, card and popover, and from 1px hairlines. Nothing in the layout casts a shadow at rest, including the sidebar and tab strip. Shadows appear only on transient overlays, colored by the finish's `--overlay-shadow` (45% black on dark finishes, a 16% tinted ink on light ones).
 
 ### Shadow Vocabulary
 - **Overlay lift** (`box-shadow: 0 4px 16px var(--overlay-shadow)`): the default lift for menus, dropdowns, popovers and pickers (the shared `Popover`, local-task menus, the slash-command menu).
@@ -380,7 +392,7 @@ Flat. Depth comes from the two-tone shell (body darker than faceplate in the dar
 - **Lamp bezel** (`box-shadow: inset 0 0 0 1px color-mix(in oklab, black 22%, transparent)`): not elevation; a hairline bezel inside a lit lamp.
 
 ### Named Rules
-**The No Shadow At Rest Rule.** If it is part of the layout, including the dock and tab strip, it has no shadow. Only transient overlays lift.
+**The No Shadow At Rest Rule.** If it is part of the layout, including the sidebar, group tabs and workspace tab strip, it has no shadow. Only transient overlays lift.
 
 **The Overlay Shadow Rule.** Every lift uses the finish's `--overlay-shadow`, never a literal black or a Tailwind shadow preset.
 
@@ -388,7 +400,7 @@ Flat. Depth comes from the two-tone shell (body darker than faceplate in the dar
 
 ## Shapes
 
-One small, consistent corner from a 10px base radius: 10px for faceplate panels, cards, buttons, inputs, menus, dialogs and segment bezels; 8px for tabs, band keys, segment items, small controls and menu items; 6px for dial-day hit areas, chips and timeline bars; 14px for dock buttons and 18px for the dock body. Indicator lamps, the needle cap, switches and avatars are full circles. Borders are 1px hairlines; zones are separated by hairline rules, not by separate cards.
+One small, consistent corner from a 10px base radius: 10px for faceplate panels, cards, buttons, inputs, menus, dialogs and segment bezels; 8px for tabs, band keys, segment items, small controls and menu items; 6px for sidebar items, group tabs, dial-day hit areas, chips and timeline bars. Indicator lamps, the needle cap, switches and avatars are full circles. Borders are 1px hairlines; zones are separated by hairline rules, not by separate cards.
 
 Below the scale sit four named micro-radii for marks too small for a 6px corner: **hairline** (1px) caps the needle, rule-like pointers and Linear's priority bars; **cell** (2px) rounds heatmap cells and their legend swatches; **swatch** (3px) rounds a heat week's hit area, legend chips and favicons; **mark** (4px) rounds checkboxes, inline code and link thumbnails. The finish picker's miniature faceplate carries its own 5px corner as a scale drawing; it is not a token.
 
@@ -452,8 +464,9 @@ Settings and the module picker draw on/off as a 30×18px slide switch on a nativ
 Menus, pickers and hover cards are popover panels with a 10px corner, a hairline border, 4px inner padding, 13px items on an 8px corner hovering to accent, and the overlay lift; the active option carries a small key dot. The command palette and create modal are popover panels at 640/680px max width with the detached-layer lift; the create modal's title is a borderless 20px headline field.
 
 ### Navigation and Focus
-- **Tab strip:** on the body tone with a bottom hairline. Tabs are 12px text with 14px monochrome icons; inactive tabs are muted and hover to the body's own accent; the active tab sits on card so it reads as part of the faceplate.
-- **Dock:** on the body tone, 18px radius, 6px padding, body-tone hairline, no shadow. 44px icon buttons with 20px monochrome Lucide icons; active is a 20% key fill with the icon in the key.
+- **Sidebar:** on the body tone, slim (`176px` expanded, `48px` collapsed to icons with hover/focus tooltips; auto-collapses below `960px`), no shadow. Six places (Today, Inbox, Work, Calendar, Docs, plus Refresh and Settings in the footer separated by a body-tone hairline); places with no active screens are absent. Active place sits on card with foreground text and its icon in the key; inactive places hover to the body accent.
+- **Group tab switcher:** compact 28px tab row at the top of a pane on the faceplate over a hairline, shown only when the active place has more than one screen on. WAI-ARIA `tablist`/`tab` with arrow, Home and End keys; the active tab sits on accent with a 2px key rule at its bottom edge.
+- **Workspace tab strip:** on the body tone, shown only when split or when a pane holds more than one tab (hidden while there is one pane with one tab). Tabs are 12px text with 14px monochrome icons; inactive tabs are muted and hover to the body's own accent; the active tab sits on the body accent.
 - **Side columns:** on the body tone with lowercase group legends; the current item sits on card, others hover to the body accent.
 - **Focus:** outline-based. Faceplate controls draw `outline: 2px solid var(--ring)` (inset by 2px inside rows) so focus survives forced-colors mode; the global base sets `outline-ring/50`.
 - **Selection and caret:** text selection is the key at 32% under foreground text; carets in inputs, textareas and editors use the key.
@@ -482,7 +495,7 @@ Menus, pickers and hover cards are popover panels with a 10px corner, a hairline
 - **Don't** use gradients, glows, glass, backdrop blur, neon accents or purple-to-blue washes.
 - **Don't** add a second accent hue or a per-finish accent; reach for a state token or for neutrals.
 - **Don't** let warning or an amber status drift toward yellow; it stays orange.
-- **Don't** put shadows on resting panels, rows, the tab strip or the dock.
+- **Don't** put shadows on resting panels, rows, the sidebar, group tabs or the tab strip.
 - **Don't** color an icon, tab, section or notification type to tell categories apart.
 - **Don't** wrap list rows in individual cards or stack separate cards where hairline zones will do.
 - **Don't** set legends uppercase with tracking.

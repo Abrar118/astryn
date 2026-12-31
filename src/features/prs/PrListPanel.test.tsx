@@ -6,7 +6,7 @@ import { PrListPanel } from "./PrListPanel";
 afterEach(cleanup);
 
 describe("PrListPanel", () => {
-  it("keeps the end of every pull request scope clear of the floating dock", () => {
+  it("leaves a small gap after the last pull request", () => {
     render(
       <PrListPanel
         title="My PRs"
@@ -21,6 +21,6 @@ describe("PrListPanel", () => {
       .closest("section");
     const scrollSurface = section?.querySelector(".overflow-y-auto");
 
-    expect(scrollSurface).toHaveClass("pb-24");
+    expect(scrollSurface).toHaveClass("pb-4");
   });
 });

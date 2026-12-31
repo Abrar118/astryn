@@ -108,7 +108,7 @@ export function CatchupBoard({
       />
 
       <div className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[920px] px-6 pt-5 pb-28">
+        <div className="mx-auto w-full max-w-[920px] px-6 pt-5 pb-8">
           <section aria-label="Catch-up" className="dash-panel dash-face">
             <ul aria-label="Unread" className="dash-zone dash-readouts">
               {sections.map((s) => {

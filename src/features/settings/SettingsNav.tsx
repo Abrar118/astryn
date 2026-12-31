@@ -89,7 +89,7 @@ export function SettingsNav({
   return (
     <nav
       aria-label="Settings sections"
-      className="drawer-scrollbar flex w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border bg-background px-3 pb-28 pt-8"
+      className="drawer-scrollbar flex w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border bg-background px-3 pb-6 pt-8"
     >
       <span className="px-2 pb-1 text-[15px] font-semibold tracking-tight text-foreground">Settings</span>
       {visibleGroups.map((group) => (

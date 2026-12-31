@@ -39,7 +39,7 @@ export type SettingsGroup = {
 /**
  * Sidebar structure. Order here is the order rendered. Icons are component
  * references rather than JSX so this stays a plain `.ts` registry; SettingsNav
- * sizes them. Where a section maps onto a Dock view (Slack, Documentation,
+ * sizes them. Where a section maps onto a sidebar view (Slack, Documentation,
  * Calendar) it reuses that view's icon so the two navigations agree.
  */
 export const SETTINGS_GROUPS: SettingsGroup[] = [

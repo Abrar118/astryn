@@ -34,7 +34,7 @@ export function TableView(props: ViewProps) {
     return <LampMessage tone="off" title="No tasks match" body="Relax the filters or show completed tasks." />;
   }
   return (
-    <div className="drawer-scrollbar h-full overflow-auto pb-28">
+    <div className="drawer-scrollbar h-full overflow-auto pb-6">
       <table className="w-full border-collapse text-[13px]">
         <thead className="sticky top-0 z-10 bg-background">
           <tr className="border-b border-border">

@@ -116,8 +116,7 @@ export function Settings() {
     <main className="flex h-full min-h-0">
       <SettingsNav active={section} onSelect={setSection} />
       <div className="drawer-scrollbar min-w-0 flex-1 overflow-y-auto">
-        {/* pb-28 keeps the last panel clear of the floating dock that overlaps the bottom */}
-        <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-6 pt-8 pb-28">
+        <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-6 pt-8 pb-8">
           <Suspense fallback={<SectionFallback />}>
             <SectionBody section={section} />
           </Suspense>

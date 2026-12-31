@@ -16,9 +16,12 @@ import {
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useWorkspace, type Tab } from "@/lib/tabs";
+import { useModules, type NavView } from "@/lib/modules";
 import { useTasks } from "@/lib/taskQueries";
 import { clampRatio, MIN_PANE_PX } from "@/lib/paneModel";
+import { cn } from "@/lib/utils";
 import { PaneTabStrip, tabIcon, tabLabel } from "./PaneTabStrip";
+import { PaneGroupTabs, paneGroupTabId, paneGroupViews } from "./PaneGroupTabs";
 import { PaneContent } from "./PaneContent";
 
 const DIVIDER_PX = 6;
@@ -39,7 +42,20 @@ function SplitRightZone() {
 }
 
 export function SplitLayout() {
-  const { panes, focusedPaneId, ratio, splitTabRight, swapPanes, setRatio, focusPane, moveTab } = useWorkspace();
+  const {
+    panes,
+    focusedPaneId,
+    ratio,
+    setPaneView,
+    addTabIn,
+    openViewInRightSplit,
+    splitTabRight,
+    swapPanes,
+    setRatio,
+    focusPane,
+    moveTab,
+  } = useWorkspace();
+  const { isActive, disabledScreens } = useModules();
   const { data: issues } = useTasks({});
   const containerRef = useRef<HTMLDivElement>(null);
   const resizeCleanup = useRef<(() => void) | null>(null);
@@ -146,10 +162,13 @@ export function SplitLayout() {
       onDragEnd={onDragEnd}
       onDragCancel={onDragCancel}
     >
-      <div ref={containerRef} className="relative flex min-h-0 flex-1">
+      <div ref={containerRef} className="relative flex min-h-0 min-w-0 flex-1">
         {panes.map((pane, idx) => {
           const activeTab = pane.tabs.find((t) => t.id === pane.activeTabId) ?? pane.tabs[0];
           const basis = !isSplit ? 100 : idx === 0 ? ratio * 100 : (1 - ratio) * 100;
+          const showStrip = isSplit || pane.tabs.length > 1;
+          const groupInfo = paneGroupViews(activeTab.view, isActive, disabledScreens);
+          const panelId = `pane-panel-${pane.id}`;
           return (
             <div
               key={pane.id}
@@ -157,15 +176,37 @@ export function SplitLayout() {
               className="flex min-w-0 flex-col"
               style={{ flexBasis: `${basis}%` }}
             >
-              <PaneTabStrip
-                pane={pane}
-                focused={isSplit && pane.id === focusedPaneId}
-                canClose={pane.tabs.length > 1 || isSplit}
-                isSplit={isSplit}
-              />
+              {showStrip && (
+                <PaneTabStrip
+                  pane={pane}
+                  focused={isSplit && pane.id === focusedPaneId}
+                  canClose={pane.tabs.length > 1 || isSplit}
+                  isSplit={isSplit}
+                />
+              )}
               {/* The pane is a raised panel inset from the chrome: tone, not lines, separates it. */}
-              <div className="mx-1.5 mb-1.5 min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-background">
-                <PaneContent key={pane.activeTabId} tab={activeTab} />
+              <div
+                className={cn(
+                  "mx-1.5 mb-1.5 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background",
+                  !showStrip && "mt-1.5",
+                )}
+              >
+                <PaneGroupTabs
+                  paneId={pane.id}
+                  activeView={activeTab.view}
+                  panelId={panelId}
+                  onSelect={(view) => setPaneView(pane.id, view)}
+                  onOpenNewTab={(view) => addTabIn(pane.id, view)}
+                  onOpenRightSplit={openViewInRightSplit}
+                />
+                <div
+                  id={panelId}
+                  role={groupInfo ? "tabpanel" : undefined}
+                  aria-labelledby={groupInfo ? paneGroupTabId(pane.id, activeTab.view as NavView) : undefined}
+                  className="min-h-0 flex-1 overflow-hidden"
+                >
+                  <PaneContent key={pane.activeTabId} tab={activeTab} />
+                </div>
               </div>
             </div>
           );

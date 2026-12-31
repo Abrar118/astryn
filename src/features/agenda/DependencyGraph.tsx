@@ -588,20 +588,19 @@ function DependencyGraphInner({ rootIds, issues, relations, onOpen }: Props) {
         proOptions={{ hideAttribution: false }}
       >
         {selectedIds.length >= 2 && (
-          // Lifted clear of the dock, which floats over the bottom of the pane.
-          <Panel position="bottom-center" className="!mb-24">
+          <Panel position="bottom-center">
             <BulkActionBar selectedIds={selectedIds} index={index} onClear={clearSelection} />
           </Panel>
         )}
         <Background gap={16} size={1} color="var(--border)" />
-        <Controls showInteractive={false} className="!mb-24" />
+        <Controls showInteractive={false} />
         <MiniMap
           pannable
           zoomable
           ariaLabel="Graph overview"
           nodeColor={(n) => (n.type === "issueNode" ? statusHue((n.data as IssueNodeData).stateColor) : "var(--muted)")}
           nodeStrokeWidth={2}
-          className="!mb-24 !border !border-border !bg-card"
+          className="!border !border-border !bg-card"
           maskColor="color-mix(in oklab, var(--background) 60%, transparent)"
         />
       </ReactFlow>

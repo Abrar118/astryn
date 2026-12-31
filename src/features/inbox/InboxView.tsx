@@ -238,7 +238,7 @@ export function InboxView({ sourceTabs }: { sourceTabs?: ReactNode } = {}) {
         {/* The tabpanel the source tabs control (the Linear tab's panel) */}
         <div
           {...(sourceTabs ? { role: "tabpanel", id: "inbox-panel", "aria-labelledby": "inbox-tab-linear" } : {})}
-          className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-24"
+          className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-4"
         >
           {isError && list.length === 0 ? (
             <InboxMessage

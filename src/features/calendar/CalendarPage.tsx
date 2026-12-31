@@ -279,7 +279,7 @@ export function CalendarPage() {
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
-        <div className="min-h-0 min-w-0 flex-1 pb-20">
+        <div className="min-h-0 min-w-0 flex-1">
           <FullCalendar
             ref={calendarRef}
             plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}

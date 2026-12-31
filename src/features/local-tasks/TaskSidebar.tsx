@@ -185,7 +185,7 @@ export function TaskSidebar({
           <Plus className="size-3.5" />
         </button>
       </div>
-      <div className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-28">
+      <div className="drawer-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         <button
           type="button"
           aria-current={selectedListId === null && !foreignScope ? "page" : undefined}
