@@ -798,6 +798,8 @@ export type DocHit = {
   snippet: string;
   /** Other sections of the same file that also matched. */
   more: number;
+  /** True when this hit matched by file name or path. */
+  nameMatch: boolean;
 };
 
 /** `hybrid` when meaning-based search contributed, `keyword` when only words were matched. */
@@ -811,6 +813,26 @@ export type IndexStats = { indexed: number; skipped: number; removed: number };
 /** Re-read one source (or all) into the search index. */
 export const reindexDocs = (sourceId?: string): Promise<IndexStats> =>
   invoke("reindex_docs", { sourceId: sourceId ?? null });
+
+/** Sync one source (or rescan a local folder), re-index it, and start embedding. */
+export const resyncDocsSource = (sourceId: string): Promise<IndexStats> =>
+  invoke("resync_docs_source", { sourceId });
+
+export type DocsGpuDevice = "gpu" | "cpu";
+
+export type DocsGpuStatus = {
+  serverSet: boolean;
+  modelPresent: boolean;
+  device: DocsGpuDevice | null;
+  error: string | null;
+};
+
+/** Open the native file picker in Rust to choose `llama-server` for GPU indexing. */
+export const chooseGpuServer = (): Promise<DocsGpuStatus> => invoke("choose_gpu_server");
+
+export const clearGpuServer = (): Promise<DocsGpuStatus> => invoke("clear_gpu_server");
+
+export const getDocsGpuStatus = (): Promise<DocsGpuStatus> => invoke("gpu_status");
 
 export type SourceIndexStatus = {
   sourceId: string;
@@ -1246,10 +1268,18 @@ export type GmailMessage = {
   sent: boolean;
 };
 
+export type GmailCatchUp = {
+  accountId: string;
+  email: string | null;
+  remaining: number;
+};
+
 export type GmailSyncSummary = {
   unreadThreads: number;
   incremental: boolean;
   accounts: AccountSyncResult[];
+  catchingUp: GmailCatchUp[];
+  rateLimited: boolean;
 };
 
 export const syncGmail = (): Promise<GmailSyncSummary> => invoke("sync_gmail");

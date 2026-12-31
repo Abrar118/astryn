@@ -370,7 +370,7 @@ export function PhonePanel() {
           </Button>
         </div>
         <p id="phone-tailscale-host-hint" className="text-[12px] text-muted-foreground">
-          Example: my-pc.tail1234.ts.net. Changing this name signs out all paired phones and computers.
+          The full name from the Tailscale app, for example my-pc.tail1234.ts.net. Changing this name signs out all paired phones and computers.
         </p>
         {hostError && (
           <p role="alert" className="text-[12px] text-destructive">

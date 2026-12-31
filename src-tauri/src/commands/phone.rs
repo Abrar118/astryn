@@ -13,6 +13,7 @@ use crate::phone::{events, guard, server, store};
 
 pub const PHONE_CHANGED_EVENT: &str = "phone-changed";
 const PAIRING_EXPIRES_IN_SECONDS: u64 = 300;
+const INVALID_HOST_MSG: &str = "Enter this PC's full Tailscale name, like my-pc.tail1234.ts.net.";
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -45,7 +46,7 @@ pub fn clean_host(raw: &str) -> Result<String, CmdError> {
     if guard::valid_host(cleaned) {
         Ok(cleaned.to_string())
     } else {
-        Err(CmdError::InvalidInput)
+        Err(CmdError::Assistant(INVALID_HOST_MSG.to_string()))
     }
 }
 
@@ -274,8 +275,8 @@ mod tests {
             ".ts.net",
         ] {
             assert!(
-                matches!(clean_host(bad), Err(CmdError::InvalidInput)),
-                "expected InvalidInput for {bad:?}"
+                matches!(clean_host(bad), Err(CmdError::Assistant(ref msg)) if msg == INVALID_HOST_MSG),
+                "expected invalid-host message for {bad:?}"
             );
         }
     }
@@ -329,7 +330,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             set_phone_access_logic(&state.pool, true, "  ").await,
-            Err(CmdError::InvalidInput)
+            Err(CmdError::Assistant(ref msg)) if msg == INVALID_HOST_MSG
         ));
         assert_eq!(store::list(&state.pool).await.unwrap().len(), 1);
         assert_eq!(store::list(&state.pool).await.unwrap()[0].id, sid2);

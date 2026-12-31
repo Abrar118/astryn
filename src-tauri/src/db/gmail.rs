@@ -1,7 +1,8 @@
 //! Gmail cache: per-account recent inbox and sent messages with their text, plus
-//! each account's incremental-sync history id and synced-at time in
-//! `google_account_sync`.
+//! each account's incremental-sync history id, unfinished catch-up list and
+//! synced-at time in `google_account_sync`.
 
+use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
 use crate::db::google::save_sync_value_tx;
@@ -9,6 +10,70 @@ use crate::google::gmail::{AccountMail, ParsedMail};
 
 pub const HISTORY_ID_KEY: &str = "gmail_history_id";
 pub const SYNCED_AT_KEY: &str = "gmail_synced_at";
+pub const CATCH_UP_KEY: &str = "gmail_catch_up";
+
+/// Unfinished Gmail read stored in `google_account_sync` under `CATCH_UP_KEY`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatchUp {
+    /// History id captured before reading started; promoted to `HISTORY_ID_KEY`
+    /// once `ids` becomes empty so later incremental syncs replay all changes.
+    pub history_id: Option<String>,
+    /// Message ids still to read, newest first.
+    pub ids: Vec<String>,
+}
+
+/// Parse a saved catch-up JSON value. Malformed or empty entries return `None`.
+pub fn parse_catch_up(raw: &str) -> Option<CatchUp> {
+    let cu: CatchUp = serde_json::from_str(raw).ok()?;
+    if cu.ids.is_empty() || cu.ids.iter().any(|id| id.is_empty()) {
+        return None;
+    }
+    if cu.history_id.as_deref() == Some("") {
+        return None;
+    }
+    Some(cu)
+}
+
+pub async fn load_catch_up(
+    pool: &SqlitePool,
+    account_id: &str,
+) -> Result<Option<CatchUp>, sqlx::Error> {
+    let raw = crate::db::google::load_sync_value(pool, account_id, CATCH_UP_KEY).await?;
+    Ok(raw.as_deref().and_then(parse_catch_up))
+}
+
+pub async fn save_catch_up(
+    pool: &SqlitePool,
+    account_id: &str,
+    catch_up: &CatchUp,
+) -> Result<(), sqlx::Error> {
+    let raw = serde_json::to_string(catch_up).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    crate::db::google::save_sync_value(pool, account_id, CATCH_UP_KEY, &raw).await
+}
+
+/// Begin a full catch-up: delete cached messages not in `keep_ids` and save
+/// `catch_up` in one transaction.
+pub async fn start_catch_up(
+    pool: &SqlitePool,
+    account_id: &str,
+    keep_ids: &[String],
+    catch_up: &CatchUp,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let ids_json = serde_json::to_string(keep_ids).unwrap_or_else(|_| "[]".to_string());
+    sqlx::query(
+        "DELETE FROM gmail_messages
+         WHERE account_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
+    )
+    .bind(account_id)
+    .bind(ids_json)
+    .execute(&mut *tx)
+    .await?;
+    let raw = serde_json::to_string(catch_up).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    save_sync_value_tx(&mut tx, account_id, CATCH_UP_KEY, &raw).await?;
+    tx.commit().await
+}
 
 async fn upsert_mail(
     tx: &mut Transaction<'_, Sqlite>,
@@ -83,7 +148,71 @@ pub async fn replace_all(
                 .await?;
         }
     }
+    sqlx::query("DELETE FROM google_account_sync WHERE account_id = ?1 AND key = ?2")
+        .bind(account_id)
+        .bind(CATCH_UP_KEY)
+        .execute(&mut *tx)
+        .await?;
     save_sync_value_tx(&mut tx, account_id, SYNCED_AT_KEY, synced_at).await?;
+    tx.commit().await
+}
+
+/// Apply one catch-up batch in a single transaction: upsert `upserts`, delete
+/// `deletes`, and save the shorter `remaining_ids`. When `remaining_ids` is
+/// empty, also drop messages older than `cutoff_ms`, promote `history_id` to
+/// `HISTORY_ID_KEY`, remove `CATCH_UP_KEY`, and set `SYNCED_AT_KEY`.
+#[allow(clippy::too_many_arguments)]
+pub async fn apply_catch_up_batch(
+    pool: &SqlitePool,
+    account_id: &str,
+    upserts: &[ParsedMail],
+    deletes: &[String],
+    history_id: Option<&str>,
+    remaining_ids: &[String],
+    cutoff_ms: i64,
+    synced_at: &str,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    for id in deletes {
+        sqlx::query("DELETE FROM gmail_messages WHERE account_id = ?1 AND id = ?2")
+            .bind(account_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for m in upserts {
+        upsert_mail(&mut tx, account_id, m).await?;
+    }
+    if remaining_ids.is_empty() {
+        sqlx::query("DELETE FROM gmail_messages WHERE account_id = ?1 AND date_ms < ?2")
+            .bind(account_id)
+            .bind(cutoff_ms)
+            .execute(&mut *tx)
+            .await?;
+        match history_id {
+            Some(h) => save_sync_value_tx(&mut tx, account_id, HISTORY_ID_KEY, h).await?,
+            None => {
+                sqlx::query("DELETE FROM google_account_sync WHERE account_id = ?1 AND key = ?2")
+                    .bind(account_id)
+                    .bind(HISTORY_ID_KEY)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        sqlx::query("DELETE FROM google_account_sync WHERE account_id = ?1 AND key = ?2")
+            .bind(account_id)
+            .bind(CATCH_UP_KEY)
+            .execute(&mut *tx)
+            .await?;
+        save_sync_value_tx(&mut tx, account_id, SYNCED_AT_KEY, synced_at).await?;
+    } else {
+        let raw = serde_json::to_string(&CatchUp {
+            history_id: history_id.map(str::to_string),
+            ids: remaining_ids.to_vec(),
+        })
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+        save_sync_value_tx(&mut tx, account_id, CATCH_UP_KEY, &raw).await?;
+    }
     tx.commit().await
 }
 
@@ -115,25 +244,31 @@ pub async fn apply_changes(
         .execute(&mut *tx)
         .await?;
     save_sync_value_tx(&mut tx, account_id, HISTORY_ID_KEY, history_id).await?;
+    sqlx::query("DELETE FROM google_account_sync WHERE account_id = ?1 AND key = ?2")
+        .bind(account_id)
+        .bind(CATCH_UP_KEY)
+        .execute(&mut *tx)
+        .await?;
     save_sync_value_tx(&mut tx, account_id, SYNCED_AT_KEY, synced_at).await?;
     tx.commit().await
 }
 
-/// Drop every cached Gmail message, history id and sync time across all accounts.
+/// Drop every cached Gmail message, history id, catch-up list and sync time across all accounts.
 pub async fn wipe_gmail_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM gmail_messages")
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM google_account_sync WHERE key IN (?1, ?2)")
+    sqlx::query("DELETE FROM google_account_sync WHERE key IN (?1, ?2, ?3)")
         .bind(HISTORY_ID_KEY)
         .bind(SYNCED_AT_KEY)
+        .bind(CATCH_UP_KEY)
         .execute(&mut *tx)
         .await?;
     tx.commit().await
 }
 
-/// Drop one account's cached Gmail messages, history id and sync time.
+/// Drop one account's cached Gmail messages, history id, catch-up list and sync time.
 pub async fn wipe_gmail_cache_for_account(
     pool: &SqlitePool,
     account_id: &str,
@@ -143,10 +278,11 @@ pub async fn wipe_gmail_cache_for_account(
         .bind(account_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM google_account_sync WHERE account_id = ?1 AND key IN (?2, ?3)")
+    sqlx::query("DELETE FROM google_account_sync WHERE account_id = ?1 AND key IN (?2, ?3, ?4)")
         .bind(account_id)
         .bind(HISTORY_ID_KEY)
         .bind(SYNCED_AT_KEY)
+        .bind(CATCH_UP_KEY)
         .execute(&mut *tx)
         .await?;
     tx.commit().await
@@ -318,7 +454,27 @@ mod tests {
         assert_eq!(rows[1].account_email.as_deref(), Some("one@corp.example"));
         assert_eq!(rows[1].mail.subject, "From account 1");
 
-        // Wiping a1 leaves a2's message and history id untouched.
+        // Wiping a1 leaves a2's message, history id and catch-up untouched.
+        save_catch_up(
+            &pool,
+            "a1",
+            &CatchUp {
+                history_id: Some("h1".into()),
+                ids: vec!["x1".into()],
+            },
+        )
+        .await
+        .unwrap();
+        save_catch_up(
+            &pool,
+            "a2",
+            &CatchUp {
+                history_id: Some("h2".into()),
+                ids: vec!["x2".into()],
+            },
+        )
+        .await
+        .unwrap();
         wipe_gmail_cache_for_account(&pool, "a1").await.unwrap();
         let rows = list_mails(&pool).await.unwrap();
         assert_eq!(rows.len(), 1);
@@ -328,12 +484,17 @@ mod tests {
             None
         );
         assert_eq!(
+            load_sync_value(&pool, "a1", CATCH_UP_KEY).await.unwrap(),
+            None
+        );
+        assert_eq!(
             load_sync_value(&pool, "a2", HISTORY_ID_KEY)
                 .await
                 .unwrap()
                 .as_deref(),
             Some("h2")
         );
+        assert!(load_catch_up(&pool, "a2").await.unwrap().is_some());
     }
 
     #[tokio::test]
@@ -432,6 +593,16 @@ mod tests {
             Some("120")
         );
 
+        save_catch_up(
+            &pool,
+            "a1",
+            &CatchUp {
+                history_id: Some("120".into()),
+                ids: vec!["pending".into()],
+            },
+        )
+        .await
+        .unwrap();
         wipe_gmail_cache(&pool).await.unwrap();
         assert!(list_mails(&pool).await.unwrap().is_empty());
         assert_eq!(
@@ -441,6 +612,33 @@ mod tests {
         assert_eq!(
             load_sync_value(&pool, "a1", SYNCED_AT_KEY).await.unwrap(),
             None
+        );
+        assert_eq!(
+            load_sync_value(&pool, "a1", CATCH_UP_KEY).await.unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn malformed_catch_up_is_ignored() {
+        assert_eq!(parse_catch_up("not json"), None);
+        assert_eq!(parse_catch_up(r#"{"historyId":123,"ids":["a"]}"#), None);
+        assert_eq!(parse_catch_up(r#"{"historyId":"1","ids":[]}"#), None);
+        assert_eq!(parse_catch_up(r#"{"historyId":"1","ids":[""]}"#), None);
+        assert_eq!(parse_catch_up(r#"{"historyId":"","ids":["a"]}"#), None);
+        assert_eq!(
+            parse_catch_up(r#"{"historyId":"100","ids":["a","b"]}"#),
+            Some(CatchUp {
+                history_id: Some("100".into()),
+                ids: vec!["a".into(), "b".into()],
+            })
+        );
+        assert_eq!(
+            parse_catch_up(r#"{"historyId":null,"ids":["a"]}"#),
+            Some(CatchUp {
+                history_id: None,
+                ids: vec!["a".into()],
+            })
         );
     }
 }

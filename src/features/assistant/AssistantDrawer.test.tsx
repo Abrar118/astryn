@@ -51,7 +51,7 @@ vi.mock("@/lib/modules", () => ({
 vi.mock("@/lib/commands", () => commands);
 
 import { AssistantPanelProvider, useAssistantPanel } from "@/lib/assistantPanel";
-import { AssistantDrawer } from "./AssistantDrawer";
+import { AssistantDrawer, ASSISTANT_WIDTH_KEY } from "./AssistantDrawer";
 
 const ASK_PROMPT = "Show my week and suggest a plan.";
 
@@ -103,6 +103,8 @@ function renderDrawer() {
 }
 
 beforeEach(() => {
+  localStorage.clear();
+  Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1400 });
   isActiveMock.mockReturnValue(true);
   commands.assistantStatus.mockResolvedValue({
     enabled: true,
@@ -282,5 +284,90 @@ describe("AssistantDrawer", () => {
     await waitFor(() => {
       expect(textarea.value).toBe("");
     });
+  });
+
+  it("resizes from the keyboard, saves to localStorage, and resets on double-click", async () => {
+    renderDrawer();
+    fireEvent.click(screen.getByRole("button", { name: "Open drawer" }));
+
+    const aside = await screen.findByRole("complementary", { name: "Assistant" });
+    const handle = screen.getByRole("separator", { name: "Resize assistant" });
+    expect(handle.getAttribute("aria-orientation")).toBe("vertical");
+    expect(handle.getAttribute("aria-valuemin")).toBe("320");
+    expect(handle.getAttribute("aria-valuemax")).toBe("900");
+    expect(handle.getAttribute("aria-valuenow")).toBe("420");
+    expect(handle.getAttribute("tabindex")).toBe("0");
+
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("440");
+    expect(aside.style.width).toBe("440px");
+    expect(localStorage.getItem(ASSISTANT_WIDTH_KEY)).toBe("440");
+
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("420");
+
+    fireEvent.keyDown(handle, { key: "Home" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("320");
+    expect(localStorage.getItem(ASSISTANT_WIDTH_KEY)).toBe("320");
+
+    fireEvent.keyDown(handle, { key: "End" });
+    expect(handle.getAttribute("aria-valuenow")).toBe("900");
+    expect(localStorage.getItem(ASSISTANT_WIDTH_KEY)).toBe("900");
+
+    fireEvent.doubleClick(handle);
+    expect(handle.getAttribute("aria-valuenow")).toBe("420");
+    expect(localStorage.getItem(ASSISTANT_WIDTH_KEY)).toBe("420");
+  });
+
+  it("restores stored width, ignores invalid values, clamps to window limits, and hides handle below 640px", async () => {
+    localStorage.setItem(ASSISTANT_WIDTH_KEY, "600");
+    renderDrawer();
+    fireEvent.click(screen.getByRole("button", { name: "Open drawer" }));
+    let aside = await screen.findByRole("complementary", { name: "Assistant" });
+    expect(aside.style.width).toBe("600px");
+    cleanup();
+
+    // Invalid stored value falls back to default 420.
+    localStorage.setItem(ASSISTANT_WIDTH_KEY, "not-a-number");
+    renderDrawer();
+    fireEvent.click(screen.getByRole("button", { name: "Open drawer" }));
+    aside = await screen.findByRole("complementary", { name: "Assistant" });
+    expect(aside.style.width).toBe("420px");
+    cleanup();
+
+    // Oversized stored value clamps to min(900, 70% of window).
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1000 });
+    localStorage.setItem(ASSISTANT_WIDTH_KEY, "950");
+    renderDrawer();
+    fireEvent.click(screen.getByRole("button", { name: "Open drawer" }));
+    aside = await screen.findByRole("complementary", { name: "Assistant" });
+    expect(aside.style.width).toBe("700px");
+
+    // Shrinking the window re-clamps width; below 640px hides the handle.
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 800 });
+    fireEvent(window, new Event("resize"));
+    expect(aside.style.width).toBe("560px");
+
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 500 });
+    fireEvent(window, new Event("resize"));
+    expect(screen.queryByRole("separator", { name: "Resize assistant" })).toBeNull();
+    expect(aside.className).toContain("max-w-full");
+  });
+
+  it("saves width when pointer drag ends and removes transition while dragging", async () => {
+    renderDrawer();
+    fireEvent.click(screen.getByRole("button", { name: "Open drawer" }));
+    const aside = await screen.findByRole("complementary", { name: "Assistant" });
+    const handle = screen.getByRole("separator", { name: "Resize assistant" });
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 800 });
+    expect(aside.className).not.toContain("transition-transform");
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 700 });
+    expect(aside.style.width).toBe("520px");
+    expect(localStorage.getItem(ASSISTANT_WIDTH_KEY)).toBeNull();
+
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 700 });
+    expect(aside.className).toContain("transition-transform");
+    expect(localStorage.getItem(ASSISTANT_WIDTH_KEY)).toBe("520");
   });
 });

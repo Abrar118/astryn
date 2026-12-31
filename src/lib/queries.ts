@@ -20,6 +20,7 @@ import {
   errorText,
   getConnectionStatus,
   getDocsStatus,
+  getDocsGpuStatus,
   getDocContent,
   searchDocs,
   docsIndexStatus,
@@ -641,6 +642,12 @@ export function useDocsIndexStatus() {
 export function useSemanticSearch() {
   const on = useOwnerActive("docs");
   return useQuery({ queryKey: ["docs-semantic"], queryFn: getSemanticSearch, enabled: on });
+}
+
+/** Whether a llama-server binary is chosen for GPU docs indexing, plus the active device/error. */
+export function useDocsGpuStatus() {
+  const on = useOwnerActive("docs");
+  return useQuery({ queryKey: ["docs-gpu-status"], queryFn: getDocsGpuStatus, enabled: on });
 }
 
 /** Search over docs (keywords, plus meaning when on); `sourceId` limits it to one source. Empty text searches nothing. */

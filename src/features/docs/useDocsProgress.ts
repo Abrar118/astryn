@@ -31,6 +31,7 @@ export function useDocsProgress(): DocsProgress | null {
       setProgress(null);
       qc.invalidateQueries({ queryKey: ["docs-index-status"] });
       qc.invalidateQueries({ queryKey: ["docs-search"] });
+      qc.invalidateQueries({ queryKey: ["docs-gpu-status"] });
       if (payload.failed) gooeyToast.error("Meaning-based search could not finish. Try “Update search”.");
     }).catch(() => () => {});
     return () => void unlisten.then((f) => f());

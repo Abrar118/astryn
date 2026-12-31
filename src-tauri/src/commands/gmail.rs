@@ -1,12 +1,15 @@
 //! Gmail (read-only): each account's last 30 days of inbox and sent mail with
 //! its text, the unread inbox threads for the Inbox, one thread's text and the
-//! unanswered threads. Sync runs account by account (incremental through the
-//! History API with a full re-read when the history id expires); one account
-//! failing never stops or wipes the others.
+//! unanswered threads. Sync runs across accounts in parallel (incremental
+//! through the History API with a batched catch-up when reading many messages
+//! or when the history id expires); one account failing never stops or wipes
+//! the others.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use futures_util::stream::{self, StreamExt, TryStreamExt};
+use futures_util::future::join_all;
+use futures_util::stream::{self, StreamExt};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -32,11 +35,31 @@ pub struct GmailInbox {
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct GmailCatchUpInfo {
+    pub account_id: String,
+    pub email: Option<String>,
+    pub remaining: usize,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct GmailSyncSummary {
     pub unread_threads: i64,
     /// True when every synced account applied history changes instead of a full read.
     pub incremental: bool,
     pub accounts: Vec<AccountSyncResult>,
+    /// Accounts that still have unread catch-up messages left to fetch.
+    pub catching_up: Vec<GmailCatchUpInfo>,
+    /// True when at least one account hit a rate limit before reading any message.
+    pub rate_limited: bool,
+}
+
+/// Outcome of syncing one account's Gmail cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountOutcome {
+    pub incremental: bool,
+    pub remaining: usize,
+    pub rate_limited: bool,
 }
 
 /// One cached message of a thread (`GmailMessage` in TS).
@@ -139,44 +162,172 @@ async fn read_one<A: MailApi>(api: &A, id: &str) -> Result<Option<ParsedMail>, C
     }
 }
 
-/// Read `ids`, a few at a time and in order. Stops once the generation changed.
-async fn read_many<A: MailApi>(
+struct ReadBatch {
+    done: Vec<(String, Option<ParsedMail>)>,
+    stopped: Option<CmdError>,
+}
+
+/// Read `ids`, a few at a time and in order. Stops once the generation changes
+/// or an error occurs, returning every message read before the stopping item.
+async fn read_partial<A: MailApi>(
     api: &A,
     ids: Vec<String>,
     generation: &AtomicU64,
     gen0: u64,
-) -> Result<Vec<(String, Option<ParsedMail>)>, CmdError> {
-    stream::iter(ids.into_iter().map(|id| async move {
-        if generation.load(Ordering::SeqCst) != gen0 {
-            return Err(CmdError::WorkspaceChanged);
+) -> ReadBatch {
+    let stop = AtomicBool::new(false);
+    let mut s = stream::iter(ids.into_iter().map(|id| {
+        let stop = &stop;
+        async move {
+            if stop.load(Ordering::SeqCst) {
+                return (id, Err(CmdError::Internal));
+            }
+            if generation.load(Ordering::SeqCst) != gen0 {
+                return (id, Err(CmdError::WorkspaceChanged));
+            }
+            let res = read_one(api, &id).await;
+            if res.is_err() {
+                stop.store(true, Ordering::SeqCst);
+            }
+            (id, res)
         }
-        let mail = read_one(api, &id).await?;
-        Ok((id, mail))
     }))
-    .buffered(PARALLEL_READS)
-    .try_collect()
-    .await
+    .buffered(PARALLEL_READS);
+
+    let mut done = Vec::new();
+    let mut stopped = None;
+    while let Some((id, res)) = s.next().await {
+        match res {
+            Ok(mail) => done.push((id, mail)),
+            Err(err) => {
+                stopped = Some(err);
+                break;
+            }
+        }
+    }
+    ReadBatch { done, stopped }
 }
 
 fn epoch_ms(at: OffsetDateTime) -> i64 {
     (at.unix_timestamp_nanos() / 1_000_000) as i64
 }
 
-/// Bring one account's Gmail cache up to date. Returns `Ok(incremental)`.
-/// A failure leaves that account's prior cache untouched; a generation change
-/// discards the result.
+/// Read up to `MAX_READS_PER_SYNC` ids from `catch_up` and commit everything
+/// handled in one transaction. Rate limits keep all messages read so far; other
+/// errors also persist what was read before returning the error.
+#[allow(clippy::too_many_arguments)]
+async fn run_catch_up_batch<A: MailApi>(
+    pool: &SqlitePool,
+    account_id: &str,
+    generation: &AtomicU64,
+    gen0: u64,
+    api: &A,
+    catch_up: mdb::CatchUp,
+    cutoff: i64,
+    now_s: &str,
+    save_when_empty: bool,
+    incremental: bool,
+) -> Result<AccountOutcome, CmdError> {
+    let db_err = |_| CmdError::Internal;
+    let take = catch_up.ids.len().min(gmail::MAX_READS_PER_SYNC);
+    let batch_ids: Vec<String> = catch_up.ids[..take].to_vec();
+    let tail_ids = &catch_up.ids[take..];
+
+    let read = read_partial(api, batch_ids, generation, gen0).await;
+    if matches!(read.stopped, Some(CmdError::WorkspaceChanged))
+        || generation.load(Ordering::SeqCst) != gen0
+    {
+        return Err(CmdError::WorkspaceChanged);
+    }
+
+    let handled: HashSet<&str> = read.done.iter().map(|(id, _)| id.as_str()).collect();
+    let mut remaining_ids: Vec<String> = catch_up.ids[..take]
+        .iter()
+        .filter(|id| !handled.contains(id.as_str()))
+        .cloned()
+        .collect();
+    remaining_ids.extend_from_slice(tail_ids);
+
+    let mut upserts = Vec::new();
+    let mut deletes = Vec::new();
+    for (id, mail) in read.done {
+        match mail {
+            Some(m) if m.keeps(cutoff) => upserts.push(m),
+            _ => deletes.push(id),
+        }
+    }
+
+    let wrote_any = !upserts.is_empty() || !deletes.is_empty();
+    if wrote_any || remaining_ids.is_empty() || save_when_empty {
+        mdb::apply_catch_up_batch(
+            pool,
+            account_id,
+            &upserts,
+            &deletes,
+            catch_up.history_id.as_deref(),
+            &remaining_ids,
+            cutoff,
+            now_s,
+        )
+        .await
+        .map_err(db_err)?;
+    }
+
+    let remaining = remaining_ids.len();
+    match read.stopped {
+        None => Ok(AccountOutcome {
+            incremental: incremental && remaining == 0,
+            remaining,
+            rate_limited: false,
+        }),
+        Some(CmdError::RateLimited) => Ok(AccountOutcome {
+            incremental: false,
+            remaining: if wrote_any || save_when_empty {
+                remaining
+            } else {
+                0
+            },
+            rate_limited: !wrote_any,
+        }),
+        Some(err) => Err(err),
+    }
+}
+
+/// Bring one account's Gmail cache up to date. A failure persists any messages
+/// already read and leaves the rest of that account's prior cache untouched; a
+/// generation change discards the result.
 pub async fn sync_account_logic<A: MailApi>(
     pool: &SqlitePool,
     account_id: &str,
     generation: &AtomicU64,
     api: &A,
     now: OffsetDateTime,
-) -> Result<bool, CmdError> {
+) -> Result<AccountOutcome, CmdError> {
     let gen0 = generation.load(Ordering::SeqCst);
+    sync_account_logic_with_gen(pool, account_id, generation, gen0, api, now).await
+}
+
+async fn sync_account_logic_with_gen<A: MailApi>(
+    pool: &SqlitePool,
+    account_id: &str,
+    generation: &AtomicU64,
+    gen0: u64,
+    api: &A,
+    now: OffsetDateTime,
+) -> Result<AccountOutcome, CmdError> {
     let db_err = |_| CmdError::Internal;
     let now_s = format_instant(now);
     let cutoff = epoch_ms(now - Duration::days(gmail::SYNC_DAYS));
 
+    // a. Resume a saved catch-up before checking history again.
+    if let Some(catch_up) = mdb::load_catch_up(pool, account_id).await.map_err(db_err)? {
+        return run_catch_up_batch(
+            pool, account_id, generation, gen0, api, catch_up, cutoff, &now_s, true, false,
+        )
+        .await;
+    }
+
+    // b. No catch-up, history id known: incremental sync.
     let start = gdb::load_sync_value(pool, account_id, mdb::HISTORY_ID_KEY)
         .await
         .map_err(db_err)?;
@@ -185,30 +336,27 @@ pub async fn sync_account_logic<A: MailApi>(
             Ok((records, latest)) => {
                 let ids = gmail::history_changed_ids(&records);
                 if ids.len() <= gmail::MAX_CHANGED {
-                    let mut upserts = Vec::new();
-                    let mut deletes = Vec::new();
-                    for (id, mail) in read_many(api, ids, generation, gen0).await? {
-                        match mail {
-                            Some(m) if m.keeps(cutoff) => upserts.push(m),
-                            _ => deletes.push(id),
+                    let history_id = Some(latest.unwrap_or(start));
+                    if ids.len() > gmail::MAX_READS_PER_SYNC {
+                        if generation.load(Ordering::SeqCst) != gen0 {
+                            return Err(CmdError::WorkspaceChanged);
                         }
+                        let catch_up = mdb::CatchUp { history_id, ids };
+                        mdb::save_catch_up(pool, account_id, &catch_up)
+                            .await
+                            .map_err(db_err)?;
+                        return run_catch_up_batch(
+                            pool, account_id, generation, gen0, api, catch_up, cutoff, &now_s,
+                            true, false,
+                        )
+                        .await;
                     }
-                    if generation.load(Ordering::SeqCst) != gen0 {
-                        return Err(CmdError::WorkspaceChanged);
-                    }
-                    let history_id = latest.unwrap_or(start);
-                    mdb::apply_changes(
-                        pool,
-                        account_id,
-                        &upserts,
-                        &deletes,
-                        cutoff,
-                        &history_id,
-                        &now_s,
+                    let catch_up = mdb::CatchUp { history_id, ids };
+                    return run_catch_up_batch(
+                        pool, account_id, generation, gen0, api, catch_up, cutoff, &now_s, false,
+                        true,
                     )
-                    .await
-                    .map_err(db_err)?;
-                    return Ok(true);
+                    .await;
                 }
             }
             // The stored history id is too old (Gmail keeps about a week).
@@ -217,30 +365,42 @@ pub async fn sync_account_logic<A: MailApi>(
         }
     }
 
-    // The history id is taken before the read, so a change made while reading
-    // is replayed by the next incremental sync.
+    // c. No history id, expired, or too many changes: take profile historyId
+    // before reading so any change made during catch-up is replayed later.
     let profile = api.profile().await.map_err(map_google_err)?;
     let history_id = profile
         .get("historyId")
         .and_then(|h| h.as_str())
         .map(str::to_string);
     let ids = api.recent_ids().await.map_err(map_google_err)?;
-    let mails: Vec<ParsedMail> = read_many(api, ids, generation, gen0)
-        .await?
-        .into_iter()
-        .filter_map(|(_, mail)| mail.filter(|m| m.keeps(cutoff)))
-        .collect();
     if generation.load(Ordering::SeqCst) != gen0 {
         return Err(CmdError::WorkspaceChanged);
     }
-    mdb::replace_all(pool, account_id, &mails, history_id.as_deref(), &now_s)
+    if ids.is_empty() {
+        mdb::replace_all(pool, account_id, &[], history_id.as_deref(), &now_s)
+            .await
+            .map_err(db_err)?;
+        return Ok(AccountOutcome {
+            incremental: false,
+            remaining: 0,
+            rate_limited: false,
+        });
+    }
+    let catch_up = mdb::CatchUp {
+        history_id,
+        ids: ids.clone(),
+    };
+    mdb::start_catch_up(pool, account_id, &ids, &catch_up)
         .await
         .map_err(db_err)?;
-    Ok(false)
+    run_catch_up_batch(
+        pool, account_id, generation, gen0, api, catch_up, cutoff, &now_s, true, false,
+    )
+    .await
 }
 
-/// Sync every Gmail-assigned account one by one. One failing account never
-/// stops or wipes the others.
+/// Sync every Gmail-assigned account at the same time (Google's quota is per
+/// user). One failing account never stops or wipes the others.
 pub async fn sync_all_logic<A, F>(
     pool: &SqlitePool,
     generation: &AtomicU64,
@@ -255,17 +415,39 @@ where
     let assigned = gdb::accounts_for_service(pool, ModuleId::Gmail)
         .await
         .map_err(|_| CmdError::Internal)?;
-    let mut results = Vec::with_capacity(assigned.len());
     let mut all_incremental = !assigned.is_empty();
 
-    for acct in assigned {
-        if generation.load(Ordering::SeqCst) != gen0 {
-            return Err(CmdError::WorkspaceChanged);
-        }
+    let jobs = assigned.into_iter().map(|acct| {
         let api = api_for(&acct.id);
-        match sync_account_logic(pool, &acct.id, generation, &api, now).await {
-            Ok(inc) => {
-                all_incremental &= inc;
+        async move {
+            if generation.load(Ordering::SeqCst) != gen0 {
+                return (acct, Err(CmdError::WorkspaceChanged));
+            }
+            let res =
+                sync_account_logic_with_gen(pool, &acct.id, generation, gen0, &api, now).await;
+            (acct, res)
+        }
+    });
+    let outcomes = join_all(jobs).await;
+    if generation.load(Ordering::SeqCst) != gen0 {
+        return Err(CmdError::WorkspaceChanged);
+    }
+
+    let mut results = Vec::with_capacity(outcomes.len());
+    let mut catching_up = Vec::new();
+    let mut rate_limited = false;
+    for (acct, res) in outcomes {
+        match res {
+            Ok(out) => {
+                all_incremental &= out.incremental;
+                if out.remaining > 0 {
+                    catching_up.push(GmailCatchUpInfo {
+                        account_id: acct.id.clone(),
+                        email: acct.email.clone(),
+                        remaining: out.remaining,
+                    });
+                }
+                rate_limited |= out.rate_limited;
                 results.push(AccountSyncResult::ok(acct.id, acct.email));
             }
             Err(CmdError::WorkspaceChanged) => return Err(CmdError::WorkspaceChanged),
@@ -279,6 +461,8 @@ where
         unread_threads: thread_count(pool).await?,
         incremental: all_incremental,
         accounts: results,
+        catching_up,
+        rate_limited,
     })
 }
 
@@ -704,10 +888,12 @@ mod tests {
                 "500",
             )),
         );
-        let inc = sync_account_logic(&pool, "a1", &AtomicU64::new(0), &fake, now())
+        let out = sync_account_logic(&pool, "a1", &AtomicU64::new(0), &fake, now())
             .await
             .unwrap();
-        assert!(inc);
+        assert!(out.incremental);
+        assert_eq!(out.remaining, 0);
+        assert!(!out.rate_limited);
         assert_eq!(fake.calls.lock().unwrap().as_slice(), ["history:100"]);
         let inbox = inbox_logic(&pool).await.unwrap();
         assert_eq!(inbox.threads.len(), 1);
@@ -737,10 +923,11 @@ mod tests {
             .unwrap();
         let mut fake = first_sync_fake();
         fake.history_id = "900";
-        let inc = sync_account_logic(&pool, "a1", &AtomicU64::new(0), &fake, now())
+        let out = sync_account_logic(&pool, "a1", &AtomicU64::new(0), &fake, now())
             .await
             .unwrap();
-        assert!(!inc);
+        assert!(!out.incremental);
+        assert_eq!(out.remaining, 0);
         assert_eq!(
             fake.calls.lock().unwrap().as_slice(),
             ["history:100", "profile"]
@@ -805,14 +992,11 @@ mod tests {
                 self.1.message(id).await
             }
         }
-        let started = AtomicU64::new(0);
         let res = sync_all_logic(&pool, &generation, now(), |_| {
-            started.fetch_add(1, Ordering::SeqCst);
             TurnsOff(&generation, one_letter("late text"))
         })
         .await;
         assert!(matches!(res, Err(CmdError::WorkspaceChanged)));
-        assert_eq!(started.load(Ordering::SeqCst), 1);
         assert!(mdb::list_cached(&pool).await.unwrap().is_empty());
     }
 
@@ -924,7 +1108,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_read_keeps_the_cache() {
+    async fn a_failed_read_keeps_the_cache_and_persists_what_was_read() {
         let (_d, pool) = pool().await;
         seed_gmail_account(&pool, "a1", "me@corp.example").await;
         sync_account_logic(&pool, "a1", &AtomicU64::new(0), &one_letter("kept"), now())
@@ -932,16 +1116,284 @@ mod tests {
             .unwrap();
         let mut fake = one_letter("new");
         fake.recent = vec!["m1".into(), "m2".into()];
-        fake.messages
-            .insert("m2".into(), Err(GoogleError::RateLimited(None)));
+        fake.messages.insert("m2".into(), Err(GoogleError::Network));
         assert!(
             sync_account_logic(&pool, "a1", &AtomicU64::new(0), &fake, now())
                 .await
                 .is_err()
         );
+        // m1 was read before the failure, m2 remains queued for the next sync.
         let thread = thread_logic(&pool, "a1", "t1").await.unwrap();
         assert_eq!(thread.len(), 1);
-        assert_eq!(thread[0].body_text.as_deref(), Some("kept"));
+        assert_eq!(thread[0].body_text.as_deref(), Some("new"));
+        assert_eq!(
+            mdb::load_catch_up(&pool, "a1").await.unwrap().unwrap().ids,
+            vec!["m2".to_string()]
+        );
+
+        // A failure on the very first message leaves cached content intact.
+        let mut fail_first = one_letter("other");
+        fail_first.recent = vec!["m2".into()];
+        fail_first
+            .messages
+            .insert("m2".into(), Err(GoogleError::Network));
+        assert!(
+            sync_account_logic(&pool, "a1", &AtomicU64::new(0), &fail_first, now())
+                .await
+                .is_err()
+        );
+        let thread = thread_logic(&pool, "a1", "t1").await.unwrap();
+        assert_eq!(thread[0].body_text.as_deref(), Some("new"));
+    }
+
+    #[tokio::test]
+    async fn a_200_message_mailbox_finishes_in_three_calls_then_goes_incremental() {
+        let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "a1", "me@corp.example").await;
+        let ids: Vec<String> = (0..200).map(|i| format!("m{i:03}")).collect();
+        let mut fake = Fake {
+            history_id: "500",
+            recent: ids.clone(),
+            ..Default::default()
+        };
+        for id in &ids {
+            fake.messages
+                .insert(id.clone(), Ok(mail(id, id, &["INBOX", "UNREAD"], "100")));
+        }
+
+        let r1 = sync_all_logic(&pool, &AtomicU64::new(0), now(), |_| fake.clone())
+            .await
+            .unwrap();
+        assert_eq!(r1.catching_up.len(), 1);
+        assert_eq!(r1.catching_up[0].remaining, 120);
+        assert!(!r1.rate_limited);
+        assert_eq!(
+            gdb::load_sync_value(&pool, "a1", mdb::HISTORY_ID_KEY)
+                .await
+                .unwrap(),
+            None
+        );
+
+        let r2 = sync_all_logic(&pool, &AtomicU64::new(0), now(), |_| fake.clone())
+            .await
+            .unwrap();
+        assert_eq!(r2.catching_up.len(), 1);
+        assert_eq!(r2.catching_up[0].remaining, 40);
+
+        let r3 = sync_all_logic(&pool, &AtomicU64::new(0), now(), |_| fake.clone())
+            .await
+            .unwrap();
+        assert!(r3.catching_up.is_empty());
+        assert_eq!(r3.unread_threads, 200);
+        assert_eq!(
+            gdb::load_sync_value(&pool, "a1", mdb::HISTORY_ID_KEY)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("500")
+        );
+        assert_eq!(
+            gdb::load_sync_value(&pool, "a1", mdb::CATCH_UP_KEY)
+                .await
+                .unwrap(),
+            None
+        );
+
+        // Next sync is incremental starting from the FIRST history id ("500").
+        let mut inc = Fake::default();
+        inc.history = Some(Ok((vec![], Some("510".into()))));
+        let r4 = sync_all_logic(&pool, &AtomicU64::new(0), now(), |_| inc.clone())
+            .await
+            .unwrap();
+        assert!(r4.incremental);
+        assert_eq!(inc.calls.lock().unwrap().as_slice(), ["history:500"]);
+    }
+
+    #[tokio::test]
+    async fn rate_limit_after_ten_messages_keeps_those_ten_and_zero_read_sets_rate_limited() {
+        let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "a1", "me@corp.example").await;
+        let ids: Vec<String> = (0..25).map(|i| format!("m{i:02}")).collect();
+        let mut fake = Fake {
+            history_id: "100",
+            recent: ids.clone(),
+            ..Default::default()
+        };
+        for (i, id) in ids.iter().enumerate() {
+            if i < 10 {
+                fake.messages
+                    .insert(id.clone(), Ok(mail(id, id, &["INBOX", "UNREAD"], "100")));
+            } else {
+                fake.messages
+                    .insert(id.clone(), Err(GoogleError::RateLimited(None)));
+            }
+        }
+
+        let r1 = sync_all_logic(&pool, &AtomicU64::new(0), now(), |_| fake.clone())
+            .await
+            .unwrap();
+        assert!(r1.accounts[0].ok);
+        assert!(!r1.rate_limited);
+        assert_eq!(r1.catching_up[0].remaining, 15);
+        assert_eq!(inbox_logic(&pool).await.unwrap().threads.len(), 10);
+        assert_eq!(
+            mdb::load_catch_up(&pool, "a1")
+                .await
+                .unwrap()
+                .unwrap()
+                .ids
+                .len(),
+            15
+        );
+
+        // Next call hits rate limit on the very first message: normal result with rateLimited: true.
+        let mut limited = Fake::default();
+        for id in &ids[10..] {
+            limited
+                .messages
+                .insert(id.clone(), Err(GoogleError::RateLimited(None)));
+        }
+        let r2 = sync_all_logic(&pool, &AtomicU64::new(0), now(), |_| limited.clone())
+            .await
+            .unwrap();
+        assert!(r2.accounts[0].ok);
+        assert!(r2.rate_limited);
+        assert_eq!(r2.catching_up[0].remaining, 15);
+        assert_eq!(inbox_logic(&pool).await.unwrap().threads.len(), 10);
+    }
+
+    #[tokio::test]
+    async fn a_mail_deleted_during_catch_up_is_removed_and_does_not_block_completion() {
+        let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "a1", "me@corp.example").await;
+        // Pre-seed cached messages m1 and m2.
+        let mut initial = Fake {
+            history_id: "10",
+            recent: vec!["m1".into(), "m2".into()],
+            ..Default::default()
+        };
+        initial.messages.insert(
+            "m1".into(),
+            Ok(mail("m1", "t1", &["INBOX", "UNREAD"], "100")),
+        );
+        initial.messages.insert(
+            "m2".into(),
+            Ok(mail("m2", "t2", &["INBOX", "UNREAD"], "200")),
+        );
+        sync_account_logic(&pool, "a1", &AtomicU64::new(0), &initial, now())
+            .await
+            .unwrap();
+
+        // Catch-up lists m1 and m2, and m2 vanished (NotFound) before it could be read.
+        mdb::save_catch_up(
+            &pool,
+            "a1",
+            &mdb::CatchUp {
+                history_id: Some("20".into()),
+                ids: vec!["m1".into(), "m2".into()],
+            },
+        )
+        .await
+        .unwrap();
+        let mut resume = Fake::default();
+        resume.messages.insert(
+            "m1".into(),
+            Ok(mail("m1", "t1", &["INBOX", "UNREAD"], "100")),
+        );
+        // m2 is absent from `resume.messages` -> Fake returns NotFound.
+        let out = sync_account_logic(&pool, "a1", &AtomicU64::new(0), &resume, now())
+            .await
+            .unwrap();
+        assert_eq!(out.remaining, 0);
+        let threads = inbox_logic(&pool).await.unwrap().threads;
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].thread_id, "t1");
+        assert_eq!(
+            gdb::load_sync_value(&pool, "a1", mdb::HISTORY_ID_KEY)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("20")
+        );
+    }
+
+    #[tokio::test]
+    async fn more_than_80_history_changes_become_a_catch_up_and_keep_untouched_mail() {
+        let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "a1", "me@corp.example").await;
+        let mut initial = Fake {
+            history_id: "100",
+            recent: vec!["stay".into()],
+            ..Default::default()
+        };
+        initial.messages.insert(
+            "stay".into(),
+            Ok(mail("stay", "stay", &["INBOX", "UNREAD"], "100")),
+        );
+        sync_account_logic(&pool, "a1", &AtomicU64::new(0), &initial, now())
+            .await
+            .unwrap();
+
+        let records: Vec<Value> = (0..100)
+            .map(|i| json!({"messagesAdded": [{"message": {"id": format!("c{i:03}")}}]}))
+            .collect();
+        let mut fake = Fake {
+            history: Some(Ok((records, Some("200".into())))),
+            ..Default::default()
+        };
+        for i in 0..100 {
+            let id = format!("c{i:03}");
+            fake.messages
+                .insert(id.clone(), Ok(mail(&id, &id, &["INBOX", "UNREAD"], "200")));
+        }
+
+        let r1 = sync_all_logic(&pool, &AtomicU64::new(0), now(), |_| fake.clone())
+            .await
+            .unwrap();
+        assert_eq!(r1.catching_up.len(), 1);
+        assert_eq!(r1.catching_up[0].remaining, 20);
+        // Untouched cached mail ("stay") is NOT deleted, and the first 80 changes were read.
+        assert_eq!(r1.unread_threads, 81);
+        assert_eq!(
+            gdb::load_sync_value(&pool, "a1", mdb::HISTORY_ID_KEY)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("100")
+        );
+
+        let r2 = sync_all_logic(&pool, &AtomicU64::new(0), now(), |_| fake.clone())
+            .await
+            .unwrap();
+        assert!(r2.catching_up.is_empty());
+        assert_eq!(r2.unread_threads, 101);
+        assert_eq!(
+            gdb::load_sync_value(&pool, "a1", mdb::HISTORY_ID_KEY)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("200")
+        );
+    }
+
+    #[tokio::test]
+    async fn malformed_saved_catch_up_is_treated_as_none() {
+        let (_d, pool) = pool().await;
+        seed_gmail_account(&pool, "a1", "me@corp.example").await;
+        gdb::save_sync_value(&pool, "a1", mdb::CATCH_UP_KEY, "{not valid")
+            .await
+            .unwrap();
+        let out = sync_account_logic(&pool, "a1", &AtomicU64::new(0), &first_sync_fake(), now())
+            .await
+            .unwrap();
+        assert_eq!(out.remaining, 0);
+        assert_eq!(inbox_logic(&pool).await.unwrap().threads.len(), 1);
+        assert_eq!(
+            gdb::load_sync_value(&pool, "a1", mdb::CATCH_UP_KEY)
+                .await
+                .unwrap(),
+            None
+        );
     }
 
     #[tokio::test]
