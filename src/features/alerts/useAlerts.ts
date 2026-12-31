@@ -3,11 +3,10 @@ import { useGitlabMrs } from "@/lib/gitlabQueries";
 import { useGoogleChatCatchup, useGoogleEvents } from "@/lib/googleQueries";
 import { useGithubPrs } from "@/lib/queries";
 import { useTasks, useViewer } from "@/lib/taskQueries";
-import { useWhatsappAccounts } from "@/lib/whatsappQueries";
 import { addDays, dhakaToday } from "@/lib/dates";
 import { diffAlerts, summarize, type AlertSources, type Seen } from "./alerts";
 import { notify } from "./notify";
-import { chatAlerts, meetingAlerts, prAlerts, ticketAlerts, whatsappAlerts } from "./sources";
+import { chatAlerts, meetingAlerts, prAlerts, ticketAlerts } from "./sources";
 
 const SEEN_KEY = "astryn.alerts.seen";
 const TICK_MS = 30_000;
@@ -35,7 +34,6 @@ export function useAlerts() {
   const issues = useTasks({}).data;
   const { viewerIds } = useViewer();
   const events = useGoogleEvents({ start: today, end: addDays(today, 1) }).data;
-  const whatsapp = useWhatsappAccounts().data;
 
   const sources: AlertSources = {
     github: github && prAlerts(github.prs, "PR"),
@@ -43,7 +41,6 @@ export function useAlerts() {
     chat: chat && chatAlerts(chat),
     tickets: issues && viewerIds.length > 0 ? ticketAlerts(issues, viewerIds) : undefined,
     meetings: events && meetingAlerts(events, now),
-    whatsapp: whatsapp && whatsappAlerts(whatsapp),
   };
   // Run only when the set of keys changes, not on every render.
   const signature = JSON.stringify(Object.entries(sources).map(([name, a]) => [name, a?.map((x) => x.key)]));

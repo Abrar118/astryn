@@ -15,13 +15,12 @@ import {
   useSlackCatchup,
   useSlackStatus,
 } from "@/lib/queries";
-import { labelAttention, openWhatsappAccount, errorText, type IssueListItem } from "@/lib/commands";
+import { labelAttention, errorText, type IssueListItem } from "@/lib/commands";
 import { ASSISTANT_KEYS, useAssistantStatus, useAttention, useBrief } from "@/lib/assistantQueries";
 import { useAssistantPanel } from "@/lib/assistantPanel";
 import { Button } from "@/components/ui/button";
 import { useGitlabMrs, useGitlabStatus } from "@/lib/gitlabQueries";
 import { useGoogleChatCatchup, useGoogleEvents, useGoogleReady } from "@/lib/googleQueries";
-import { useWhatsappAccounts } from "@/lib/whatsappQueries";
 import { gooeyToast } from "goey-toast";
 import { useTasks, useViewer } from "@/lib/taskQueries";
 import { StatusIcon } from "@/features/drawer/issueGlyphs";
@@ -260,7 +259,6 @@ const SOURCE_LABEL: Record<AttentionItem["source"], string> = {
   chat: "chat",
   meeting: "meeting",
   mail: "mail",
-  whatsapp: "whatsapp",
 };
 
 const TONE_LAMP: Record<AttentionItem["tone"], Lamp> = {
@@ -857,7 +855,6 @@ export function DashboardPage() {
     gitlab: isActive("gitlab"),
     chat: isActive("google-chat"),
     calendar: isActive("google-calendar"),
-    whatsapp: isActive("whatsapp"),
   };
   const docsOn = isActive("docs");
   const shown = (view: ViewKind) => viewActive(view, isActive, disabledScreens);
@@ -879,7 +876,6 @@ export function DashboardPage() {
   const chatReady = useGoogleReady("google-chat");
   const chatQuery = useGoogleChatCatchup();
   const eventsQuery = useGoogleEvents({ start: today, end: addDays(today, 1) });
-  const whatsappAccounts = useWhatsappAccounts().data;
   const docsStatusQuery = useDocsStatus();
   const docsSourcesQuery = useDocsSources();
   const assistantStatusQuery = useAssistantStatus();
@@ -903,7 +899,6 @@ export function DashboardPage() {
     mrs: gitlabQuery.data?.prs,
     chat: chatQuery.data,
     events: eventsQuery.data,
-    whatsapp: whatsappAccounts,
     now,
   };
   const metrics = dashboardMetrics(input);
@@ -939,10 +934,6 @@ export function DashboardPage() {
     || (eventsQuery.isError && eventsQuery.data === undefined)
   );
 
-  const openWhatsapp = (id: string) => {
-    openWhatsappAccount(id).catch((err) => gooeyToast.error("Couldn't open WhatsApp", { description: errorText(err) }));
-  };
-
   const onLabel = (itemKey: string, urgent: boolean) => {
     labelAttention(itemKey, urgent)
       .then(() => {
@@ -955,10 +946,6 @@ export function DashboardPage() {
   const openAttention = (item: AttentionItem) => {
     if (item.target === "issue" && item.entityId) {
       setParams({ issue: item.entityId });
-      return;
-    }
-    if (item.target === "whatsapp" && item.entityId) {
-      openWhatsapp(item.entityId);
       return;
     }
     if (item.target === "chat") {
@@ -975,7 +962,7 @@ export function DashboardPage() {
       requestPr(item.source, item.entityId);
     }
     if (item.source === "slack") setInboxSource("slack");
-    if (item.target !== "whatsapp") setActiveView(item.target);
+    setActiveView(item.target);
   };
   const openSlack = () => {
     setInboxSource("slack");
@@ -1101,16 +1088,6 @@ export function DashboardPage() {
         setInboxSource("google-chat");
         setActiveView("inbox");
       },
-    });
-  }
-  for (const account of whatsappAccounts ?? []) {
-    sources.push({
-      key: `whatsapp-${account.id}`,
-      name: account.name,
-      status: "Open",
-      detail: "WhatsApp",
-      tone: "success",
-      onOpen: () => openWhatsapp(account.id),
     });
   }
   if (active.slack) {

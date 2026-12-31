@@ -3,7 +3,7 @@ import type { AttentionItem } from "./dashboard";
 
 type ParsedKey = Pick<AttentionItem, "source" | "target" | "entityId">;
 
-const UNTRACKED_SOURCES = new Set<AttentionItem["source"]>(["whatsapp", "inbox"]);
+const UNTRACKED_SOURCES = new Set<AttentionItem["source"]>(["inbox"]);
 
 function splitOnce(value: string, sep: string): [string, string] | null {
   const idx = value.indexOf(sep);

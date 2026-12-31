@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ChatCatchup, GoogleEvent, WhatsappAccount } from "@/lib/commands";
+import type { ChatCatchup, GoogleEvent } from "@/lib/commands";
 import { diffAlerts, summarize, type Alert } from "./alerts";
-import { chatAlerts, meetingAlerts, whatsappAlerts } from "./sources";
+import { chatAlerts, meetingAlerts } from "./sources";
 
 const alert = (key: string, group?: string): Alert => ({ key, group, title: key, body: "b" });
 
@@ -33,15 +33,6 @@ describe("diffAlerts", () => {
 });
 
 describe("sources", () => {
-  const account = (unread: number): WhatsappAccount => ({ id: "x", name: "Personal", unread });
-
-  it("notifies when a WhatsApp count rises, not when it falls", () => {
-    const three = diffAlerts({}, { whatsapp: whatsappAlerts([account(3)]) });
-    expect(three.fresh).toHaveLength(1);
-    expect(diffAlerts(three.seen, { whatsapp: whatsappAlerts([account(2)]) }).fresh).toEqual([]);
-    expect(diffAlerts(three.seen, { whatsapp: whatsappAlerts([account(4)]) }).fresh).toHaveLength(1);
-  });
-
   it("announces a meeting only within ten minutes of its start", () => {
     const event = { id: "e", title: "Standup", allDay: false, startAt: "2026-12-26T10:00:00Z" } as GoogleEvent;
     expect(meetingAlerts([event], new Date("2026-12-26T09:45:00Z"))).toEqual([]);

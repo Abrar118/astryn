@@ -22,7 +22,6 @@ mod secrets;
 mod slack;
 mod teams;
 mod tray;
-mod whatsapp;
 
 use std::sync::Arc;
 use tauri::Manager;
@@ -113,13 +112,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .on_window_event(|window, event| match event {
-            // A closed WhatsApp window is only hidden, so it keeps counting unread chats.
-            tauri::WindowEvent::CloseRequested { api, .. }
-                if window.label().starts_with(whatsapp::LABEL_PREFIX) =>
-            {
-                api.prevent_close();
-                let _ = window.hide();
-            }
             tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 if tray::keep_running(window) {
                     api.prevent_close();
@@ -253,17 +245,11 @@ pub fn run() {
                 jira,
             });
 
-            app.manage(whatsapp::Unread::default());
             app.manage(tray::Tray::default());
             let state = app.state::<AppState>();
             let keep_running = tauri::async_runtime::block_on(tray::load_keep_running(&state.pool))
                 .expect("failed to load the window setting");
             tray::apply(app.handle(), keep_running);
-            if state.module_active(modules::ModuleId::Whatsapp) {
-                let accounts = tauri::async_runtime::block_on(whatsapp::load_accounts(&state.pool))
-                    .expect("failed to load WhatsApp accounts");
-                whatsapp::start(app.handle(), &accounts);
-            }
 
             let cleanup_pool = state.pool.clone();
             let cleanup_store = state.secret_store.clone();
@@ -544,11 +530,7 @@ pub fn run() {
             commands::gmail::list_gmail_inbox,
             commands::gmail::get_gmail_thread,
             commands::gmail::list_unanswered_mail,
-            commands::gmail::gmail_open_link,
-            commands::whatsapp::list_whatsapp_accounts,
-            commands::whatsapp::add_whatsapp_account,
-            commands::whatsapp::open_whatsapp_account,
-            commands::whatsapp::remove_whatsapp_account
+            commands::gmail::gmail_open_link
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -577,8 +559,8 @@ pub fn run() {
 }
 
 /// One-time best-effort cleanup of data left behind by the removed MCP server,
-/// cloud AI providers, and downloaded local model. Errors are logged without
-/// secrets and ignored.
+/// cloud AI providers, downloaded local model, and WhatsApp logins. Errors are
+/// logged without secrets and ignored.
 async fn cleanup_removed_features(
     pool: &sqlx::SqlitePool,
     store: Arc<dyn SecretStore>,
@@ -601,13 +583,13 @@ async fn cleanup_removed_features(
     }
 
     if sqlx::query(
-        "DELETE FROM settings WHERE key IN ('mcp_enabled', 'mcp_read_write', 'mcp_chat', 'mcp_mail')",
+        "DELETE FROM settings WHERE key IN ('mcp_enabled', 'mcp_read_write', 'mcp_chat', 'mcp_mail', 'whatsapp_accounts')",
     )
     .execute(pool)
     .await
     .is_err()
     {
-        eprintln!("cleanup: could not remove legacy mcp settings");
+        eprintln!("cleanup: could not remove legacy settings");
     }
 
     match (
@@ -654,6 +636,16 @@ async fn cleanup_removed_features(
             }
         }
         let _ = std::fs::remove_dir(&model_dir);
+    })
+    .await;
+
+    let whatsapp_dir = data_dir.join("whatsapp");
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Err(e) = std::fs::remove_dir_all(&whatsapp_dir) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("cleanup: could not remove legacy WhatsApp data");
+            }
+        }
     })
     .await;
 }
@@ -752,6 +744,7 @@ mod tests {
             ("mcp_read_write", "true"),
             ("mcp_chat", "true"),
             ("mcp_mail", "true"),
+            ("whatsapp_accounts", r#"[{"id":"abc","name":"Personal"}]"#),
             ("llm_provider", "openai"),
             ("llm_base_url", "https://api.openai.com/v1"),
             ("llm_model", "gpt-4o-mini"),
@@ -775,6 +768,12 @@ mod tests {
             std::fs::write(old_dir.join(name), b"x").unwrap();
         }
 
+        let whatsapp_dir = dir.path().join("whatsapp");
+        std::fs::create_dir_all(whatsapp_dir.join("abc")).unwrap();
+        std::fs::write(whatsapp_dir.join("abc").join("file"), b"wa").unwrap();
+        let sibling_file = dir.path().join("keep.txt");
+        std::fs::write(&sibling_file, b"keep").unwrap();
+
         cleanup_removed_features(&pool, store.clone(), dir.path()).await;
 
         for k in [
@@ -782,6 +781,7 @@ mod tests {
             "mcp_read_write",
             "mcp_chat",
             "mcp_mail",
+            "whatsapp_accounts",
             "llm_provider",
             "llm_base_url",
             "llm_model",
@@ -791,6 +791,8 @@ mod tests {
         assert_eq!(store.get("mcp_token").unwrap(), None);
         assert_eq!(store.get("llm_api_key").unwrap(), None);
         assert!(!old_dir.exists());
+        assert!(!whatsapp_dir.exists());
+        assert!(sibling_file.is_file());
 
         // Missing provider with a base URL is also removed.
         db::save_setting(&pool, "llm_base_url", "https://api.openai.com/v1")

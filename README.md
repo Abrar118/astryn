@@ -42,14 +42,14 @@ On first run, a picker lets you choose which modules and screens to turn on.
 - **Landing view** that opens on launch with at-a-glance readouts, a ranked **attention queue** across your active sources, a due-date load scale, and an agenda for the week.
 - **Source status panel** — shows the state of each integration, and Linear, GitHub and Slack link straight to their Settings panes.
 - **Reads the cache only** — the Dashboard never starts provider syncs of its own; the app shell keeps the cache fresh.
-- **Needs-you queue** also covers GitLab merge requests, failed pipelines, Google Chat mentions and direct messages, meetings about to start, and unread WhatsApp.
+- **Needs-you queue** also covers GitLab merge requests, failed pipelines, Google Chat mentions and direct messages, and meetings about to start.
 - **New since you last looked** — items that arrived or changed since your last visit come first. Dismiss one with `x`; it comes back when it changes.
 - **My tickets** — your in-progress and next Jira and Linear tickets, each with its merge request and pipeline.
 
 ### Live updates and notifications
 
 - **Background sync while the app runs** — Google Chat every minute; GitHub, GitLab and Jira every two; Linear and Google Calendar every five. Astryn has no server, so this is polling, not push.
-- **Desktop notifications** for new review requests, changes requested, failed pipelines, Chat mentions and direct messages, newly assigned Jira or Linear tickets, meetings starting within ten minutes, and WhatsApp unread counts. Nothing is sent while the app is not running.
+- **Desktop notifications** for new review requests, changes requested, failed pipelines, Chat mentions and direct messages, newly assigned Jira or Linear tickets, and meetings starting within ten minutes. Nothing is sent while the app is not running.
 - **Tray icon** — closing the window keeps Astryn syncing and notifying; open or quit it from the tray. Settings → Appearance changes this (off by default on Linux, where not every desktop has a tray).
 - **Jira tickets linked to code** — a ticket key in a branch name or title links the merge request, its pipeline and the ticket, both ways.
 - **Agent access (MCP)** — Removed on 2026-12-31 at the owner's request.
@@ -80,10 +80,6 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 2. Pairing works directly in the browser tab, and notifications can be turned on without installing where supported (Apple, FCM, and Mozilla push services).
 3. Installing is optional: in Safari on a Mac choose **File → Add to Dock**; in Chrome or Chromium click **Install Astryn** in the address bar.
 4. At widths of 900px and wider, Astryn switches to a three-column layout (channels, conversation, approvals and Today); below 1180px the right column toggles from the **Today** button in the header.
-
-### WhatsApp
-
-- **WhatsApp Web in its own window**, up to five accounts, each with a separate login (macOS 14 or newer for separate logins on a Mac). Astryn reads only the unread count from the window title, injects nothing and stores no messages.
 
 ### Local tasks
 

@@ -1,4 +1,4 @@
-import type { ChatCatchup, GithubPr, GoogleEvent, IssueListItem, WhatsappAccount } from "@/lib/commands";
+import type { ChatCatchup, GithubPr, GoogleEvent, IssueListItem } from "@/lib/commands";
 import { trackerOf } from "@/lib/tracker";
 import type { Alert } from "./alerts";
 
@@ -72,16 +72,4 @@ export function meetingAlerts(events: GoogleEvent[], now: Date): Alert[] {
     title: "Meeting soon",
     body: e.title,
   }));
-}
-
-/** One key per unread chat, so only a rising count is news. */
-export function whatsappAlerts(accounts: WhatsappAccount[]): Alert[] {
-  return accounts.flatMap((a) =>
-    Array.from({ length: Math.min(a.unread, 99) }, (_, i) => ({
-      key: `${a.id}:${i + 1}`,
-      group: a.id,
-      title: `WhatsApp: ${a.name}`,
-      body: `${a.unread} unread`,
-    })),
-  );
 }

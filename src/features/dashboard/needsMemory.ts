@@ -25,8 +25,7 @@ const LOOK_MS = 1_000;
 const NOTHING: NeedsMemory = { seen: null, dismissed: {} };
 
 export function itemVersion(item: AttentionItem): string {
-  // WhatsApp has no time to go by; its unread count is what changes.
-  return item.source === "whatsapp" ? item.title : `${item.detail}|${item.sortAt}`;
+  return `${item.detail}|${item.sortAt}`;
 }
 
 const matches = (entries: Entries, { key, version }: Versioned) => entries[key]?.version === version;

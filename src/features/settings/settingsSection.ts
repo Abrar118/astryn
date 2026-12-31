@@ -6,7 +6,6 @@ import {
   BrainCircuit,
   Calendar,
   ListTodo,
-  MessageCircle,
   MessageSquare,
   Palette,
 } from "lucide-react";
@@ -22,7 +21,6 @@ export type SettingsSection =
   | "teams"
   | "google"
   | "clickup"
-  | "whatsapp"
   | "documentation"
   | "local-tasks"
   | "ai"
@@ -57,7 +55,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       { id: "teams", label: "Teams", icon: TeamsIcon, module: "teams" },
       { id: "google", label: "Google", icon: GoogleIcon, module: GOOGLE_MODULES },
       { id: "clickup", label: "ClickUp", icon: ClickUpIcon, module: "clickup" },
-      { id: "whatsapp", label: "WhatsApp", icon: MessageCircle, module: "whatsapp", tint: "tint-green" },
     ],
   },
   {
