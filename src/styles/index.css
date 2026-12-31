@@ -1030,6 +1030,17 @@
   outline: none;
 }
 
+/* Text fields: mouse focus is a quiet tint. The ring appears only after Tab was
+   used (data-kbd, set in main.tsx). Invalid fields always keep their red ring. */
+:root:not([data-kbd]) :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea):focus-visible:not([aria-invalid="true"]),
+:root:not([data-kbd]) .focus-within\:ring-2:focus-within:not(:has([aria-invalid="true"])) {
+  --tw-ring-shadow: 0 0 #0000;
+}
+:root:not([data-kbd]) :is(input, textarea).bg-muted:focus-visible,
+:root:not([data-kbd]) .focus-within\:ring-2:focus-within {
+  background-color: var(--accent);
+}
+
 .md-codeblock { border-radius: var(--radius-lg); background: var(--card); overflow: hidden; }
 .md-codeblock-header {
   display: flex; align-items: center; justify-content: space-between;

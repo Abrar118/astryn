@@ -11,6 +11,12 @@ import "./styles/index.css";
 initTheme();
 initAppearance();
 
+// Text fields show a focus ring only for keyboard users (see index.css).
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Tab") document.documentElement.dataset.kbd = "1";
+}, true);
+document.addEventListener("pointerdown", () => delete document.documentElement.dataset.kbd, true);
+
 const queryClient = new QueryClient();
 
 // An agent changed data through the MCP server: refetch whatever is on screen.
