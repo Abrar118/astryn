@@ -767,7 +767,8 @@ pub mod tests {
                         gpu_error: None,
                     });
                 }
-                let gpu_error = (allow_gpu && server.is_some()).then(|| GPU_START_ERROR.to_string());
+                let gpu_error =
+                    (allow_gpu && server.is_some()).then(|| GPU_START_ERROR.to_string());
                 Ok(LoadedModel {
                     embedder: Arc::new(TopicEmbedder),
                     device: Device::Cpu,
@@ -880,7 +881,10 @@ pub mod tests {
         let engine = Engine::new(
             PathBuf::new(),
             Box::new(move |server, _| {
-                calls_ref.lock().unwrap().push(server.map(Path::to_path_buf));
+                calls_ref
+                    .lock()
+                    .unwrap()
+                    .push(server.map(Path::to_path_buf));
                 loads_ref.fetch_add(1, Ordering::SeqCst);
                 Ok(LoadedModel {
                     embedder: Arc::new(TopicEmbedder),

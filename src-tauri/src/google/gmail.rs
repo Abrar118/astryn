@@ -16,6 +16,10 @@ const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 pub const SYNC_DAYS: i64 = 30;
 /// Messages read in a full sync, per account.
 pub const MAX_MESSAGES: usize = 500;
+/// Messages read per sync call and account. Google allows 6,000 quota units a
+/// minute per user, and one `messages.get?format=full` costs 60 (about 100
+/// messages a minute), so 80 leaves headroom for list and history calls.
+pub const MAX_READS_PER_SYNC: usize = 80;
 pub const LIST_PAGE: usize = 100;
 /// History pages (500 records each) read per incremental sync.
 pub const MAX_HISTORY_PAGES: usize = 10;

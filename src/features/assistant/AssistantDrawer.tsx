@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useApprovals } from "@/lib/assistantQueries";
@@ -13,18 +20,83 @@ type AssistantTabId = "chat" | "approvals" | "reminders" | "sessions";
 
 const TAB_ORDER: readonly AssistantTabId[] = ["chat", "approvals", "reminders", "sessions"];
 
+export const ASSISTANT_WIDTH_KEY = "astryn.assistantWidth";
+export const ASSISTANT_DEFAULT_WIDTH = 420;
+export const ASSISTANT_MIN_WIDTH = 320;
+const ASSISTANT_MAX_WIDTH = 900;
+const ASSISTANT_MAX_RATIO = 0.7;
+const ASSISTANT_RESIZE_STEP = 20;
+const MOBILE_BREAKPOINT = 640;
+
+function getViewportWidth(): number {
+  return typeof window === "undefined" ? 1280 : window.innerWidth;
+}
+
+function maxWidthFor(viewportWidth: number): number {
+  return Math.max(
+    ASSISTANT_MIN_WIDTH,
+    Math.min(ASSISTANT_MAX_WIDTH, Math.floor(viewportWidth * ASSISTANT_MAX_RATIO)),
+  );
+}
+
+function clampWidth(width: number, viewportWidth: number): number {
+  const max = maxWidthFor(viewportWidth);
+  return Math.min(max, Math.max(ASSISTANT_MIN_WIDTH, Math.round(width)));
+}
+
+function readStoredWidth(viewportWidth: number): number {
+  try {
+    const raw = window.localStorage.getItem(ASSISTANT_WIDTH_KEY);
+    if (raw === null || raw.trim() === "") {
+      return clampWidth(ASSISTANT_DEFAULT_WIDTH, viewportWidth);
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) {
+      return clampWidth(ASSISTANT_DEFAULT_WIDTH, viewportWidth);
+    }
+    return clampWidth(parsed, viewportWidth);
+  } catch {
+    return clampWidth(ASSISTANT_DEFAULT_WIDTH, viewportWidth);
+  }
+}
+
+function saveStoredWidth(width: number): void {
+  try {
+    window.localStorage.setItem(ASSISTANT_WIDTH_KEY, String(Math.round(width)));
+  } catch {
+    /* ignore storage failures */
+  }
+}
+
 export function AssistantDrawer() {
   const { open, setOpen, seedVersion } = useAssistantPanel();
   const { data: approvals } = useApprovals();
   const pendingCount = (approvals ?? []).filter((a) => a.status === "pending").length;
 
   const [tab, setTab] = useState<AssistantTabId>("chat");
+  const [viewportWidth, setViewportWidth] = useState(getViewportWidth);
+  const [width, setWidth] = useState(() => readStoredWidth(getViewportWidth()));
+  const [dragging, setDragging] = useState(false);
+  const widthRef = useRef(width);
+  widthRef.current = width;
+  const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const baseId = useId();
   const tabRefs = useRef<Partial<Record<AssistantTabId, HTMLButtonElement | null>>>({});
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const prevOpenRef = useRef(false);
   const prevSeedVersionRef = useRef(seedVersion);
   const pendingFocusRef = useRef(false);
+
+  // Re-clamp panel width when the window shrinks or grows.
+  useEffect(() => {
+    const onResize = () => {
+      const nextViewport = window.innerWidth;
+      setViewportWidth(nextViewport);
+      setWidth((prev) => clampWidth(prev, nextViewport));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   // When opening, reset to Chat and queue focus for the message box once visible.
   useEffect(() => {
@@ -80,19 +152,102 @@ export function AssistantDrawer() {
     }
   };
 
+  const maxWidth = maxWidthFor(viewportWidth);
+  const showHandle = viewportWidth >= MOBILE_BREAKPOINT;
+
+  const onHandlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startWidth: widthRef.current,
+    };
+    setDragging(true);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const onHandlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const next = clampWidth(drag.startWidth + (drag.startX - e.clientX), window.innerWidth);
+    widthRef.current = next;
+    setWidth(next);
+  };
+
+  const endDrag = (e: PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    setDragging(false);
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    saveStoredWidth(widthRef.current);
+  };
+
+  const onHandleDoubleClick = () => {
+    const next = clampWidth(ASSISTANT_DEFAULT_WIDTH, window.innerWidth);
+    widthRef.current = next;
+    setWidth(next);
+    saveStoredWidth(next);
+  };
+
+  const onHandleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const vw = window.innerWidth;
+    let next: number | null = null;
+    if (e.key === "ArrowLeft") next = clampWidth(widthRef.current + ASSISTANT_RESIZE_STEP, vw);
+    else if (e.key === "ArrowRight") next = clampWidth(widthRef.current - ASSISTANT_RESIZE_STEP, vw);
+    else if (e.key === "Home") next = ASSISTANT_MIN_WIDTH;
+    else if (e.key === "End") next = maxWidthFor(vw);
+    if (next === null) return;
+    e.preventDefault();
+    widthRef.current = next;
+    setWidth(next);
+    saveStoredWidth(next);
+  };
+
   return (
     <aside
       aria-label="Assistant"
       aria-hidden={!open}
       inert={!open ? true : undefined}
       onKeyDown={onAsideKeyDown}
+      style={{ width }}
       className={cn(
-        "glass flex h-full w-[420px] max-w-full flex-col overflow-hidden rounded-[14px] transition-transform duration-200 ease-out motion-reduce:transition-none",
+        "glass flex h-full w-[420px] max-w-full flex-col overflow-hidden rounded-[14px] motion-reduce:transition-none",
+        !dragging && "transition-transform duration-200 ease-out",
         open
           ? "fixed top-2 right-2 bottom-2 z-30 h-[calc(100%-1rem)] translate-x-0 min-[1100px]:relative min-[1100px]:inset-auto min-[1100px]:z-auto min-[1100px]:my-2 min-[1100px]:mr-2 min-[1100px]:h-[calc(100%-1rem)] min-[1100px]:shrink-0"
           : "pointer-events-none invisible fixed top-2 right-2 bottom-2 z-30 h-[calc(100%-1rem)] translate-x-[calc(100%+1rem)]",
       )}
     >
+      {showHandle && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize assistant"
+          aria-valuenow={width}
+          aria-valuemin={ASSISTANT_MIN_WIDTH}
+          aria-valuemax={maxWidth}
+          tabIndex={0}
+          onPointerDown={onHandlePointerDown}
+          onPointerMove={onHandlePointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onDoubleClick={onHandleDoubleClick}
+          onKeyDown={onHandleKeyDown}
+          className="group absolute inset-y-0 left-0 z-10 hidden w-1.5 cursor-col-resize touch-none outline-none select-none sm:block"
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute inset-y-3 left-0.5 w-0.5 rounded-full bg-transparent transition-colors motion-reduce:transition-none",
+              dragging
+                ? "bg-primary/60"
+                : "group-hover:bg-primary/45 group-focus-visible:bg-primary/65",
+            )}
+          />
+        </div>
+      )}
       <header className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3 pb-2">
         <h2 className="text-[15px] font-semibold tracking-tight text-foreground">Assistant</h2>
         <Button
