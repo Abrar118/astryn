@@ -1,4 +1,4 @@
-//! Report windows for the MCP `get_report` tool: a Rust port of
+//! Report windows for the assistant `get_report` tool: a Rust port of
 //! `src/lib/reportWindow.ts`. Dhaka is UTC+6 year-round (no DST).
 
 use time::{Date, Duration, OffsetDateTime, Time, UtcOffset};

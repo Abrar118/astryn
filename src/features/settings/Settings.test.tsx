@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
@@ -46,19 +46,13 @@ const cmd = vi.hoisted(() => ({
   testSlackConnection: vi.fn(),
   getLlmConfig: vi.fn().mockResolvedValue(null),
   assistantStatus: vi.fn().mockResolvedValue({ enabled: false, configured: false, router: "off", ourModel: null, ourModelLoaded: false, otherModel: null }),
-  getAssistantSettings: vi.fn().mockResolvedValue({ enabled: false, briefTimes: [], idleMinutes: 5 }),
+  getAssistantSettings: vi.fn().mockResolvedValue({ enabled: false, briefTimes: [], idleMinutes: 5, calendarWrite: false }),
   getLabelStats: vi.fn(),
   listAssistantMemories: vi.fn(),
   listAssistantProjects: vi.fn().mockResolvedValue([]),
   getPhoneStatus: vi.fn(() => Promise.resolve(null)),
   listPhones: vi.fn(() => Promise.resolve([])),
-  setLlmConfig: vi.fn().mockResolvedValue({ provider: "ollama", baseUrl: "http://localhost:11434", model: "phi4", hasApiKey: false }),
-  getLlmPresets: vi.fn().mockResolvedValue([
-    { id: "ollama", label: "Ollama (local)", baseUrl: "http://localhost:11434", defaultModel: "llama3.2", needsKey: false, onDevice: false },
-    { id: "glm", label: "Zhipu GLM", baseUrl: "https://open.bigmodel.cn/api/paas/v4/", defaultModel: "glm-4.5-flash", needsKey: true, onDevice: false },
-    { id: "custom", label: "Custom (OpenAI-compatible)", baseUrl: "", defaultModel: "", needsKey: false, onDevice: false },
-  ]),
-  getLocalModelStatus: vi.fn().mockResolvedValue({ model: "m", present: false, downloading: false, totalBytes: 1117320736, partialBytes: 0 }),
+  setLlmConfig: vi.fn().mockResolvedValue({ baseUrl: "http://127.0.0.1:8080", model: "qwen4-35b-a3b", hasApiKey: false }),
   clearLlmConfig: vi.fn(),
   testLlmConnection: vi.fn(),
   syncIssues: vi.fn(), errorText: (e: unknown) => String(e),
@@ -85,7 +79,7 @@ vi.mock("@/lib/queries", () => ({
 vi.mock("goey-toast", () => ({ gooeyToast: { success: vi.fn(), error: vi.fn() } }));
 
 import { Settings } from "./Settings";
-import { requestSettingsSection } from "./settingsSection";
+import { requestSettingsSection, type SettingsSection } from "./settingsSection";
 
 function wrapper({ children }: { children: ReactNode }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -98,7 +92,12 @@ function renderAt(section: string) {
   fireEvent.click(screen.getByRole("button", { name: section }));
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  cmd.getLlmConfig.mockResolvedValue(null);
+  cmd.setLlmConfig.mockClear();
+});
 
 describe("Settings navigation", () => {
   it("opens on Modules and shows only that section", async () => {
@@ -127,6 +126,19 @@ describe("Settings navigation", () => {
     cleanup();
     render(<Settings />, { wrapper });
     expect(screen.getByRole("heading", { name: "Modules" })).toBeTruthy();
+  });
+
+  it("opens the Assistant section when the retired agents section is requested or saved", async () => {
+    requestSettingsSection("agents" as SettingsSection);
+    render(<Settings />, { wrapper });
+    expect(await screen.findByRole("heading", { name: "Assistant" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Agent access" })).toBeNull();
+
+    cleanup();
+    sessionStorage.setItem("astryn.settings.section", "agents");
+    render(<Settings />, { wrapper });
+    expect(await screen.findByRole("heading", { name: "Assistant" })).toBeTruthy();
+    expect(sessionStorage.getItem("astryn.settings.section")).toBeNull();
   });
 });
 
@@ -274,23 +286,30 @@ describe("Settings Slack section", () => {
   });
 });
 
-describe("Settings AI section", () => {
-  it("saves endpoint + model and clears the key input immediately", async () => {
-    renderAt("AI");
-    fireEvent.change(await screen.findByLabelText(/ai endpoint/i), {
-      target: { value: "http://localhost:11434" },
-    });
-    fireEvent.change(screen.getByLabelText(/^model$/i), {
-      target: { value: "phi4-mini-reasoning:latest" },
-    });
-    const keyInput = screen.getByLabelText(/api key \(optional\)/i) as HTMLInputElement;
+describe("Settings Assistant section", () => {
+  it("shows the Model on this computer form first when unconfigured, prefilled, and saves with a key cleared immediately", async () => {
+    renderAt("Assistant");
+    const addressInput = (await screen.findByLabelText("Address")) as HTMLInputElement;
+    const modelInput = screen.getByLabelText("Model") as HTMLInputElement;
+    const keyInput = screen.getByLabelText("Key (optional)") as HTMLInputElement;
+
+    expect(addressInput.value).toBe("http://127.0.0.1:8080");
+    expect(modelInput.value).toBe("qwen4-35b-a3b");
+    expect(keyInput.type).toBe("password");
+    expect(screen.queryByLabelText("Provider")).toBeNull();
+
+    const modelPanel = screen.getByRole("region", { name: "Model on this computer" });
+    const assistantPanel = await screen.findByRole("region", { name: "Assistant" });
+    expect(
+      modelPanel.compareDocumentPosition(assistantPanel) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
     fireEvent.change(keyInput, { target: { value: "sk-secret" } });
-    fireEvent.click(screen.getByRole("button", { name: /save provider/i }));
+    fireEvent.click(within(modelPanel).getByRole("button", { name: /^save$/i }));
     await waitFor(() =>
       expect(cmd.setLlmConfig).toHaveBeenCalledWith(
-        "ollama",
-        "http://localhost:11434",
-        "phi4-mini-reasoning:latest",
+        "http://127.0.0.1:8080",
+        "qwen4-35b-a3b",
         "sk-secret",
       )
     );
@@ -298,36 +317,47 @@ describe("Settings AI section", () => {
     expect(keyInput.value).toBe("");
   });
 
-  it("does not send a key when the key input is empty", async () => {
-    renderAt("AI");
-    fireEvent.change(await screen.findByLabelText(/ai endpoint/i), {
-      target: { value: "http://localhost:11434" },
-    });
-    fireEvent.change(screen.getByLabelText(/^model$/i), { target: { value: "phi4" } });
-    fireEvent.click(screen.getByRole("button", { name: /save provider/i }));
+  it("sends null when saving without a key", async () => {
+    renderAt("Assistant");
+    const addressInput = await screen.findByLabelText("Address");
+    const modelInput = screen.getByLabelText("Model");
+    const modelPanel = screen.getByRole("region", { name: "Model on this computer" });
+    fireEvent.change(addressInput, { target: { value: "http://127.0.0.1:8080" } });
+    fireEvent.change(modelInput, { target: { value: "qwen4-35b-a3b" } });
+    fireEvent.click(within(modelPanel).getByRole("button", { name: /^save$/i }));
     await waitFor(() =>
-      expect(cmd.setLlmConfig).toHaveBeenCalledWith("ollama", "http://localhost:11434", "phi4", null)
+      expect(cmd.setLlmConfig).toHaveBeenCalledWith(
+        "http://127.0.0.1:8080",
+        "qwen4-35b-a3b",
+        null,
+      )
     );
   });
 
-  it("fills the URL and a default model from a preset, and saves them with its id", async () => {
-    renderAt("AI");
-    const provider = await screen.findByLabelText("Provider");
-    await screen.findByRole("option", { name: "Zhipu GLM" });
-    fireEvent.change(provider, { target: { value: "glm" } });
-    expect((screen.getByLabelText(/ai endpoint/i) as HTMLInputElement).value).toBe(
-      "https://open.bigmodel.cn/api/paas/v4/",
-    );
-    expect((screen.getByLabelText(/^model$/i) as HTMLInputElement).value).toBe("glm-4.5-flash");
-    fireEvent.change(screen.getByLabelText(/^api key$/i), { target: { value: "k" } });
-    fireEvent.click(screen.getByRole("button", { name: /save provider/i }));
-    await waitFor(() =>
-      expect(cmd.setLlmConfig).toHaveBeenCalledWith(
-        "glm",
-        "https://open.bigmodel.cn/api/paas/v4/",
-        "glm-4.5-flash",
-        "k",
-      )
+  it("shows Model on this computer last with the form hidden behind Change when configured", async () => {
+    cmd.getLlmConfig.mockResolvedValue({
+      baseUrl: "http://127.0.0.1:8080",
+      model: "qwen4-35b-a3b",
+      hasApiKey: true,
+    });
+    renderAt("Assistant");
+
+    const assistantPanel = await screen.findByRole("region", { name: "Assistant" });
+    const modelPanel = await screen.findByRole("region", { name: "Model on this computer" });
+    expect(
+      assistantPanel.compareDocumentPosition(modelPanel) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    expect(screen.queryByLabelText("Address")).toBeNull();
+    const changeBtn = screen.getByRole("button", { name: "Change" });
+    expect(changeBtn.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(changeBtn);
+    expect(changeBtn.getAttribute("aria-expanded")).toBe("true");
+    expect((screen.getByLabelText("Address") as HTMLInputElement).value).toBe("http://127.0.0.1:8080");
+    expect((screen.getByLabelText("Model") as HTMLInputElement).value).toBe("qwen4-35b-a3b");
+    expect(screen.getByLabelText("Key (optional)").getAttribute("placeholder")).toBe(
+      "Leave empty to keep the saved key",
     );
   });
 });

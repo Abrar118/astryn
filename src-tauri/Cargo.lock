@@ -91,7 +91,6 @@ dependencies = [
  "cbc",
  "futures-util",
  "getrandom 0.3.4",
- "hmac",
  "hyper",
  "hyper-util",
  "keyring",

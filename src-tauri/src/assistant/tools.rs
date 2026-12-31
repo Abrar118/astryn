@@ -11,12 +11,12 @@ use time::format_description::well_known::{Iso8601, Rfc3339};
 use time::{Date, Duration, OffsetDateTime};
 
 use super::{approvals, engine, projects, pull_request, sessions, store, triage, week};
+use crate::agent_tools;
+use crate::agent_tools::tools::Gate;
 use crate::commands::AppState;
 use crate::db::{google as google_db, jira as jdb};
 use crate::google::{self, calendar};
 use crate::jira::{self, JiraError, JiraRequest};
-use crate::mcp;
-use crate::mcp::tools::Gate;
 use crate::modules::ModuleId;
 
 const MAX_ARGS_BYTES: usize = 64 * 1024;
@@ -107,13 +107,12 @@ fn reschedule_active(state: &AppState) -> bool {
     .any(|m| state.module_active(*m))
 }
 
-/// The OpenAI `"tools"` array: every enabled MCP tool across all gates
-/// except `generate_report`, plus the assistant's own reminder, memory, and
-/// (when enabled) calendar tools.
+/// The OpenAI `"tools"` array: every enabled shared tool across all gates,
+/// plus the assistant's own reminder, memory, and (when enabled) calendar tools.
 pub fn definitions_with(state: &AppState, calendar_write: bool) -> Vec<Value> {
-    let mut out: Vec<Value> = mcp::tools::TOOLS
+    let mut out: Vec<Value> = agent_tools::tools::TOOLS
         .iter()
-        .filter(|t| t.name != "generate_report" && t.owners.iter().any(|m| state.module_active(*m)))
+        .filter(|t| t.owners.iter().any(|m| state.module_active(*m)))
         .map(|t| function_def(t.name, t.description, (t.schema)()))
         .collect();
 
@@ -974,12 +973,12 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
             Ok(Outcome::Waiting { summary })
         }
-        "generate_report" => Err(UNKNOWN_TOOL.to_string()),
         _ => {
-            let tool = mcp::tools::find(&state, name).ok_or_else(|| UNKNOWN_TOOL.to_string())?;
+            let tool =
+                agent_tools::tools::find(&state, name).ok_or_else(|| UNKNOWN_TOOL.to_string())?;
             match tool.gate {
                 Gate::Read | Gate::Chat | Gate::Mail => {
-                    let text = mcp::tools::execute(app, name, args).await?;
+                    let text = agent_tools::tools::execute(app, name, args).await?;
                     Ok(Outcome::Result(cut_result(text)))
                 }
                 Gate::Write => {
@@ -1120,7 +1119,7 @@ mod tests {
         assert!(names.contains(&"list_coding_sessions"));
         assert!(names.contains(&"start_coding_session"));
         assert!(names.contains(&"open_pull_request"));
-        assert!(mcp::tools::TOOLS.iter().all(|t| !matches!(
+        assert!(agent_tools::tools::TOOLS.iter().all(|t| !matches!(
             t.name,
             "start_coding_session" | "list_coding_sessions" | "open_pull_request"
         )));
@@ -1242,8 +1241,8 @@ mod tests {
         assert!(names.contains(&"list_calendars".to_string()));
         assert!(names.contains(&"create_calendar_event".to_string()));
 
-        // MCP server never gets either tool.
-        assert!(mcp::tools::TOOLS
+        // Shared tool list never includes either tool.
+        assert!(agent_tools::tools::TOOLS
             .iter()
             .all(|t| t.name != "create_calendar_event" && t.name != "list_calendars"));
     }
@@ -1573,8 +1572,8 @@ mod tests {
         assert!(names.contains(&"add_jira_comment".to_string()));
         assert!(names.contains(&"move_jira_issue".to_string()));
 
-        // MCP server never gets any of these tools.
-        assert!(mcp::tools::TOOLS.iter().all(|t| !matches!(
+        // Shared tool list never includes any of these tools.
+        assert!(agent_tools::tools::TOOLS.iter().all(|t| !matches!(
             t.name,
             "list_jira_transitions" | "add_jira_comment" | "move_jira_issue"
         )));
@@ -1733,7 +1732,7 @@ mod tests {
         assert!(names.contains(&"get_week".to_string()));
         assert!(names.contains(&"reschedule_task".to_string()));
 
-        assert!(mcp::tools::TOOLS
+        assert!(agent_tools::tools::TOOLS
             .iter()
             .all(|t| !matches!(t.name, "get_week" | "reschedule_task")));
     }

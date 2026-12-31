@@ -956,44 +956,13 @@ export const teamsOpenLink = (conversationId: string, messageId?: string | null)
 // ---- Report generators (daily scrum / weekly review) ----
 
 export type LlmConfig = {
-  /** A preset id (see `LlmPreset`), `custom`, or `local`. */
-  provider: string;
-  /** Empty for the on-device model. */
   baseUrl: string;
   model: string;
   hasApiKey: boolean;
 };
 
-/** One row of the AI provider picker; the URLs live in Rust, not here. */
-export type LlmPreset = {
-  id: string;
-  label: string;
-  baseUrl: string;
-  defaultModel: string;
-  needsKey: boolean;
-  /** Runs on this machine with no URL or key ("Local (downloaded)"). */
-  onDevice: boolean;
-};
-
 /** A section a report can include; only those whose modules are active are listed. */
 export type ReportSection = { id: string; label: string; group: string; selected: boolean };
-
-export type LocalModelStatus = {
-  model: string;
-  present: boolean;
-  downloading: boolean;
-  totalBytes: number;
-  /** Bytes of an interrupted download a retry resumes from. */
-  partialBytes: number;
-};
-
-/** Payload of the `local-model:progress` event. */
-export type LocalModelProgress = {
-  state: "downloading" | "done" | "canceled" | "failed";
-  done: number;
-  total: number;
-  error: string | null;
-};
 
 export type ReportKind = "daily" | "weekly";
 
@@ -1025,21 +994,15 @@ export type ReportTokenEvent = { genId: number; token: string };
 
 export const getLlmConfig = (): Promise<LlmConfig | null> => invoke("get_llm_config");
 export const setLlmConfig = (
-  provider: string,
   baseUrl: string,
   model: string,
   apiKey?: string | null,
-): Promise<LlmConfig> => invoke("set_llm_config", { provider, baseUrl, model, apiKey: apiKey ?? null });
-export const getLlmPresets = (): Promise<LlmPreset[]> => invoke("get_llm_presets");
+): Promise<LlmConfig> => invoke("set_llm_config", { baseUrl, model, apiKey: apiKey ?? null });
 export const getReportSections = (kind: ReportKind): Promise<ReportSection[]> =>
   invoke("get_report_sections", { kind });
 export const setReportSections = (kind: ReportKind, ids: string[]): Promise<ReportSection[]> =>
   invoke("set_report_sections", { kind, ids });
 export const cancelReport = (genId: number): Promise<void> => invoke("cancel_report", { genId });
-export const getLocalModelStatus = (): Promise<LocalModelStatus> => invoke("get_local_model_status");
-export const downloadLocalModel = (): Promise<LocalModelStatus> => invoke("download_local_model");
-export const cancelLocalModelDownload = (): Promise<void> => invoke("cancel_local_model_download");
-export const removeLocalModel = (): Promise<LocalModelStatus> => invoke("remove_local_model");
 export const clearLlmConfig = (): Promise<void> => invoke("clear_llm_config");
 export const testLlmConnection = (): Promise<string[]> => invoke("test_llm_connection");
 export const generateReport = (args: ReportWindowArgs, genId: number): Promise<ReportResult> =>
@@ -1522,30 +1485,11 @@ export type JiraDetailResult = { source: "live" | "cache"; detail: JiraDetail };
 export const setJiraCredentials = (site: string, email: string, token: string): Promise<void> =>
   invoke("set_jira_credentials", { site, email, token });
 export const clearJiraCredentials = (): Promise<void> => invoke("clear_jira_credentials");
-export type McpStatus = {
-  enabled: boolean;
-  readWrite: boolean;
-  /** Whether agents may read Google Chat mentions. */
-  chat: boolean;
-  /** Whether agents may read Gmail messages. */
-  mail: boolean;
-  port: number;
-  listening: boolean;
-  /** What the agent's MCP config launches (not a secret). */
-  command: string;
-  args: string[];
-};
 /** Whether closing the window keeps Astryn running in the tray. */
 export const getKeepRunning = (): Promise<boolean> => invoke("get_keep_running");
 /** Resolves to the setting as it now is: still off when the desktop has no tray. */
 export const setKeepRunning = (on: boolean): Promise<boolean> => invoke("set_keep_running", { on });
 
-export const getMcpStatus = (): Promise<McpStatus> => invoke("get_mcp_status");
-export const setMcpAccess = (
-  access: Pick<McpStatus, "enabled" | "readWrite" | "chat"> & { mail?: boolean },
-): Promise<McpStatus> =>
-  invoke("set_mcp_access", { ...access, mail: access.mail ?? null });
-export const regenerateMcpToken = (): Promise<McpStatus> => invoke("regenerate_mcp_token");
 export const getJiraStatus = (): Promise<JiraStatus> => invoke("get_jira_status");
 export const testJiraConnection = (): Promise<JiraStatus> => invoke("test_jira_connection");
 export const listJiraProjects = (): Promise<JiraProject[]> => invoke("list_jira_projects");

@@ -1,3 +1,4 @@
+mod agent_tools;
 mod assistant;
 mod bitbucket;
 mod clickup;
@@ -14,9 +15,7 @@ mod jira;
 mod linear;
 mod link_preview;
 mod local_docs;
-mod local_llm;
 mod local_tasks;
-mod mcp;
 mod modules;
 mod phone;
 mod secrets;
@@ -95,17 +94,6 @@ pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if wants_version(&args) {
         println!("astryn {}", env!("CARGO_PKG_VERSION"));
-        return;
-    }
-
-    // `astryn --mcp [--port N]`: the stdio side of agent access (no window, no DB).
-    if args.iter().any(|a| a == "--mcp") {
-        let port = args
-            .windows(2)
-            .find(|w| w[0] == "--port")
-            .and_then(|w| w[1].parse().ok())
-            .unwrap_or(mcp::DEFAULT_PORT);
-        mcp::shim::run(port);
         return;
     }
 
@@ -216,13 +204,9 @@ pub fn run() {
             let clickup =
                 clickup::ClickUpClient::new().expect("failed to build ClickUp HTTP client");
 
-            let mcp_settings = tauri::async_runtime::block_on(mcp::load_settings(&pool))
-                .expect("failed to load agent access settings");
-            app.manage(mcp::McpState::new(mcp_settings));
             app.manage(doc_search::engine::Engine::bge(
                 doc_search::engine::resolve_model_dir(app.path().resource_dir().ok()),
             ));
-            app.manage(local_llm::LocalLlm::qwen(&data_dir.join("models")));
             app.manage(AppState {
                 pool,
                 modules: std::sync::RwLock::new(module_state),
@@ -278,8 +262,12 @@ pub fn run() {
                 whatsapp::start(app.handle(), &accounts);
             }
 
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move { mcp::start_on_launch(&handle).await });
+            let cleanup_pool = state.pool.clone();
+            let cleanup_store = state.secret_store.clone();
+            let cleanup_data_dir = data_dir.clone();
+            tauri::async_runtime::spawn(async move {
+                cleanup_removed_features(&cleanup_pool, cleanup_store, &cleanup_data_dir).await;
+            });
             let phone_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 phone_handle
@@ -403,13 +391,8 @@ pub fn run() {
             commands::reports::test_llm_connection,
             commands::reports::generate_report,
             commands::reports::cancel_report,
-            commands::reports::get_llm_presets,
             commands::reports::get_report_sections,
             commands::reports::set_report_sections,
-            commands::local_llm::get_local_model_status,
-            commands::local_llm::download_local_model,
-            commands::local_llm::cancel_local_model_download,
-            commands::local_llm::remove_local_model,
             commands::assistant::assistant_status,
             commands::assistant::get_assistant_settings,
             commands::assistant::set_assistant_settings,
@@ -525,9 +508,6 @@ pub fn run() {
             commands::jira::get_jira_status,
             tray::get_keep_running,
             tray::set_keep_running,
-            commands::mcp::get_mcp_status,
-            commands::mcp::set_mcp_access,
-            commands::mcp::regenerate_mcp_token,
             commands::jira::set_jira_credentials,
             commands::jira::clear_jira_credentials,
             commands::jira::test_jira_connection,
@@ -585,9 +565,92 @@ pub fn run() {
     });
 }
 
+/// One-time best-effort cleanup of data left behind by the removed MCP server,
+/// cloud AI providers, and downloaded local model. Errors are logged without
+/// secrets and ignored.
+async fn cleanup_removed_features(
+    pool: &sqlx::SqlitePool,
+    store: Arc<dyn SecretStore>,
+    data_dir: &std::path::Path,
+) {
+    const OLD_MCP_TOKEN_ACCOUNT: &str = "mcp_token";
+    const OLD_MODEL_DIR: &str = "qwen2.5-1.5b-instruct-q4_k_m";
+    const OLD_MODEL_FILES: [&str; 4] = [
+        "tokenizer.json",
+        "tokenizer.json.part",
+        "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        "qwen2.5-1.5b-instruct-q4_k_m.gguf.part",
+    ];
+
+    let mcp_store = store.clone();
+    let mcp_tok =
+        tokio::task::spawn_blocking(move || mcp_store.delete(OLD_MCP_TOKEN_ACCOUNT)).await;
+    if !matches!(mcp_tok, Ok(Ok(()))) {
+        eprintln!("cleanup: could not remove legacy mcp_token");
+    }
+
+    if sqlx::query(
+        "DELETE FROM settings WHERE key IN ('mcp_enabled', 'mcp_read_write', 'mcp_chat', 'mcp_mail')",
+    )
+    .execute(pool)
+    .await
+    .is_err()
+    {
+        eprintln!("cleanup: could not remove legacy mcp settings");
+    }
+
+    match (
+        db::load_setting(pool, commands::reports::LLM_PROVIDER_KEY).await,
+        db::load_setting(pool, commands::reports::LLM_BASE_URL_KEY).await,
+    ) {
+        (Ok(provider), Ok(base_url)) => {
+            let is_llamacpp = provider.as_deref() == Some(commands::reports::LLAMACPP_PROVIDER);
+            if !is_llamacpp && (provider.is_some() || base_url.is_some()) {
+                if sqlx::query("DELETE FROM settings WHERE key IN (?1, ?2, ?3)")
+                    .bind(commands::reports::LLM_PROVIDER_KEY)
+                    .bind(commands::reports::LLM_BASE_URL_KEY)
+                    .bind(commands::reports::LLM_MODEL_KEY)
+                    .execute(pool)
+                    .await
+                    .is_err()
+                {
+                    eprintln!("cleanup: could not remove legacy llm settings");
+                }
+                let llm_store = store.clone();
+                let res = tokio::task::spawn_blocking(move || {
+                    llm_store.delete(commands::LLM_API_KEY_ACCOUNT)
+                })
+                .await;
+                if !matches!(res, Ok(Ok(()))) {
+                    eprintln!("cleanup: could not remove legacy llm_api_key");
+                }
+            }
+        }
+        _ => eprintln!("cleanup: could not read legacy llm settings"),
+    }
+
+    let model_dir = data_dir.join("models").join(OLD_MODEL_DIR);
+    let _ = tokio::task::spawn_blocking(move || {
+        if !std::fs::symlink_metadata(&model_dir).is_ok_and(|m| m.is_dir()) {
+            return;
+        }
+        for name in OLD_MODEL_FILES {
+            let path = model_dir.join(name);
+            if let Err(e) = std::fs::remove_file(&path) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("cleanup: could not remove legacy model file {name}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir(&model_dir);
+    })
+    .await;
+}
+
 #[cfg(test)]
 mod tests {
-    use super::wants_version;
+    use super::*;
+    use crate::secrets::fake::FakeSecretStore;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -619,5 +682,144 @@ mod tests {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
         assert_eq!(conf["version"].as_str(), Some(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test]
+    async fn cleanup_keeps_llamacpp_config_and_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = db::init_pool(&dir.path().join("astryn.db")).await.unwrap();
+        let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
+
+        db::save_setting(&pool, "llm_provider", "llamacpp")
+            .await
+            .unwrap();
+        db::save_setting(&pool, "llm_base_url", "http://127.0.0.1:8080")
+            .await
+            .unwrap();
+        db::save_setting(&pool, "llm_model", "qwen4-35b-a3b")
+            .await
+            .unwrap();
+        store.set("llm_api_key", "local-key").unwrap();
+
+        cleanup_removed_features(&pool, store.clone(), dir.path()).await;
+
+        assert_eq!(
+            db::load_setting(&pool, "llm_provider")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("llamacpp")
+        );
+        assert_eq!(
+            db::load_setting(&pool, "llm_base_url")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("http://127.0.0.1:8080")
+        );
+        assert_eq!(
+            db::load_setting(&pool, "llm_model")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("qwen4-35b-a3b")
+        );
+        assert_eq!(
+            store.get("llm_api_key").unwrap().as_deref(),
+            Some("local-key")
+        );
+    }
+
+    #[tokio::test]
+    async fn cleanup_removes_cloud_config_key_mcp_entries_and_old_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = db::init_pool(&dir.path().join("astryn.db")).await.unwrap();
+        let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
+
+        for (k, v) in [
+            ("mcp_enabled", "true"),
+            ("mcp_read_write", "true"),
+            ("mcp_chat", "true"),
+            ("mcp_mail", "true"),
+            ("llm_provider", "openai"),
+            ("llm_base_url", "https://api.openai.com/v1"),
+            ("llm_model", "gpt-4o-mini"),
+        ] {
+            db::save_setting(&pool, k, v).await.unwrap();
+        }
+        store.set("mcp_token", "tok").unwrap();
+        store.set("llm_api_key", "sk-cloud").unwrap();
+
+        let old_dir = dir
+            .path()
+            .join("models")
+            .join("qwen2.5-1.5b-instruct-q4_k_m");
+        std::fs::create_dir_all(&old_dir).unwrap();
+        for name in [
+            "tokenizer.json",
+            "tokenizer.json.part",
+            "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            "qwen2.5-1.5b-instruct-q4_k_m.gguf.part",
+        ] {
+            std::fs::write(old_dir.join(name), b"x").unwrap();
+        }
+
+        cleanup_removed_features(&pool, store.clone(), dir.path()).await;
+
+        for k in [
+            "mcp_enabled",
+            "mcp_read_write",
+            "mcp_chat",
+            "mcp_mail",
+            "llm_provider",
+            "llm_base_url",
+            "llm_model",
+        ] {
+            assert_eq!(db::load_setting(&pool, k).await.unwrap(), None, "{k}");
+        }
+        assert_eq!(store.get("mcp_token").unwrap(), None);
+        assert_eq!(store.get("llm_api_key").unwrap(), None);
+        assert!(!old_dir.exists());
+
+        // Missing provider with a base URL is also removed.
+        db::save_setting(&pool, "llm_base_url", "https://api.openai.com/v1")
+            .await
+            .unwrap();
+        db::save_setting(&pool, "llm_model", "gpt-4o-mini")
+            .await
+            .unwrap();
+        store.set("llm_api_key", "sk-legacy").unwrap();
+        cleanup_removed_features(&pool, store.clone(), dir.path()).await;
+        assert_eq!(db::load_setting(&pool, "llm_base_url").await.unwrap(), None);
+        assert_eq!(db::load_setting(&pool, "llm_model").await.unwrap(), None);
+        assert_eq!(store.get("llm_api_key").unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn cleanup_leaves_docs_model_folder_and_extra_files_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = db::init_pool(&dir.path().join("astryn.db")).await.unwrap();
+        let store: Arc<dyn SecretStore> = Arc::new(FakeSecretStore::default());
+
+        let docs_dir = dir.path().join("models").join("bge-base-en-v1.5");
+        std::fs::create_dir_all(&docs_dir).unwrap();
+        std::fs::write(docs_dir.join("tokenizer.json"), b"bge").unwrap();
+        std::fs::write(docs_dir.join("model.safetensors"), b"weights").unwrap();
+
+        let old_dir = dir
+            .path()
+            .join("models")
+            .join("qwen2.5-1.5b-instruct-q4_k_m");
+        std::fs::create_dir_all(&old_dir).unwrap();
+        std::fs::write(old_dir.join("tokenizer.json"), b"old").unwrap();
+        std::fs::write(old_dir.join("keep.txt"), b"user").unwrap();
+
+        cleanup_removed_features(&pool, store, dir.path()).await;
+
+        assert!(docs_dir.join("tokenizer.json").is_file());
+        assert!(docs_dir.join("model.safetensors").is_file());
+        assert!(!old_dir.join("tokenizer.json").exists());
+        assert!(old_dir.join("keep.txt").is_file());
+        assert!(old_dir.is_dir());
     }
 }

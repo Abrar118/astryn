@@ -540,7 +540,7 @@ fn take_line(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use std::collections::VecDeque;
@@ -550,13 +550,13 @@ mod tests {
     use tokio::net::{TcpListener, TcpStream};
 
     #[derive(Debug, Clone)]
-    struct Recorded {
-        line: String,
-        body: String,
+    pub(crate) struct Recorded {
+        pub(crate) line: String,
+        pub(crate) body: String,
     }
 
     #[derive(Clone)]
-    struct Scripted {
+    pub(crate) struct Scripted {
         status: &'static str,
         headers: Vec<(&'static str, String)>,
         chunks: Vec<(Duration, Vec<u8>)>,
@@ -564,7 +564,7 @@ mod tests {
     }
 
     impl Scripted {
-        fn json(status: &'static str, body: Value) -> Self {
+        pub(crate) fn json(status: &'static str, body: Value) -> Self {
             Self {
                 status,
                 headers: vec![("content-type", "application/json".to_string())],
@@ -582,7 +582,7 @@ mod tests {
             }
         }
 
-        fn sse(chunks: Vec<(Duration, Vec<u8>)>) -> Self {
+        pub(crate) fn sse(chunks: Vec<(Duration, Vec<u8>)>) -> Self {
             Self {
                 status: "200 OK",
                 headers: vec![("content-type", "text/event-stream".to_string())],
@@ -665,7 +665,7 @@ mod tests {
         let _ = sock.flush().await;
     }
 
-    async fn serve(
+    pub(crate) async fn serve(
         responses: Vec<Scripted>,
         fallback: Option<Scripted>,
     ) -> (String, Arc<Mutex<Vec<Recorded>>>) {
@@ -698,7 +698,7 @@ mod tests {
         (format!("http://{addr}"), recorded)
     }
 
-    fn models_json(entries: &[(&str, &str, bool)]) -> Value {
+    pub(crate) fn models_json(entries: &[(&str, &str, bool)]) -> Value {
         let data: Vec<Value> = entries
             .iter()
             .map(|(id, state, failed)| {
