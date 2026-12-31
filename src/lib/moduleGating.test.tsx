@@ -4,7 +4,7 @@ import { cleanup, renderHook, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-const active = vi.hoisted(() => ({ ids: new Set<string>(), screensOff: [] as string[] }));
+const active = vi.hoisted(() => ({ ids: new Set<string>(), screensOff: [] as { module: string; screen: string }[] }));
 const cmd = vi.hoisted(() => ({
   getConnectionStatus: vi.fn(),
   getGithubStatus: vi.fn(),
@@ -34,6 +34,8 @@ vi.mock("@/lib/modules", async (orig) => ({
     isActive: (id: string) => active.ids.has(id),
     hasCapability: () => true,
     disabledScreens: active.screensOff,
+    isScreenOn: (screen: string, module: string) =>
+      active.ids.has(module) && !active.screensOff.some((d) => d.module === module && d.screen === screen),
     ready: true,
   }),
 }));
@@ -74,7 +76,7 @@ afterEach(() => {
 describe("screen gating", () => {
   it("does not fetch notifications while Inbox is off, even with Linear on", async () => {
     active.ids = new Set(["linear"]);
-    active.screensOff = ["inbox"];
+    active.screensOff = [{ module: "linear", screen: "inbox" }];
     renderHook(() => useNotifications(), { wrapper });
     await act(async () => {});
     expect(cmd.listNotifications).not.toHaveBeenCalled();

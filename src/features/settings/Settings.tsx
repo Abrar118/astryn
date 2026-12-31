@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from "react";
+import { cn } from "@/lib/utils";
 import { ownerActive, useModules } from "@/lib/modules";
 import { SettingsNav } from "./SettingsNav";
 import { DEFAULT_SECTION, SETTINGS_GROUPS, takeRequestedSection, type SettingsSection } from "./settingsSection";
@@ -116,7 +117,12 @@ export function Settings() {
     <main className="flex h-full min-h-0">
       <SettingsNav active={section} onSelect={setSection} />
       <div className="drawer-scrollbar min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-[720px] flex-col gap-5 px-7 pt-8 pb-10">
+        <div
+          className={cn(
+            "mx-auto flex flex-col gap-5 px-7 pt-8 pb-10",
+            section === "modules" ? "max-w-[1440px]" : "max-w-[720px]",
+          )}
+        >
           <Suspense fallback={<SectionFallback />}>
             <SectionBody section={section} />
           </Suspense>

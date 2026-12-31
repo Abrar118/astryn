@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import type { ModuleId, ScreenId } from "@/lib/commands";
+import type { ModuleId, ScreenSwitch } from "@/lib/commands";
 
 const state = vi.hoisted(() => ({
   active: new Set<ModuleId>(),
-  disabledScreens: [] as ScreenId[],
+  disabledScreens: [] as ScreenSwitch[],
   docsRendered: vi.fn(),
 }));
 

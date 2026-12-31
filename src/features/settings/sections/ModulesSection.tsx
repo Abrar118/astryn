@@ -12,6 +12,7 @@ import {
   SWITCHABLE_SCREENS,
   VIEW_META,
   screenListedUnder,
+  screenOnFor,
   useModules,
 } from "@/lib/modules";
 import { reloadWebview } from "@/lib/reload";
@@ -57,8 +58,9 @@ export function ModulesSection() {
     }
   };
 
-  const toggleScreen = async (screen: ScreenId, on: boolean) => {
-    const next = SWITCHABLE_SCREENS.filter((s) => (s === screen ? !on : disabledScreens.includes(s)));
+  const toggleScreen = async (module: ModuleId, screen: ScreenId, on: boolean) => {
+    const without = disabledScreens.filter((d) => !(d.module === module && d.screen === screen));
+    const next = on ? without : [...without, { module, screen }];
     setBusy(true);
     try {
       qc.setQueryData(MODULES_KEY, await setDisabledScreens(next));
@@ -87,27 +89,30 @@ export function ModulesSection() {
     const copy = MODULES[m.id];
     const screens = m.enabled ? SWITCHABLE_SCREENS.filter((s) => screenListedUnder(s, m.id)) : [];
     return (
-      <li key={m.id} className="dash-zone px-4 py-3.5">
-        <div className="flex items-center gap-4">
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="flex items-center gap-2 text-[14px] font-medium text-foreground">
+      <li key={m.id} className="dash-panel flex flex-col gap-3 p-4">
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <span className="flex min-w-0 items-center gap-2 text-[14px] font-medium text-foreground">
               <span aria-hidden className="flex shrink-0 text-muted-foreground">
                 <copy.icon className="size-5" />
               </span>
-              {copy.name}
+              <span className="truncate">{copy.name}</span>
             </span>
-            <span className="text-[13px] text-muted-foreground">{copy.description}</span>
-            {m.enabled &&
-              m.missing.map((cap) => (
-                <span key={cap} className="mt-1 flex items-center gap-2 text-[12px] text-foreground">
-                  <IndicatorLamp tone="warning" />
-                  Needs {CAPABILITY_PROVIDERS[cap]}
-                </span>
-              ))}
+            <Switch label={copy.name} checked={m.enabled} disabled={busy} onChange={(on) => void toggle(m.id, on)} />
           </div>
-          {!m.enabled && copy.removes.length > 0 && (
+          <span className="text-[13px] text-muted-foreground">{copy.description}</span>
+          {m.enabled &&
+            m.missing.map((cap) => (
+              <span key={cap} className="mt-0.5 flex items-center gap-2 text-[12px] text-foreground">
+                <IndicatorLamp tone="warning" />
+                Needs {CAPABILITY_PROVIDERS[cap]}
+              </span>
+            ))}
+        </div>
+        {!m.enabled && copy.removes.length > 0 && (
+          <div className="mt-auto flex justify-start pt-1">
             <Popover
-              align="end"
+              align="start"
               button={`Remove ${copy.name} data`}
               buttonClassName="dash-control shrink-0 rounded-md px-2 py-1 text-[12px] text-destructive hover:bg-destructive/10"
               panelClassName="glass w-64 rounded-xl p-3"
@@ -134,23 +139,22 @@ export function ModulesSection() {
                 </div>
               )}
             </Popover>
-          )}
-          <Switch label={copy.name} checked={m.enabled} disabled={busy} onChange={(on) => void toggle(m.id, on)} />
-        </div>
+          </div>
+        )}
         {screens.length > 0 && (
-          <div className="mt-3 flex flex-col gap-1.5 pl-4">
-            <ul aria-label={`${copy.name} screens`} className="g5-rule-list flex flex-col">
+          <div className="mt-auto flex flex-col gap-1.5 pt-1">
+            <ul aria-label={`${copy.name} screens`} className="flex flex-col gap-0.5">
               {screens.map((s) => {
                 const { label, icon: Icon } = VIEW_META[s];
                 return (
-                  <li key={s} className="flex items-center gap-2.5 py-2">
-                    <Icon aria-hidden className="size-4 text-muted-foreground" />
-                    <span className="flex-1 text-[13px] text-foreground">{label}</span>
+                  <li key={s} className="flex items-center gap-2 py-1">
+                    <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{label}</span>
                     <Switch
-                      label={label}
-                      checked={!disabledScreens.includes(s)}
+                      label={`${label} for ${copy.name}`}
+                      checked={screenOnFor(s, m.id, disabledScreens)}
                       disabled={busy}
-                      onChange={(on) => void toggleScreen(s, on)}
+                      onChange={(on) => void toggleScreen(m.id, s, on)}
                     />
                   </li>
                 );
@@ -190,7 +194,9 @@ export function ModulesSection() {
                   {items.filter((m) => m.enabled).length} of {items.length} on
                 </span>
               </h2>
-              <ul className="dash-panel dash-face">{items.map(row)}</ul>
+              <ul className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))]">
+                {items.map(row)}
+              </ul>
             </section>
           );
         })

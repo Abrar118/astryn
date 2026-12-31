@@ -52,7 +52,7 @@ import {
 } from "@/lib/taskQueries";
 import { ME, TRACKER_ADAPTERS, isReadOnly, positionOf, trackerOf, type TaskPatch, type TrackerId } from "@/lib/tracker";
 import { useLocalTree } from "@/lib/localTaskQueries";
-import { MODULES } from "@/lib/modules";
+import { MODULES, useModules } from "@/lib/modules";
 import { dhakaDateFromTimestamp, dhakaToday, isOverdue } from "@/lib/dates";
 import type { IssueListItem, IssueFilters, LocalSpace, LocalTask, UpdateIssuePatch, WorkflowState } from "@/lib/commands";
 import { assigneeChoices } from "@/features/calendar/FilterBar";
@@ -463,7 +463,9 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
   const linearStatus = useConnectionStatus();
   const { setActiveView } = useWorkspace();
   const today = dhakaToday();
-  const trackers = useActiveTrackers();
+  const activeTrackers = useActiveTrackers();
+  const { isScreenOn } = useModules();
+  const trackers = lockedSource ? activeTrackers : activeTrackers.filter((t) => isScreenOn("list", t));
   const viewer = useViewer();
   const { data: issues } = useTasks({});
   const { data: filterOpts } = useTaskFilterOptions();
@@ -550,8 +552,16 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
     }
   }, [storeKey, filters, groupBy, viewMode, source, ordering, completed, showSubIssues, display]);
 
+  // A saved filter pointing at a tracker that is off here must not hide the rest.
+  const activeFilterTeam = filters.teamId && selected.includes(trackerOf(filters.teamId)) ? filters.teamId : undefined;
+  const activeFilterProject = filters.projectId && selected.includes(trackerOf(filters.projectId)) ? filters.projectId : undefined;
+  const activeFilterAssignee =
+    filters.assigneeId && (filters.assigneeId === ME || selected.includes(trackerOf(filters.assigneeId)))
+      ? filters.assigneeId
+      : undefined;
+
   // Local tasks: the sidebar's list is the team filter; a sprint narrows it further.
-  const scopeListId = tree?.lists.some((l) => l.id === filters.teamId) ? filters.teamId ?? null : null;
+  const scopeListId = tree?.lists.some((l) => l.id === activeFilterTeam) ? activeFilterTeam ?? null : null;
   const scopeList = tree?.lists.find((l) => l.id === scopeListId);
   const sprints = tree?.sprints.filter((s) => s.spaceId === scopeList?.spaceId) ?? [];
   // Jira sprints ride the cycle fields; they are listed from the tasks themselves, newest first.
@@ -560,11 +570,11 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
     for (const t of issues ?? []) {
       const key = jiraSprintKey(t);
       if (!key || !t.cycleName || t.cycleNumber == null) continue;
-      if (filters.teamId && t.teamId !== filters.teamId) continue;
+      if (activeFilterTeam && t.teamId !== activeFilterTeam) continue;
       seen.set(key, { id: key, name: t.cycleName, n: t.cycleNumber });
     }
     return selected.includes("jira") ? [...seen.values()].sort((a, b) => b.n - a.n) : [];
-  }, [issues, selected, filters.teamId]);
+  }, [issues, selected, activeFilterTeam]);
   const sprintOptions = [...sprints.map((s) => ({ id: s.id, name: s.name })), ...jiraSprints];
   const activeSprint = sprintOptions.some((s) => s.id === sprintId) ? sprintId : null;
   const addListId = scopeListId ?? tree?.lists[0]?.id ?? null;
@@ -572,7 +582,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
   const canAdd = localSelected && !!addListId && TRACKER_ADAPTERS[trackerOf(addListId)].capabilities.create;
   // Google Tasks alone: add to the list being filtered to, else the first list.
   const googleLists = teams?.filter((t) => trackerOf(t.id) === "google-tasks") ?? [];
-  const addGoogleListId = googleOnly ? googleLists.find((l) => l.id === filters.teamId)?.id ?? googleLists[0]?.id ?? null : null;
+  const addGoogleListId = googleOnly ? googleLists.find((l) => l.id === activeFilterTeam)?.id ?? googleLists[0]?.id ?? null : null;
   const canAddGoogle = !!addGoogleListId && TRACKER_ADAPTERS["google-tasks"].capabilities.create;
   // The list new tasks go to, whichever tracker owns it.
   const addTarget = canAdd ? addListId : canAddGoogle ? addGoogleListId : null;
@@ -607,27 +617,27 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
   const visible = useMemo(() => {
     // "Me" is one entry for every tracker; with no viewer known yet it filters nothing.
     const mine = viewer.viewerIds;
-    const assignee = filters.assigneeId === ME && mine.length === 0 ? undefined : filters.assigneeId;
+    const assignee = activeFilterAssignee === ME && mine.length === 0 ? undefined : activeFilterAssignee;
     let arr = (issues ?? []).filter(
       (i) =>
         selected.includes(trackerOf(i.id)) &&
-        (!filters.teamId || i.teamId === filters.teamId) &&
+        (!activeFilterTeam || i.teamId === activeFilterTeam) &&
         (!assignee || (assignee === ME ? mine.includes(i.assigneeId ?? "") : i.assigneeId === assignee)) &&
-        (!filters.projectId || i.projectId === filters.projectId) &&
+        (!activeFilterProject || i.projectId === activeFilterProject) &&
         (!activeSprint || ((i as LocalTask).sprintId ?? jiraSprintKey(i)) === activeSprint),
     );
     if (completed === "active") arr = arr.filter((i) => i.stateType !== "completed" && i.stateType !== "canceled");
     if (!showSubIssues) arr = arr.filter((i) => !i.parentId);
     return arr;
-  }, [issues, selected, filters, viewer.viewerIds, activeSprint, completed, showSubIssues]);
+  }, [issues, selected, activeFilterTeam, activeFilterAssignee, activeFilterProject, viewer.viewerIds, activeSprint, completed, showSubIssues]);
 
   const groups = useMemo(() => {
-    const applicableStates = workflowStates.filter((state) => !filters.teamId || state.teamId === filters.teamId);
+    const applicableStates = workflowStates.filter((state) => !activeFilterTeam || state.teamId === activeFilterTeam);
     const gs = groupIssues(visible, groupBy, usersById, applicableStates, jiraOnly);
     // Hand-ordered trackers break ties by `position`; the sort is stable for the rest.
     for (const g of gs) g.issues.sort((a, b) => compareIssues(a, b, ordering) || (positionOf(a) ?? 0) - (positionOf(b) ?? 0));
     return gs;
-  }, [visible, groupBy, ordering, usersById, workflowStates, filters.teamId, jiraOnly]);
+  }, [visible, groupBy, ordering, usersById, workflowStates, activeFilterTeam, jiraOnly]);
 
   const open = (id: string) => setParams({ issue: id });
 
@@ -734,7 +744,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
         <TaskSidebar
           tree={tree}
           selectedListId={scopeListId}
-          foreignScope={!!filters.teamId && !scopeListId}
+          foreignScope={!!activeFilterTeam && !scopeListId}
           openCounts={openCounts}
           onSelect={(id) => {
             setFilters((f) => ({ ...f, teamId: id ?? undefined }));
@@ -757,7 +767,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
           )}
           {!googleOnly && (
             <AssigneeSelect
-              value={filters.assigneeId ?? null}
+              value={activeFilterAssignee ?? null}
               onChange={(id) => setFilters((f) => ({ ...f, assigneeId: id ?? undefined }))}
               users={assigneeOptions}
               meId={ME}
@@ -769,7 +779,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
             <select
               aria-label={googleOnly ? "List" : "Team"}
               className={sel}
-              value={filters.teamId ?? "__all"}
+              value={activeFilterTeam ?? "__all"}
               onChange={(e) => setFilters((f) => ({ ...f, teamId: e.target.value === "__all" ? undefined : e.target.value }))}
             >
               <option value="__all">{googleOnly ? "All lists" : "All teams"}</option>
@@ -784,7 +794,7 @@ export function IssuesView({ lockedSource }: { lockedSource?: TrackerId } = {}) 
               <select
                 aria-label="Project"
                 className={sel}
-                value={filters.projectId ?? "__all"}
+                value={activeFilterProject ?? "__all"}
                 onChange={(e) => setFilters((f) => ({ ...f, projectId: e.target.value === "__all" ? undefined : e.target.value }))}
               >
                 <option value="__all">All projects</option>

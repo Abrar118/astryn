@@ -74,7 +74,7 @@ import {
   replaceComment,
   replaceReaction,
 } from "@/features/drawer/comments/commentCache";
-import { useModules, viewActive } from "./modules";
+import { useModules } from "./modules";
 import type { ModuleId } from "./commands";
 
 /** The sanitized rejection every provider command returns while its module is off. */
@@ -166,10 +166,10 @@ export function useUsers() {
   return useQuery({ queryKey: ["users", "linear"], queryFn: listUsers, staleTime: 5 * 60_000, enabled: on });
 }
 
-/** Inbox notifications (live fetch, refreshed alongside the sync loop). Off with Linear or the Inbox screen. */
+/** Inbox notifications (live fetch, refreshed alongside the sync loop). Off with Linear or Linear's Inbox switch. */
 export function useNotifications({ enabled = true }: { enabled?: boolean } = {}) {
-  const { isActive, disabledScreens } = useModules();
-  const on = isActive("linear") && viewActive("inbox", isActive, disabledScreens);
+  const { isScreenOn } = useModules();
+  const on = isScreenOn("inbox", "linear");
   return useQuery({
     queryKey: ["notifications"],
     queryFn: listNotifications,

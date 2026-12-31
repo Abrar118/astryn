@@ -39,8 +39,8 @@ function InboxFallback() {
 
 /** The single "needs my attention" page: read-only tabs over each active source. */
 export function InboxPage() {
-  const { isActive } = useModules();
-  const sources = SOURCES.filter((s) => isActive(s.module));
+  const { isScreenOn } = useModules();
+  const sources = SOURCES.filter((s) => isScreenOn("inbox", s.module));
   const [selected, setSelected] = useState(storedInboxSource);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 

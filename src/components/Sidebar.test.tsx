@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ModuleId, ScreenId } from "@/lib/commands";
+import type { ModuleId, ScreenSwitch } from "@/lib/commands";
 
 const setActiveView = vi.hoisted(() => vi.fn());
 const addTab = vi.hoisted(() => vi.fn());
 const openViewInRightSplit = vi.hoisted(() => vi.fn());
 const activeView = vi.hoisted(() => ({ current: "dashboard" as string }));
 const moduleOn = vi.hoisted(() => ({ current: (_id: ModuleId): boolean => true }));
-const screensOff = vi.hoisted(() => ({ current: [] as ScreenId[] }));
+const screensOff = vi.hoisted(() => ({ current: [] as ScreenSwitch[] }));
 const assistantEnabled = vi.hoisted(() => ({ current: false }));
 const assistantApprovals = vi.hoisted(() => ({ current: [] as { status: string }[] }));
 const toggleAssistant = vi.hoisted(() => vi.fn());
@@ -99,10 +99,26 @@ describe("sidebarEntries & navigation coverage", () => {
     expect(githubOnly.find((e) => e.place.id === "work")?.views).toEqual(["prs"]);
 
     const linearNoWorkOrInbox = sidebarEntries(
-      visibleViews((id) => id === "linear", ["list", "inbox"]),
+      visibleViews((id) => id === "linear", [
+        { module: "linear", screen: "list" },
+        { module: "linear", screen: "inbox" },
+      ]),
     );
     expect(linearNoWorkOrInbox.map((e) => e.place.id)).toEqual(["today", "calendar", "settings"]);
     expect(linearNoWorkOrInbox.find((e) => e.place.id === "calendar")?.views).toEqual(["calendar"]);
+  });
+
+  it("keeps Tickets in the sidebar until every active tracker has it off", () => {
+    const both = (id: ModuleId) => id === "linear" || id === "jira";
+    const onlyLinearOff = sidebarEntries(visibleViews(both, [{ module: "linear", screen: "list" }]));
+    expect(onlyLinearOff.find((e) => e.place.id === "work")?.views).toEqual(["list"]);
+    const allOff = sidebarEntries(
+      visibleViews(both, [
+        { module: "linear", screen: "list" },
+        { module: "jira", screen: "list" },
+      ]),
+    );
+    expect(allOff.find((e) => e.place.id === "work")).toBeUndefined();
   });
 });
 
