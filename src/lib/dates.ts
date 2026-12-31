@@ -69,36 +69,3 @@ export function weekWindow(now: Date = new Date(), offsetWeeks = 0): WeekWindow 
     weekend: [5, 6].map((i) => addDays(weekStart, i)),
   };
 }
-
-/** ISO 8601 week number for a YYYY-MM-DD date string.
- *  Weeks start Monday; week 1 is the week containing the first Thursday of the year.
- *  The returned `year` may differ from the calendar year near year boundaries. */
-export function isoWeek(date: string): { week: number; year: number } {
-  const d = new Date(`${date}T00:00:00Z`);
-  const calYear = d.getUTCFullYear();
-
-  /** Monday that starts ISO week 1 for a given year. */
-  function week1Start(y: number): Date {
-    const jan4 = new Date(Date.UTC(y, 0, 4));
-    // (getUTCDay() + 6) % 7 gives 0=Mon … 6=Sun
-    jan4.setUTCDate(jan4.getUTCDate() - ((jan4.getUTCDay() + 6) % 7));
-    return jan4;
-  }
-
-  // Check if this date already belongs to next ISO year.
-  const nextYearW1 = week1Start(calYear + 1);
-  if (d >= nextYearW1) {
-    return { week: 1, year: calYear + 1 };
-  }
-
-  const thisYearW1 = week1Start(calYear);
-  if (d < thisYearW1) {
-    // Belongs to the last week of the previous ISO year.
-    const prevYearW1 = week1Start(calYear - 1);
-    const weekNum = Math.floor((d.getTime() - prevYearW1.getTime()) / (7 * 24 * 60 * 60 * 1000)) + 1;
-    return { week: weekNum, year: calYear - 1 };
-  }
-
-  const weekNum = Math.floor((d.getTime() - thisYearW1.getTime()) / (7 * 24 * 60 * 60 * 1000)) + 1;
-  return { week: weekNum, year: calYear };
-}

@@ -84,6 +84,13 @@ describe("parsePersisted", () => {
     expect(VIEWS).not.toContain("graph");
   });
 
+  it("loads the retired this-week tab as the calendar", () => {
+    const layout = { id: "pane-0", tabs: [{ id: "tab-0", view: "this-week" }], activeTabId: "tab-0" };
+    const state = parsePersisted(JSON.stringify({ panes: [layout], focusedPaneId: "pane-0", ratio: 0.5, seq: 1 }));
+    expect(state.panes[0].tabs.map((t) => t.view)).toEqual(["calendar"]);
+    expect(VIEWS).not.toContain("this-week");
+  });
+
   it("migrates the old {tabs,activeId,seq} shape to a single pane", () => {
     const raw = JSON.stringify({ tabs: [{ id: "tab-0", view: "calendar" }, { id: "tab-1", view: "issue", issueId: "iss-1" }], activeId: "tab-1", seq: 2 });
     const s = parsePersisted(raw);

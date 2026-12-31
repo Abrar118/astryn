@@ -102,7 +102,7 @@ describe("sidebarEntries & navigation coverage", () => {
       visibleViews((id) => id === "linear", ["list", "inbox"]),
     );
     expect(linearNoWorkOrInbox.map((e) => e.place.id)).toEqual(["today", "calendar", "settings"]);
-    expect(linearNoWorkOrInbox.find((e) => e.place.id === "calendar")?.views).toEqual(["calendar", "this-week"]);
+    expect(linearNoWorkOrInbox.find((e) => e.place.id === "calendar")?.views).toEqual(["calendar"]);
   });
 });
 

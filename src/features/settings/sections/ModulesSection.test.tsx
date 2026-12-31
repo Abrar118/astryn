@@ -88,15 +88,15 @@ describe("ModulesSection", () => {
   });
 
   it("nests screen switches under an enabled module and saves the disabled set", async () => {
-    view = { ...mk(["linear"]), disabledScreens: ["this-week"] };
+    view = { ...mk(["linear"]), disabledScreens: ["list"] };
     renderIt();
     const screens = await screen.findByRole("list", { name: /linear screens/i });
     const labels = within(screens).getAllByRole("switch").map((s) => s.getAttribute("aria-label"));
-    expect(labels).toEqual(["Tickets", "This Week", "Inbox"]);
-    expect((within(screens).getByRole("switch", { name: "This Week" }) as HTMLInputElement).checked).toBe(false);
+    expect(labels).toEqual(["Tickets", "Inbox"]);
+    expect((within(screens).getByRole("switch", { name: "Tickets" }) as HTMLInputElement).checked).toBe(false);
     expect(screen.queryByRole("switch", { name: "Calendar" })).toBeNull();
     fireEvent.click(within(screens).getByRole("switch", { name: "Inbox" }));
-    await waitFor(() => expect(commands.setDisabledScreens).toHaveBeenCalledWith(["this-week", "inbox"]));
+    await waitFor(() => expect(commands.setDisabledScreens).toHaveBeenCalledWith(["list", "inbox"]));
     expect(commands.setEnabledModules).not.toHaveBeenCalled();
   });
 

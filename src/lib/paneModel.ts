@@ -1,4 +1,4 @@
-export type ViewKind = "dashboard" | "calendar" | "list" | "google-tasks" | "this-week" | "inbox" | "prs" | "bitbucket-prs" | "gitlab-mrs" | "docs" | "reports" | "settings" | "issue";
+export type ViewKind = "dashboard" | "calendar" | "list" | "google-tasks" | "inbox" | "prs" | "bitbucket-prs" | "gitlab-mrs" | "docs" | "reports" | "settings" | "issue";
 /**
  * A doc tab carries `docSourceId` alongside `docPath` because a path alone stops
  * identifying a document once several docs repos are configured — two of them
@@ -19,7 +19,7 @@ export type WorkspaceState = {
   seq: number; // monotonic tab-id counter
 };
 
-export const VIEWS: ViewKind[] = ["dashboard", "calendar", "list", "google-tasks", "this-week", "inbox", "prs", "bitbucket-prs", "gitlab-mrs", "docs", "reports", "settings", "issue"];
+export const VIEWS: ViewKind[] = ["dashboard", "calendar", "list", "google-tasks", "inbox", "prs", "bitbucket-prs", "gitlab-mrs", "docs", "reports", "settings", "issue"];
 export const MIN_PANE_PX = 320;
 
 export const FALLBACK: WorkspaceState = {
@@ -43,7 +43,7 @@ export function nextPaneId(panes: Pane[]): string {
 }
 
 /** Views that merged into another: stored tabs that still name them load as the view they became. */
-const RETIRED_VIEWS: Record<string, ViewKind> = { slack: "inbox", teams: "inbox", tasks: "list", graph: "list" };
+const RETIRED_VIEWS: Record<string, ViewKind> = { slack: "inbox", teams: "inbox", tasks: "list", graph: "list", "this-week": "calendar" };
 
 function isViewKind(v: unknown): v is ViewKind {
   return typeof v === "string" && ((VIEWS as string[]).includes(v) || v in RETIRED_VIEWS);

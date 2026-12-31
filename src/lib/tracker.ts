@@ -1,5 +1,5 @@
 /**
- * Tracker-neutral task model (module spec 3). Calendar, This Week, the task
+ * Tracker-neutral task model (module spec 3). Calendar, the task
  * drawer, Reports and the Dashboard read tasks through this registry so
  * several trackers (Linear, local tasks, …) can be merged.
  * See docs/superpowers/specs/2026-10-28-swappable-tracker-design.md.

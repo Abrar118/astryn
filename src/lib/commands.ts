@@ -1312,7 +1312,7 @@ export type ModuleInfo = {
 };
 
 /** Screens that can be switched off on top of their module; ids are view ids. */
-export type ScreenId = "list" | "this-week" | "inbox";
+export type ScreenId = "list" | "inbox";
 
 export type ModulesView = { onboarded: boolean; modules: ModuleInfo[]; disabledScreens: ScreenId[] };
 

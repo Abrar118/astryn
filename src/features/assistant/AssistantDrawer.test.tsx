@@ -53,13 +53,25 @@ vi.mock("@/lib/commands", () => commands);
 import { AssistantPanelProvider, useAssistantPanel } from "@/lib/assistantPanel";
 import { AssistantDrawer } from "./AssistantDrawer";
 
+const ASK_PROMPT = "Show my week and suggest a plan.";
+
 function Opener() {
-  const { setOpen } = useAssistantPanel();
+  const { setOpen, ask } = useAssistantPanel();
   return (
-    <button type="button" onClick={() => setOpen(true)}>
-      Open drawer
-    </button>
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open drawer
+      </button>
+      <button type="button" onClick={() => ask(ASK_PROMPT)}>
+        Ask week
+      </button>
+    </>
   );
+}
+
+function LazyDrawerHost() {
+  const { open } = useAssistantPanel();
+  return open ? <AssistantDrawer /> : null;
 }
 
 function makeApproval(id: number): AssistantApproval {
@@ -176,5 +188,99 @@ describe("AssistantDrawer", () => {
     expect(aside.className).toContain("w-[420px]");
     expect(aside.className).toContain("min-[1100px]:relative");
     expect(aside.className).toContain("motion-reduce:transition-none");
+  });
+
+  it("opens on ask() when first loaded, fills the Main draft, focuses the message box, and never sends", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <AssistantPanelProvider>
+          <Opener />
+          <LazyDrawerHost />
+        </AssistantPanelProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole("complementary", { name: "Assistant" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ask week" }));
+
+    const textarea = (await screen.findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(textarea.value).toBe(ASK_PROMPT);
+      expect(document.activeElement).toBe(textarea);
+    });
+    expect(commands.assistantSend).not.toHaveBeenCalled();
+  });
+
+  it("switches from another tab and channel to Chat/Main on ask(), fills Main draft, keeps Work draft, and never sends", async () => {
+    commands.listAssistantChannels.mockResolvedValue([
+      {
+        id: 1,
+        name: "Main",
+        purpose: "",
+        lastMessage: null,
+        lastRole: null,
+        lastAt: null,
+        unread: false,
+      },
+      {
+        id: 2,
+        name: "Work",
+        purpose: "",
+        lastMessage: null,
+        lastRole: null,
+        lastAt: null,
+        unread: false,
+      },
+    ]);
+
+    renderDrawer();
+    fireEvent.click(screen.getByRole("button", { name: "Open drawer" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Main" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Work" }));
+    const textarea = (await screen.findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "Work draft" } });
+
+    fireEvent.click(screen.getByRole("tab", { name: /^Approvals/ }));
+    expect(await screen.findByText("Delete local task t1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Ask week" }));
+
+    const chatTextarea = (await screen.findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(chatTextarea.value).toBe(ASK_PROMPT);
+      expect(document.activeElement).toBe(chatTextarea);
+    });
+    expect(screen.getByRole("button", { name: "Main" })).toBeInTheDocument();
+    expect(commands.assistantSend).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Main" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Work" }));
+    await waitFor(() => {
+      expect(chatTextarea.value).toBe("Work draft");
+    });
+  });
+
+  it("keeps an existing Main draft on ask() and consumes the seed once", async () => {
+    renderDrawer();
+    fireEvent.click(screen.getByRole("button", { name: "Open drawer" }));
+
+    const textarea = (await screen.findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "Existing draft" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Ask week" }));
+    await waitFor(() => {
+      expect(textarea.value).toBe("Existing draft");
+      expect(document.activeElement).toBe(textarea);
+    });
+    expect(commands.assistantSend).not.toHaveBeenCalled();
+
+    fireEvent.change(textarea, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("tab", { name: /^Approvals/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Chat" }));
+    await waitFor(() => {
+      expect(textarea.value).toBe("");
+    });
   });
 });

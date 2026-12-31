@@ -14,7 +14,7 @@ One person: the owner, a software engineer at GAM Health Solutions who works acr
 
 ## Product Purpose
 
-A local-first desktop workspace that pulls the owner's work tools into one fast, keyboard-driven surface: issues on a real calendar, a due-date week agenda, inline issue editing, PR review status, chat catch-up, docs, and generated daily/weekly reports. Success means the owner can see what needs attention and act on it without opening each tool's own UI, including when offline.
+A local-first desktop workspace that pulls the owner's work tools into one fast, keyboard-driven surface: issues on a real calendar, inline issue editing, PR review status, chat catch-up, docs, and generated daily/weekly reports. Success means the owner can see what needs attention and act on it without opening each tool's own UI, including when offline.
 
 ## Positioning
 
@@ -28,8 +28,8 @@ Astryn is a modular hub, not a client for one service. Every integration, includ
 
 ## Capabilities and Constraints
 
-- Shipped surfaces: Dashboard, Calendar, Issues (list/board), issue drawer and full-page issue view (with per-task Docs & links), This Week agenda, PR workspace (GitHub) and Bitbucket PRs, Slack and Teams catch-up boards, Local tasks (list, board, table, calendar, timeline), Docs browser, Reports, Inbox, Settings, first-run module picker, command palette, two-pane split view.
-- Module system is built. Every integration and feature is a module the owner turns on or off in Settings → Modules (enforced in the Rust core); disabling keeps tokens and cache, and "Remove module data" deletes them. Calendar, This Week, Dependencies, the issue drawer, Dashboard and Reports read one tracker-neutral task model that merges every active tracker. Linear's Issues, This Week, Dependencies and Inbox screens can also be switched off one by one.
+- Shipped surfaces: Dashboard, Calendar, Issues (list/board), issue drawer and full-page issue view (with per-task Docs & links), PR workspace (GitHub) and Bitbucket PRs, Slack and Teams catch-up boards, Local tasks (list, board, table, calendar, timeline), Docs browser, Reports, Inbox, Settings, first-run module picker, command palette, two-pane split view.
+- Module system is built. Every integration and feature is a module the owner turns on or off in Settings → Modules (enforced in the Rust core); disabling keeps tokens and cache, and "Remove module data" deletes them. Calendar, Dependencies, the issue drawer, Dashboard and Reports read one tracker-neutral task model that merges every active tracker. Linear's Issues, Dependencies and Inbox screens can also be switched off one by one.
 - All external requests run in the Rust core; the UI only calls typed local commands. Secrets live in the OS keychain.
 - Offline-first: cached screens must stay useful without network; edits are optimistic with visible rollback.
 - Where a surface represents Linear data (issues, drawer, comments, states), its UX should feel familiar to Linear users. Elsewhere, Linear's look is a reference, not a requirement; better UX wins.

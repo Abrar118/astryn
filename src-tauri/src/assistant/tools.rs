@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use time::format_description::well_known::{Iso8601, Rfc3339};
 use time::{Date, Duration, OffsetDateTime};
 
-use super::{approvals, engine, projects, pull_request, sessions, store, triage};
+use super::{approvals, engine, projects, pull_request, sessions, store, triage, week};
 use crate::commands::AppState;
 use crate::db::{google as google_db, jira as jdb};
 use crate::google::{self, calendar};
@@ -32,7 +32,9 @@ pub(crate) const MAX_EVENT_ATTENDEES: usize = 20;
 pub(crate) const MAX_EVENT_AHEAD_DAYS: i64 = 365 * 2;
 pub(crate) const MAX_JIRA_COMMENT_CHARS: usize = 5_000;
 const MAX_JIRA_STATUS_CHARS: usize = 200;
-const INVALID_ARGS: &str = "Invalid arguments.";
+const MAX_TASK_ID_CHARS: usize = 200;
+pub(crate) const INVALID_ARGS: &str = "Invalid arguments.";
+pub(crate) const PAST_DATE_MSG: &str = "The new date is in the past.";
 const UNKNOWN_TOOL: &str = "Unknown tool, or it is not available right now.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +76,37 @@ fn function_def(name: &str, description: &str, parameters: Value) -> Value {
     })
 }
 
+pub(crate) fn reschedule_source_module(source: &str) -> Option<ModuleId> {
+    match source {
+        "linear" => Some(ModuleId::Linear),
+        "google-tasks" => Some(ModuleId::GoogleTasks),
+        "local-tasks" => Some(ModuleId::LocalTasks),
+        _ => None,
+    }
+}
+
+fn week_active(state: &AppState) -> bool {
+    [
+        ModuleId::Linear,
+        ModuleId::Jira,
+        ModuleId::GoogleTasks,
+        ModuleId::LocalTasks,
+        ModuleId::GoogleCalendar,
+    ]
+    .iter()
+    .any(|m| state.module_active(*m))
+}
+
+fn reschedule_active(state: &AppState) -> bool {
+    [
+        ModuleId::Linear,
+        ModuleId::GoogleTasks,
+        ModuleId::LocalTasks,
+    ]
+    .iter()
+    .any(|m| state.module_active(*m))
+}
+
 /// The OpenAI `"tools"` array: every enabled MCP tool across all gates
 /// except `generate_report`, plus the assistant's own reminder, memory, and
 /// (when enabled) calendar tools.
@@ -83,6 +116,37 @@ pub fn definitions_with(state: &AppState, calendar_write: bool) -> Vec<Value> {
         .filter(|t| t.name != "generate_report" && t.owners.iter().any(|m| state.module_active(*m)))
         .map(|t| function_def(t.name, t.description, (t.schema)()))
         .collect();
+
+    if week_active(state) {
+        out.push(function_def(
+            "get_week",
+            "The owner's week: overdue tasks and each day's open tasks and calendar events. offset 0 is this week, 1 next week.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "offset": { "type": "integer", "minimum": -8, "maximum": 8 }
+                },
+                "required": [],
+                "additionalProperties": false
+            }),
+        ));
+    }
+    if reschedule_active(state) {
+        out.push(function_def(
+            "reschedule_task",
+            "Propose moving a task to another due date. Use source and id from get_week. Jira is read-only. Requires the owner's approval.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "source": { "type": "string", "enum": ["linear", "google-tasks", "local-tasks"] },
+                    "id": { "type": "string", "minLength": 1, "maxLength": MAX_TASK_ID_CHARS },
+                    "dueDate": { "type": "string", "description": "New due date, YYYY-MM-DD (Asia/Dhaka)." }
+                },
+                "required": ["source", "id", "dueDate"],
+                "additionalProperties": false
+            }),
+        ));
+    }
 
     out.push(function_def(
         "list_attention",
@@ -382,6 +446,47 @@ fn parse_day(s: &str) -> Option<Date> {
     (s.len() == 10)
         .then(|| Date::parse(s, &Iso8601::DATE).ok())
         .flatten()
+}
+
+pub(crate) fn validate_reschedule(
+    args: &Value,
+    now: OffsetDateTime,
+) -> Result<(String, String, Date), String> {
+    let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
+    if obj.len() != 3 {
+        return Err(INVALID_ARGS.to_string());
+    }
+    for key in obj.keys() {
+        if !matches!(key.as_str(), "source" | "id" | "dueDate") {
+            return Err(INVALID_ARGS.to_string());
+        }
+    }
+    let source = obj
+        .get("source")
+        .and_then(Value::as_str)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    if reschedule_source_module(source).is_none() {
+        return Err(INVALID_ARGS.to_string());
+    }
+    let id = obj
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    let id_len = id.chars().count();
+    if id_len == 0 || id_len > MAX_TASK_ID_CHARS {
+        return Err(INVALID_ARGS.to_string());
+    }
+    let due_raw = obj
+        .get("dueDate")
+        .and_then(Value::as_str)
+        .ok_or_else(|| INVALID_ARGS.to_string())?;
+    let day = parse_day(due_raw).ok_or_else(|| "dueDate must be a YYYY-MM-DD date.".to_string())?;
+    let today = now.to_offset(approvals::dhaka_offset()).date();
+    if day < today {
+        return Err(PAST_DATE_MSG.to_string());
+    }
+    Ok((source.to_string(), id.to_string(), day))
 }
 
 pub(crate) fn validate_create_calendar_event(
@@ -708,6 +813,29 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
     let now_str = calendar::format_instant(now);
 
     match name {
+        "get_week" => {
+            if !week_active(&state) {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let json = week::week_json(&state, &args, now).await?;
+            Ok(Outcome::Result(cut_result(json)))
+        }
+        "reschedule_task" => {
+            if !reschedule_active(&state) {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let (source, _id, _day) = validate_reschedule(&args, now)?;
+            let Some(module) = reschedule_source_module(&source) else {
+                return Err(INVALID_ARGS.to_string());
+            };
+            if !state.module_active(module) {
+                return Err(approvals::MODULE_OFF_MSG.to_string());
+            }
+            let (_approval_id, summary) =
+                approvals::propose(&state.pool, name, &args, &now_str).await?;
+            let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
+            Ok(Outcome::Waiting { summary })
+        }
         "list_attention" => {
             let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
             if !obj.is_empty() {
@@ -1575,5 +1703,90 @@ mod tests {
                 { "id": "31", "name": "Resolve", "toStatus": "Done" }
             ])
         );
+    }
+
+    #[tokio::test]
+    async fn definitions_gate_get_week_and_reschedule_task_by_module() {
+        let tool_names = |defs: Vec<Value>| -> Vec<String> {
+            defs.into_iter()
+                .map(|d| d["function"]["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        let (_d1, s_none) = test_state(&[ModuleId::Llm]).await;
+        let names = tool_names(definitions(&s_none).await);
+        assert!(!names.contains(&"get_week".to_string()));
+        assert!(!names.contains(&"reschedule_task".to_string()));
+
+        let (_d2, s_cal) = test_state(&[ModuleId::Llm, ModuleId::GoogleCalendar]).await;
+        let names = tool_names(definitions(&s_cal).await);
+        assert!(names.contains(&"get_week".to_string()));
+        assert!(!names.contains(&"reschedule_task".to_string()));
+
+        let (_d3, s_jira) = test_state(&[ModuleId::Llm, ModuleId::Jira]).await;
+        let names = tool_names(definitions(&s_jira).await);
+        assert!(names.contains(&"get_week".to_string()));
+        assert!(!names.contains(&"reschedule_task".to_string()));
+
+        let (_d4, s_lin) = test_state(&[ModuleId::Llm, ModuleId::Linear]).await;
+        let names = tool_names(definitions(&s_lin).await);
+        assert!(names.contains(&"get_week".to_string()));
+        assert!(names.contains(&"reschedule_task".to_string()));
+
+        assert!(mcp::tools::TOOLS
+            .iter()
+            .all(|t| !matches!(t.name, "get_week" | "reschedule_task")));
+    }
+
+    #[test]
+    fn validate_reschedule_checks_keys_source_id_date_and_past_in_dhaka() {
+        // 2026-12-30 22:00 UTC is 2026-12-31 04:00 in Dhaka.
+        let now = calendar::parse_instant("2026-12-30T22:00:00Z").unwrap();
+
+        let (source, id, day) = validate_reschedule(
+            &json!({ "source": "local-tasks", "id": "t1", "dueDate": "2026-12-31" }),
+            now,
+        )
+        .unwrap();
+        assert_eq!(source, "local-tasks");
+        assert_eq!(id, "t1");
+        assert_eq!(day.to_string(), "2026-12-31");
+
+        // Yesterday in Dhaka (even though still 2026-12-30 in UTC).
+        assert_eq!(
+            validate_reschedule(
+                &json!({ "source": "linear", "id": "i1", "dueDate": "2026-12-30" }),
+                now,
+            )
+            .unwrap_err(),
+            PAST_DATE_MSG
+        );
+
+        // Jira is read-only.
+        assert_eq!(
+            validate_reschedule(
+                &json!({ "source": "jira", "id": "jr_1", "dueDate": "2027-01-02" }),
+                now,
+            )
+            .unwrap_err(),
+            INVALID_ARGS
+        );
+
+        // Bad keys, empty/too-long id, bad calendar dates.
+        for bad in [
+            json!({ "source": "linear", "id": "i1" }),
+            json!({ "source": "linear", "id": "i1", "dueDate": "2027-01-02", "extra": 1 }),
+            json!({ "source": "linear", "id": "   ", "dueDate": "2027-01-02" }),
+            json!({ "source": "linear", "id": "x".repeat(201), "dueDate": "2027-01-02" }),
+            json!({ "source": "google-tasks", "id": "gt_1", "dueDate": "2027-02-29" }),
+            json!({ "source": "google-tasks", "id": "gt_1", "dueDate": "2027-13-01" }),
+        ] {
+            assert!(validate_reschedule(&bad, now).is_err(), "{bad}");
+        }
+        assert!(validate_reschedule(
+            &json!({ "source": "linear", "id": "x".repeat(200), "dueDate": "2027-01-02" }),
+            now,
+        )
+        .is_ok());
     }
 }

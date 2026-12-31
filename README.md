@@ -18,7 +18,7 @@ Astryn started as a power client for Linear and has grown into a single fast des
 
 | | |
 | --- | --- |
-| ![This Week board with a column per day and an overdue column](docs/screenshots/this-week.png) **This Week:** drag a card to another day to reschedule it | ![Month calendar with tasks on their due dates and an unscheduled rail](docs/screenshots/calendar.png) **Calendar:** month and week views with an unscheduled rail |
+| | ![Month calendar with tasks on their due dates and an unscheduled rail](docs/screenshots/calendar.png) **Calendar:** month and week views with an unscheduled rail |
 | ![Local tasks board with custom status columns](docs/screenshots/tasks-board.png) **Local tasks:** spaces, lists, custom workflows and five views | ![Issues list grouped by status](docs/screenshots/issues.png) **Issues:** Linear issues grouped and filtered your way |
 | ![A document and an issue open side by side in two panes](docs/screenshots/split.png) **Split view:** two independent panes, here a doc beside an issue | |
 | ![Pull request workspace with review queues and a contribution heatmap](docs/screenshots/pull-requests.png) **Pull requests:** review queues, CI and conflict status | ![Slack catch-up board listing mentions, direct messages, threads and channels](docs/screenshots/slack.png) **Chat catch-up:** unread mentions, messages and threads |
@@ -83,7 +83,7 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 - **A tracker that doesn't need Linear** — tasks live in SQLite as the source of truth, and can run alongside Linear or on their own.
 - **Spaces → lists → tasks** with subtasks, custom workflows per space (with per-list overrides), sprints, labels, checklists, dependencies, comments, and links.
 - **List, Board, Table, Calendar, and Timeline views.**
-- **Combined planning** — tasks assigned to you with a due date appear in This Week next to Linear issues. The Calendar, Dependencies, Reports, and Dashboard screens also merge every active tracker.
+- **Combined planning** — tasks assigned to you with a due date appear on Calendar next to Linear issues. The Calendar, Dependencies, Reports, and Dashboard screens also merge every active tracker.
 - **Backups** — daily automatic JSON backups (14 kept), plus manual export and restore.
 - **One-way Linear import** — copy a Linear team's issues into local tasks.
 
@@ -113,7 +113,7 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 
 ### Planning & overview
 
-- **"This Week" board** — your tasks from every active tracker, laid out by due date for the Sunday-started week (`Asia/Dhaka`): an **Overdue** column plus a column per day. Drag a card to another day to reschedule it, or use **Shift + ← / →** on the keyboard. Readouts summarize the week, and a fold-out 12-month activity heatmap jumps to any week.
+- **Plan my week** — ask the assistant for your week across all trackers and calendars, and let it move tasks to another day after you approve.
 
 ### Pull requests
 
@@ -170,14 +170,14 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 
 ### Workspace & navigation
 
-- **Slim left sidebar** with six places — **Today** (Today + Reports), **Inbox**, **Work** (Tickets, Google Tasks, Dependencies, GitHub PRs, GitLab MRs, Bitbucket PRs), **Calendar** (Calendar + This Week), **Docs**, and **Settings** (beside Refresh in the footer). Places with no active screens are hidden; clicking a place reopens its last-used screen, and a compact tab row at the top of the pane switches between screens when a place has more than one active. The sidebar collapses to icons with tooltips (remembered) and auto-collapses in narrow windows.
+- **Slim left sidebar** with six places — **Today** (Today + Reports), **Inbox**, **Work** (Tickets, Google Tasks, Dependencies, GitHub PRs, GitLab MRs, Bitbucket PRs), **Calendar**, **Docs**, and **Settings** (beside Refresh in the footer). Places with no active screens are hidden; clicking a place reopens its last-used screen, and a compact tab row at the top of the pane switches between screens when a place has more than one active. The sidebar collapses to icons with tooltips (remembered) and auto-collapses in narrow windows.
 - **On-demand workspace tabs and two-pane split view** — the workspace tab strip stays hidden while there is one pane with one tab, and appears as soon as you open extra tabs (`⌘/Ctrl + T`, right-click "Open in new tab", command palette) or split into two independent panes with a resizable divider (pointer and keyboard), pane swapping, and drag-to-split.
 - **Ways to fill the right pane**: right-click a sidebar place, group tab, or workspace tab to open in right split, drag a tab across, or use the issue context menu / command palette ("Split pane right" or "Open issue in right split").
 - **Drag-and-drop on @dnd-kit** for both tabs (reorder, move across panes, drag-to-split) and board cards — pointer **and** keyboard accessible.
 - **Command palette** (`⌘/Ctrl + K`) for issue search, creation, go-to navigation across every view, resync actions, and opening a selected issue directly in the right split.
 - **Keyboard shortcuts**: `⌘/Ctrl + T` new tab, `⌘/Ctrl + W` close tab, `⌘/Ctrl + [` back, `⌘/Ctrl + R` resync, `⌘/Ctrl + Shift + R` full resync, and `C` to create an issue.
 - **Appearance controls** — four finishes (Graphite and Charcoal dark, Paper and Stone light), plus independent app zoom, icon scale, and editor text scale.
-- **Modules and screen switches** — turn any integration or feature on or off in Settings → Modules, or switch off Issues, This Week, Dependencies, and Inbox one by one. Disabling keeps tokens and cache; "Remove module data" deletes them.
+- **Modules and screen switches** — turn any integration or feature on or off in Settings → Modules, or switch off Issues, Dependencies, and Inbox one by one. Disabling keeps tokens and cache; "Remove module data" deletes them.
 
 ### Foundation
 
@@ -260,7 +260,7 @@ cargo fmt   --manifest-path src-tauri/Cargo.toml -- --check # Rust formatting
 
 ## Current scope
 
-Astryn targets a single-user workflow and currently delivers the dashboard, local tasks, calendar, issue workspace, detail editing, activity timeline, the "This Week" board, the GitHub and Bitbucket pull-request workspaces, the Slack and Teams catch-up boards, the documentation browser with per-task doc links, the daily and weekly report generators, the inbox, the command palette, and the two-pane split workspace. See [`requirements.md`](requirements.md) for the full plan.
+Astryn targets a single-user workflow and currently delivers the dashboard, local tasks, calendar, issue workspace, detail editing, activity timeline, the GitHub and Bitbucket pull-request workspaces, the Slack and Teams catch-up boards, the documentation browser with per-task doc links, the daily and weekly report generators, the inbox, the command palette, and the two-pane split workspace. See [`requirements.md`](requirements.md) for the full plan.
 
 ## License
 

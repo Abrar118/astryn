@@ -81,7 +81,7 @@ export function WorkflowDialog({ scope, tree, onClose }: { scope: WorkflowScope;
       {overriding ? (
         <>
           <p className="mb-3 text-[13px] text-muted-foreground">
-            The category decides where a status counts: Done and Closed tasks leave This Week and stop being overdue.
+            The category decides where a status counts: Done and Closed tasks stop being overdue.
             Tasks in a removed status move to one of the same category.
           </p>
           <ol className="flex flex-col gap-1.5">
