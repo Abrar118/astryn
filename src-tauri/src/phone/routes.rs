@@ -324,6 +324,7 @@ struct StateResponse {
     pending_approvals: i64,
     vapid_public_key: Option<String>,
     notifications: bool,
+    chat_busy: bool,
 }
 
 fn json_response<T: Serialize>(status: StatusCode, value: &T) -> Response {
@@ -585,6 +586,7 @@ async fn get_state(
             pending_approvals,
             vapid_public_key: ctx.vapid.as_ref().map(|v| v.public_key()),
             notifications,
+            chat_busy: ctx.events.is_chat_busy(),
         },
     )
 }

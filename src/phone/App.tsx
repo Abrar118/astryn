@@ -1,6 +1,30 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Approvals } from "./Approvals";
+import { Channels } from "./Channels";
+import { Conversation, type ActiveStream } from "./Conversation";
+import { More } from "./More";
 import { Pair } from "./Pair";
-import { SignedOut, Unreachable, getState, type PhoneState } from "./api";
+import { Today } from "./Today";
+import {
+  SignedOut,
+  Unreachable,
+  getApprovals,
+  getAttention,
+  getBrief,
+  getChannels,
+  getChat,
+  getReminders,
+  getState,
+  markChannelRead,
+  type ApprovalView,
+  type BriefRow,
+  type ChannelView,
+  type MessageRow,
+  type PhoneState,
+  type RankedItem,
+  type ReminderRow,
+} from "./api";
+import { connectPhoneEvents } from "./events";
 import { useKeyboardInset } from "./keyboard";
 import { StatusMark, TabBar, type TabId } from "./ui";
 
@@ -21,18 +45,58 @@ type ScreenState =
   | { kind: "error"; message: string }
   | { kind: "ready"; data: PhoneState };
 
-const TAB_TITLES: Record<TabId, string> = {
-  today: "Today",
-  chat: "Chat",
-  approvals: "Approvals",
-  more: "More",
-};
-
 export function App() {
   useKeyboardInset();
   const [screen, setScreen] = useState<ScreenState>({ kind: "loading" });
   const [tab, setTab] = useState<TabId>(() => parseInitialTab());
+  const [openChannelId, setOpenChannelId] = useState<number | null>(null);
   const [checking, setChecking] = useState(false);
+  const [connected, setConnected] = useState(true);
+
+  const [brief, setBrief] = useState<BriefRow | null>(null);
+  const [attention, setAttention] = useState<RankedItem[]>([]);
+  const [channels, setChannels] = useState<ChannelView[]>([]);
+  const [messages, setMessages] = useState<MessageRow[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [messagesError, setMessagesError] = useState<string | null>(null);
+  const [approvals, setApprovals] = useState<ApprovalView[]>([]);
+  const [approvalsLoaded, setApprovalsLoaded] = useState(false);
+  const [approvalsLoading, setApprovalsLoading] = useState(false);
+  const [approvalsError, setApprovalsError] = useState<string | null>(null);
+  const [reminders, setReminders] = useState<ReminderRow[]>([]);
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [streaming, setStreaming] = useState<ActiveStream | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const tabRef = useRef<TabId>(tab);
+  tabRef.current = tab;
+  const openChannelIdRef = useRef<number | null>(openChannelId);
+  openChannelIdRef.current = openChannelId;
+  const chatReqSeqRef = useRef(0);
+  const messagesRef = useRef<MessageRow[]>(messages);
+  messagesRef.current = messages;
+  /** The question being answered. The PC saves it only together with its answer. */
+  const sentRef = useRef<{ channelId: number; text: string; lastId: number } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToast(message);
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, 4_000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -51,14 +115,237 @@ export function App() {
     };
   }, []);
 
+  /** Puts an unanswered question back in the message box. */
+  const restoreSent = useCallback(() => {
+    const sent = sentRef.current;
+    sentRef.current = null;
+    if (sent) {
+      setDrafts((prev) =>
+        prev[sent.channelId]?.trim() ? prev : { ...prev, [sent.channelId]: sent.text },
+      );
+    }
+  }, []);
+
+  const handleSignedOut = useCallback(() => {
+    sentRef.current = null;
+    setBrief(null);
+    setAttention([]);
+    setChannels([]);
+    setMessages([]);
+    setMessagesError(null);
+    setApprovals([]);
+    setApprovalsLoaded(false);
+    setApprovalsError(null);
+    setReminders([]);
+    setDrafts({});
+    setStreaming(null);
+    setOpenChannelId(null);
+    setToast(null);
+    setScreen({ kind: "pair" });
+  }, []);
+
+  const refreshState = useCallback(async () => {
+    try {
+      const data = await getState();
+      setScreen((prev) => (prev.kind === "ready" ? { kind: "ready", data } : prev));
+      return data;
+    } catch (err) {
+      if (err instanceof SignedOut) {
+        handleSignedOut();
+      }
+      return null;
+    }
+  }, [handleSignedOut]);
+
+  const refreshBriefAndAttention = useCallback(async () => {
+    const [briefRes, attentionRes] = await Promise.allSettled([getBrief(), getAttention()]);
+    if (briefRes.status === "fulfilled") {
+      setBrief(briefRes.value);
+    } else if (briefRes.reason instanceof SignedOut) {
+      handleSignedOut();
+      return;
+    }
+    if (attentionRes.status === "fulfilled") {
+      setAttention(attentionRes.value);
+    } else if (attentionRes.reason instanceof SignedOut) {
+      handleSignedOut();
+    }
+  }, [handleSignedOut]);
+
+  const refreshChannels = useCallback(async () => {
+    try {
+      const rows = await getChannels();
+      setChannels(rows);
+    } catch (err) {
+      if (err instanceof SignedOut) {
+        handleSignedOut();
+      }
+    }
+  }, [handleSignedOut]);
+
+  const refreshApprovals = useCallback(async () => {
+    setApprovalsLoading(true);
+    try {
+      const rows = await getApprovals();
+      setApprovals(rows);
+      setApprovalsLoaded(true);
+      setApprovalsError(null);
+      const pendingCount = rows.filter((a) => a.status === "pending").length;
+      setScreen((prev) =>
+        prev.kind === "ready"
+          ? { kind: "ready", data: { ...prev.data, pendingApprovals: pendingCount } }
+          : prev,
+      );
+    } catch (err) {
+      if (err instanceof SignedOut) {
+        handleSignedOut();
+        return;
+      }
+      setApprovalsError(
+        err instanceof Error && err.message ? err.message : "Could not load approvals.",
+      );
+    } finally {
+      setApprovalsLoading(false);
+    }
+  }, [handleSignedOut]);
+
+  const refreshReminders = useCallback(async () => {
+    try {
+      const rows = await getReminders();
+      setReminders(rows);
+    } catch (err) {
+      if (err instanceof SignedOut) {
+        handleSignedOut();
+      }
+    }
+  }, [handleSignedOut]);
+
+  const refreshOpenChat = useCallback(
+    async (channelId: number, markReadIfVisible: boolean) => {
+      const seq = ++chatReqSeqRef.current;
+      setMessagesLoading(true);
+      setMessagesError(null);
+      try {
+        const rows = await getChat(channelId);
+        if (chatReqSeqRef.current !== seq || openChannelIdRef.current !== channelId) {
+          return;
+        }
+        setMessages(rows);
+        if (
+          markReadIfVisible &&
+          tabRef.current === "chat" &&
+          document.visibilityState === "visible"
+        ) {
+          void markChannelRead(channelId)
+            .then(() => {
+              setChannels((prev) =>
+                prev.map((c) => (c.id === channelId ? { ...c, unread: false } : c)),
+              );
+            })
+            .catch((err) => {
+              if (err instanceof SignedOut) {
+                handleSignedOut();
+              }
+            });
+        }
+      } catch (err) {
+        if (chatReqSeqRef.current !== seq) {
+          return;
+        }
+        if (err instanceof SignedOut) {
+          handleSignedOut();
+          return;
+        }
+        setMessagesError(
+          err instanceof Error && err.message ? err.message : "Could not load this conversation.",
+        );
+      } finally {
+        if (chatReqSeqRef.current === seq) {
+          setMessagesLoading(false);
+        }
+      }
+    },
+    [handleSignedOut],
+  );
+
+  /** After a gap in the stream: was the sent question answered, still running, or lost? */
+  const settleSent = useCallback(
+    async (busy: boolean) => {
+      const sent = sentRef.current;
+      if (!sent) {
+        return;
+      }
+      let rows: MessageRow[];
+      try {
+        rows = await getChat(sent.channelId);
+      } catch {
+        return;
+      }
+      if (sentRef.current !== sent) {
+        return;
+      }
+      const saved = rows.some(
+        (m) => m.id > sent.lastId && m.role === "user" && m.content === sent.text,
+      );
+      if (!saved && busy) {
+        setStreaming((prev) => prev ?? { channelId: sent.channelId, text: "" });
+        return;
+      }
+      setStreaming((prev) => (prev && prev.channelId === sent.channelId ? null : prev));
+      if (saved) {
+        sentRef.current = null;
+      } else {
+        restoreSent();
+        showToast("Your last message got no answer. It is back in the message box.");
+      }
+      if (openChannelIdRef.current === sent.channelId) {
+        void refreshOpenChat(sent.channelId, true);
+      }
+    },
+    [refreshOpenChat, restoreSent, showToast],
+  );
+
+  const reloadAll = useCallback(() => {
+    // The state is read first, so "not busy" means the messages read next are final.
+    void refreshState().then((data) => (data ? settleSent(data.chatBusy === true) : undefined));
+    void refreshChannels();
+    void refreshApprovals();
+    if (
+      openChannelIdRef.current !== null &&
+      openChannelIdRef.current !== sentRef.current?.channelId
+    ) {
+      setStreaming((prev) =>
+        prev && prev.channelId === openChannelIdRef.current ? null : prev,
+      );
+      void refreshOpenChat(openChannelIdRef.current, true);
+    }
+    if (tabRef.current === "today") {
+      void refreshBriefAndAttention();
+    } else if (tabRef.current === "more") {
+      void refreshReminders();
+    }
+  }, [
+    refreshApprovals,
+    refreshBriefAndAttention,
+    refreshChannels,
+    refreshOpenChat,
+    refreshReminders,
+    refreshState,
+    settleSent,
+  ]);
+
   const loadState = useCallback(async () => {
     setChecking(true);
     try {
       const data = await getState();
       setScreen({ kind: "ready", data });
+      void refreshBriefAndAttention();
+      void refreshChannels();
+      void refreshApprovals();
+      void refreshReminders();
     } catch (err) {
       if (err instanceof SignedOut) {
-        setScreen({ kind: "pair" });
+        handleSignedOut();
       } else if (err instanceof Unreachable) {
         setScreen({ kind: "unreachable" });
       } else {
@@ -70,11 +357,184 @@ export function App() {
     } finally {
       setChecking(false);
     }
-  }, []);
+  }, [
+    handleSignedOut,
+    refreshApprovals,
+    refreshBriefAndAttention,
+    refreshChannels,
+    refreshReminders,
+  ]);
 
   useEffect(() => {
     void loadState();
   }, [loadState]);
+
+  const isReady = screen.kind === "ready";
+
+  useEffect(() => {
+    if (!isReady) {
+      return;
+    }
+    return connectPhoneEvents({
+      onConnectionChange: (isOnline) => {
+        setConnected(isOnline);
+      },
+      onChatText: (channelId, delta) => {
+        setStreaming((prev) =>
+          prev && prev.channelId === channelId
+            ? { channelId, text: prev.text + delta }
+            : { channelId, text: delta },
+        );
+      },
+      onChatDone: (channelId) => {
+        if (sentRef.current?.channelId === channelId) {
+          sentRef.current = null;
+        }
+        setStreaming((prev) => (prev && prev.channelId === channelId ? null : prev));
+        void refreshChannels();
+        if (openChannelIdRef.current === channelId) {
+          void refreshOpenChat(channelId, true);
+        }
+      },
+      onChatError: (channelId, error) => {
+        if (sentRef.current?.channelId === channelId) {
+          restoreSent();
+        }
+        setStreaming((prev) => (prev && prev.channelId === channelId ? null : prev));
+        showToast(error || "Could not get an answer.");
+        void refreshChannels();
+        if (openChannelIdRef.current === channelId) {
+          void refreshOpenChat(channelId, true);
+        }
+      },
+      onApprovals: () => {
+        void refreshApprovals();
+        void refreshState();
+      },
+      onBrief: () => {
+        void refreshBriefAndAttention();
+      },
+      onResync: () => {
+        reloadAll();
+      },
+      onReopen: () => {
+        reloadAll();
+      },
+    });
+  }, [
+    isReady,
+    refreshApprovals,
+    refreshBriefAndAttention,
+    refreshChannels,
+    refreshOpenChat,
+    refreshState,
+    reloadAll,
+    restoreSent,
+    showToast,
+  ]);
+
+  const handleOpenChannel = useCallback(
+    (channelId: number) => {
+      setTab("chat");
+      setOpenChannelId(channelId);
+      setMessages([]);
+      setMessagesError(null);
+      void refreshOpenChat(channelId, false);
+    },
+    [refreshOpenChat],
+  );
+
+  const handleTabSelect = useCallback(
+    (nextTab: TabId) => {
+      setTab(nextTab);
+      setOpenChannelId(null);
+      if (nextTab === "today") {
+        void refreshBriefAndAttention();
+      } else if (nextTab === "chat") {
+        void refreshChannels();
+      } else if (nextTab === "approvals") {
+        void refreshApprovals();
+      } else if (nextTab === "more") {
+        void refreshReminders();
+      }
+    },
+    [refreshApprovals, refreshBriefAndAttention, refreshChannels, refreshReminders],
+  );
+
+  const handleDraftChange = useCallback((channelId: number, value: string) => {
+    setDrafts((prev) => ({ ...prev, [channelId]: value }));
+  }, []);
+
+  const handleMessageSent = useCallback((channelId: number, text: string) => {
+    const nowIso = new Date().toISOString();
+    sentRef.current = {
+      channelId,
+      text,
+      lastId: Math.max(0, ...messagesRef.current.map((m) => m.id)),
+    };
+    setDrafts((prev) => {
+      const next = { ...prev };
+      delete next[channelId];
+      return next;
+    });
+    setMessages((prev) => [
+      ...prev,
+      { id: -Date.now(), role: "user", content: text, createdAt: nowIso },
+    ]);
+    setStreaming((prev) => (prev && prev.channelId === channelId ? prev : { channelId, text: "" }));
+  }, []);
+
+  const handleChannelCreated = useCallback(
+    (created: ChannelView) => {
+      setChannels((prev) => [...prev, created]);
+      handleOpenChannel(created.id);
+    },
+    [handleOpenChannel],
+  );
+
+  const handleChannelUpdated = useCallback((updated: ChannelView) => {
+    setChannels((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+  }, []);
+
+  const handleChannelDeleted = useCallback((channelId: number) => {
+    setChannels((prev) => prev.filter((c) => c.id !== channelId));
+    setDrafts((prev) => {
+      if (!(channelId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[channelId];
+      return next;
+    });
+    setStreaming((prev) => (prev && prev.channelId === channelId ? null : prev));
+    setOpenChannelId(null);
+    setMessages([]);
+  }, []);
+
+  const handleChannelRead = useCallback((channelId: number) => {
+    setChannels((prev) => prev.map((c) => (c.id === channelId ? { ...c, unread: false } : c)));
+  }, []);
+
+  const handleAttentionChanged = useCallback((itemKey: string, urgent: boolean) => {
+    setAttention((prev) =>
+      prev.map((item) => (item.key === itemKey ? { ...item, labelled: urgent } : item)),
+    );
+  }, []);
+
+  const handleReminderCompleted = useCallback((id: number) => {
+    const nowIso = new Date().toISOString();
+    setReminders((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, doneAt: nowIso } : item)),
+    );
+  }, []);
+
+  const handleNotificationsChanged = useCallback((enabled: boolean) => {
+    setScreen((prev) =>
+      prev.kind === "ready"
+        ? { kind: "ready", data: { ...prev.data, notifications: enabled } }
+        : prev,
+    );
+  }, []);
 
   if (screen.kind === "loading") {
     return (
@@ -164,31 +624,99 @@ export function App() {
     );
   }
 
-  const title = TAB_TITLES[tab];
+  const pendingApprovals = approvalsLoaded
+    ? approvals.filter((a) => a.status === "pending").length
+    : screen.data.pendingApprovals;
+  const hasUnreadChat = channels.some((c) => c.unread);
+  const activeChannel =
+    tab === "chat" && openChannelId !== null
+      ? channels.find((c) => c.id === openChannelId) ?? null
+      : null;
+
+  if (activeChannel) {
+    return (
+      <div className="app-shell">
+        <Conversation
+          channel={activeChannel}
+          channels={channels}
+          messages={messages}
+          loading={messagesLoading}
+          loadError={messagesError}
+          draft={drafts[activeChannel.id] ?? ""}
+          streaming={streaming}
+          onDraftChange={handleDraftChange}
+          onBack={() => {
+            setOpenChannelId(null);
+            void refreshChannels();
+          }}
+          onOpenChannel={handleOpenChannel}
+          onChannelUpdated={handleChannelUpdated}
+          onChannelDeleted={handleChannelDeleted}
+          onChannelRead={handleChannelRead}
+          onMessageSent={handleMessageSent}
+          onStopRequested={() => setStreaming(null)}
+          onSignedOut={handleSignedOut}
+        />
+        {toast ? (
+          <div className="toast glass" role="status">
+            {toast}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div className="app-shell">
       <div className="layer">
-        <header className="topbar head">
-          <h2>{title}</h2>
-          {tab === "today" ? (
-            <span className="legend">
-              <span className="dot" aria-hidden="true" />
-              Connected
-            </span>
-          ) : null}
-        </header>
-        <main className="scroll" tabIndex={0} aria-label={title}>
-          <div className="face">
-            <p className="placeholder-note">Nothing here yet.</p>
-          </div>
-        </main>
+        {tab === "today" ? (
+          <Today
+            brief={brief}
+            attention={attention}
+            pendingApprovals={pendingApprovals}
+            connected={connected}
+            onOpenApprovals={() => handleTabSelect("approvals")}
+            onAttentionChanged={handleAttentionChanged}
+            onSignedOut={handleSignedOut}
+          />
+        ) : tab === "chat" ? (
+          <Channels
+            channels={channels}
+            onOpenChannel={handleOpenChannel}
+            onChannelCreated={handleChannelCreated}
+            onSignedOut={handleSignedOut}
+          />
+        ) : tab === "approvals" ? (
+          <Approvals
+            approvals={approvals}
+            loading={approvalsLoading}
+            loadError={approvalsError}
+            onReload={refreshApprovals}
+            onSignedOut={handleSignedOut}
+          />
+        ) : (
+          <More
+            reminders={reminders}
+            vapidPublicKey={screen.data.vapidPublicKey}
+            notificationsEnabled={screen.data.notifications}
+            connected={connected}
+            onReminderCompleted={handleReminderCompleted}
+            onNotificationsChanged={handleNotificationsChanged}
+            onSignedOut={handleSignedOut}
+          />
+        )}
         <TabBar
           active={tab}
-          onSelect={setTab}
-          pendingApprovals={screen.data.pendingApprovals}
+          onSelect={handleTabSelect}
+          pendingApprovals={pendingApprovals}
+          hasUnreadChat={hasUnreadChat}
         />
       </div>
+      {toast ? (
+        <div className="toast glass" role="status">
+          {toast}
+        </div>
+      ) : null}
     </div>
   );
 }

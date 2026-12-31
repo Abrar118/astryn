@@ -1,4 +1,5 @@
 export const REQUEST_TIMEOUT_MS = 15_000;
+export const APPROVAL_TIMEOUT_MS = 150_000;
 
 export class Unreachable extends Error {
   constructor(message = "Your PC is off, asleep or not on Tailscale.") {
@@ -52,6 +53,8 @@ export interface PhoneState {
   pendingApprovals: number;
   vapidPublicKey: string | null;
   notifications: boolean;
+  /** An answer to a phone message is still being written. */
+  chatBusy?: boolean;
 }
 
 export interface BriefRow {
@@ -175,9 +178,10 @@ export async function request<T>(
   method: HttpMethod,
   path: string,
   body?: unknown,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   const init: RequestInit = {
     method,
@@ -274,7 +278,7 @@ export function getApprovals(): Promise<ApprovalView[]> {
 }
 
 export function decideApproval(id: number, body: ApprovalDecision): Promise<ApprovalRow> {
-  return request<ApprovalRow>("POST", `/api/approvals/${id}`, body);
+  return request<ApprovalRow>("POST", `/api/approvals/${id}`, body, APPROVAL_TIMEOUT_MS);
 }
 
 export function getReminders(): Promise<ReminderRow[]> {

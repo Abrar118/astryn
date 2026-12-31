@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  APPROVAL_TIMEOUT_MS,
   Conflict,
   Failed,
   REQUEST_TIMEOUT_MS,
   SignedOut,
   Unreachable,
   createChannel,
+  decideApproval,
   deleteChannel,
   getChannels,
   getChat,
@@ -142,6 +144,32 @@ describe("phone api", () => {
     const pending = request("GET", "/api/state");
     const assertion = expect(pending).rejects.toBeInstanceOf(Unreachable);
     await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+    await assertion;
+  });
+
+  it("gives decideApproval a 150 s timeout", async () => {
+    expect(APPROVAL_TIMEOUT_MS).toBe(150_000);
+    vi.useFakeTimers();
+
+    let aborted = false;
+    fetchMock.mockImplementationOnce(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            aborted = true;
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        }),
+    );
+
+    const pending = decideApproval(7, { decision: "approve", digest: "abc" });
+    const assertion = expect(pending).rejects.toBeInstanceOf(Unreachable);
+
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1_000);
+    expect(aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(APPROVAL_TIMEOUT_MS - REQUEST_TIMEOUT_MS - 1_000);
+    expect(aborted).toBe(true);
     await assertion;
   });
 });
