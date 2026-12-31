@@ -192,4 +192,49 @@ describe("ApprovalsTab", () => {
     expect(screen.getByText("failed")).toBeInTheDocument();
     expect(screen.queryByText("Decided item 20")).toBeNull();
   });
+
+  it("renders readable diff with hidden chars replaced for save_knowledge_page and falls back when malformed", async () => {
+    const changed: AssistantApproval = {
+      id: 1,
+      kind: "save_knowledge_page",
+      payload: JSON.stringify({
+        path: "notes/plan\u202E.md",
+        before: ["old", "1", "2", "3", "4", "5", "6", "7", "end"].join("\n"),
+        content: ["new\u200Bline", "1", "2", "3", "4", "5", "6", "7", "end"].join("\n"),
+      }),
+      summary: "Update knowledge page plan",
+      status: "pending",
+      result: null,
+      createdAt: "2026-12-30T10:00:00Z",
+      decidedAt: null,
+      digest: "d-page-1",
+    };
+    const malformed: AssistantApproval = {
+      id: 2,
+      kind: "save_knowledge_page",
+      payload: JSON.stringify({ path: "notes/bad.md", content: "hi" }),
+      summary: "Malformed page change",
+      status: "pending",
+      result: null,
+      createdAt: "2026-12-30T10:01:00Z",
+      decidedAt: null,
+      digest: "d-page-2",
+    };
+    commands.listAssistantApprovals.mockResolvedValue([changed, malformed]);
+
+    renderApprovals();
+
+    const card = await screen.findByRole("article", { name: "Update knowledge page plan" });
+    expect(within(card).getByText("notes/plan\uFFFD.md")).toBeInTheDocument();
+    expect(card).toHaveTextContent("- old");
+    expect(card).toHaveTextContent("+ new\uFFFDline");
+    expect(within(card).getByText("… 6 unchanged lines")).toBeInTheDocument();
+    expect(within(card).queryByText("before")).toBeNull();
+    expect(within(card).queryByText("content")).toBeNull();
+
+    const fallback = screen.getByRole("article", { name: "Malformed page change" });
+    expect(within(fallback).getByText("path")).toBeInTheDocument();
+    expect(within(fallback).getByText("notes/bad.md")).toBeInTheDocument();
+    expect(within(fallback).getByText("content")).toBeInTheDocument();
+  });
 });

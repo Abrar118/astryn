@@ -12,6 +12,7 @@ use tauri_plugin_notification::NotificationExt;
 use time::format_description::well_known::Iso8601;
 use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
+use super::backup;
 use super::engine;
 use super::items::{self, Item};
 use super::store::{self, BriefRow, ReminderRow};
@@ -26,6 +27,8 @@ pub const BRIEF_CHANGED_EVENT: &str = "assistant-brief-changed";
 
 const OTHER_MODEL: &str = "Another model is loaded:";
 const TICK_INTERVAL: StdDuration = StdDuration::from_secs(30);
+const BACKUP_DELAY: StdDuration = StdDuration::from_secs(60);
+const BACKUP_INTERVAL: StdDuration = StdDuration::from_secs(3600);
 const BRIEF_LIMIT: StdDuration = StdDuration::from_secs(120);
 const MAX_BRIEF_LAG: Duration = Duration::hours(4);
 const MAX_BRIEF_ITEMS: usize = 25;
@@ -418,7 +421,8 @@ fn ticker() -> tokio::time::Interval {
     interval
 }
 
-/// Two timers, so a brief that takes minutes never delays a reminder.
+/// Three timers, so a brief that takes minutes never delays a reminder,
+/// and the hourly backup check runs on its own schedule.
 pub fn start(app: AppHandle, on_push: impl Fn(ScheduledPush) + Send + Sync + 'static) {
     let on_push = Arc::new(on_push);
     let reminders = app.clone();
@@ -433,6 +437,19 @@ pub fn start(app: AppHandle, on_push: impl Fn(ScheduledPush) + Send + Sync + 'st
                 on_reminder(ScheduledPush::Reminder);
             })
             .await;
+        }
+    });
+    let backup_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let first = tokio::time::Instant::now() + BACKUP_DELAY;
+        let mut interval = tokio::time::interval_at(first, BACKUP_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let state = backup_app.state::<AppState>();
+            if state.module_active(ModuleId::Llm) {
+                let _ = backup::run(&state.pool, OffsetDateTime::now_utc()).await;
+            }
         }
     });
     tauri::async_runtime::spawn(async move {

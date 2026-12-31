@@ -6,6 +6,7 @@ import {
   assistantStatus,
   getAssistantBrief,
   getAssistantSettings,
+  getKnowledgeStatus,
   getLabelStats,
   listAssistantApprovals,
   listAssistantChannels,
@@ -26,6 +27,7 @@ export const ASSISTANT_KEYS = {
   approvals: ["assistant", "approvals"] as const,
   reminders: ["assistant", "reminders"] as const,
   memories: ["assistant", "memories"] as const,
+  knowledge: ["assistant", "knowledge"] as const,
   projects: ["assistant", "projects"] as const,
   sessions: ["assistant", "sessions"] as const,
   channels: ["assistant", "channels"] as const,
@@ -112,6 +114,15 @@ export function useMemories() {
   return useQuery({
     queryKey: ASSISTANT_KEYS.memories,
     queryFn: listAssistantMemories,
+    enabled,
+  });
+}
+
+export function useKnowledgeStatus() {
+  const enabled = useAssistantDataEnabled();
+  return useQuery({
+    queryKey: ASSISTANT_KEYS.knowledge,
+    queryFn: getKnowledgeStatus,
     enabled,
   });
 }

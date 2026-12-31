@@ -53,6 +53,7 @@ const cmd = vi.hoisted(() => ({
   getAssistantSettings: vi.fn().mockResolvedValue({ enabled: false, briefTimes: [], idleMinutes: 5, calendarWrite: false }),
   getLabelStats: vi.fn(),
   listAssistantMemories: vi.fn(),
+  getKnowledgeStatus: vi.fn(),
   listAssistantProjects: vi.fn().mockResolvedValue([]),
   getPhoneStatus: vi.fn(() => Promise.resolve(null)),
   listPhones: vi.fn(() => Promise.resolve([])),

@@ -1672,6 +1672,17 @@ export const markAssistantChannelRead = (id: number): Promise<void> =>
   invoke("mark_assistant_channel_read", { id });
 export const listAssistantMemories = (): Promise<AssistantMemory[]> => invoke("list_assistant_memories");
 export const deleteAssistantMemory = (id: number): Promise<void> => invoke("delete_assistant_memory", { id });
+
+export type KnowledgeStatus = {
+  dataDir: string | null;
+  available: boolean;
+  pages: number;
+};
+
+export const getKnowledgeStatus = (): Promise<KnowledgeStatus> => invoke("get_knowledge_status");
+export const chooseKnowledgeFolder = (): Promise<KnowledgeStatus | null> =>
+  invoke("choose_knowledge_folder");
+export const clearKnowledgeFolder = (): Promise<void> => invoke("clear_knowledge_folder");
 export const listAssistantReminders = (): Promise<AssistantReminder[]> => invoke("list_assistant_reminders");
 export const addAssistantReminder = (text: string, dueAt: string): Promise<AssistantReminder> =>
   invoke("add_assistant_reminder", { text, dueAt });

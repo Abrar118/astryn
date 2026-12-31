@@ -13,7 +13,8 @@ use super::{AppState, CmdError};
 use crate::assistant::router::{ModelState, RouterError};
 use crate::assistant::triage::RankedItem;
 use crate::assistant::{
-    approvals, channels, chat, engine, items, projects, schedule, sessions, store, tools, triage,
+    approvals, channels, chat, engine, items, knowledge, projects, schedule, sessions, store,
+    tools, triage,
 };
 use crate::google::calendar;
 
@@ -419,6 +420,62 @@ pub async fn list_assistant_memories(
     store::list_memories(&state.pool)
         .await
         .map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn get_knowledge_status(
+    state: State<'_, AppState>,
+) -> Result<knowledge::KnowledgeStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    knowledge::status(&state.pool)
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn choose_knowledge_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<knowledge::KnowledgeStatus>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    use tauri_plugin_dialog::DialogExt;
+    let handle = app.clone();
+    // blocking_pick_folder() must not run on the main thread.
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+            .await
+            .map_err(|_| CmdError::Internal)?;
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let folder = picked
+        .into_path()
+        .map_err(|_| CmdError::Assistant("That folder can't be read.".to_string()))?;
+    let now = calendar::format_instant(OffsetDateTime::now_utc());
+    knowledge::set_data_dir(&state.pool, folder, &now)
+        .await
+        .map_err(CmdError::Assistant)?;
+    knowledge::refresh_index(&state.pool, &now)
+        .await
+        .map_err(CmdError::Assistant)?;
+    crate::commands::doc_search::spawn_embedding(&handle);
+    knowledge::status(&state.pool)
+        .await
+        .map(Some)
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn clear_knowledge_folder(
+    state: State<'_, AppState>,
+) -> Result<knowledge::KnowledgeStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    knowledge::clear_data_dir(&state.pool)
+        .await
+        .map_err(CmdError::Assistant)?;
+    knowledge::status(&state.pool)
+        .await
+        .map_err(CmdError::Assistant)
 }
 
 #[tauri::command]

@@ -1,10 +1,12 @@
 //! Local assistant client and helpers.
 
 pub mod approvals;
+pub mod backup;
 pub mod channels;
 pub mod chat;
 pub mod engine;
 pub mod items;
+pub mod knowledge;
 pub mod projects;
 pub mod pull_request;
 pub mod router;
