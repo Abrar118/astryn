@@ -1,0 +1,43 @@
+import { useEffect } from "react";
+
+export function computeKeyboardInset(
+  layoutHeight: number,
+  visualHeight: number,
+  offsetTop: number,
+): number {
+  return Math.max(0, Math.round(layoutHeight - visualHeight - offsetTop));
+}
+
+export function attachKeyboardInset(
+  win: Window = window,
+  root: HTMLElement = win.document.documentElement,
+): () => void {
+  const vv = win.visualViewport;
+  if (!vv) {
+    root.style.removeProperty("--kb");
+    return () => {
+      root.style.removeProperty("--kb");
+    };
+  }
+
+  const update = () => {
+    const inset = computeKeyboardInset(win.innerHeight, vv.height, vv.offsetTop);
+    root.style.setProperty("--kb", `${inset}px`);
+  };
+
+  update();
+  vv.addEventListener("resize", update);
+  vv.addEventListener("scroll", update);
+  win.addEventListener("resize", update);
+
+  return () => {
+    vv.removeEventListener("resize", update);
+    vv.removeEventListener("scroll", update);
+    win.removeEventListener("resize", update);
+    root.style.removeProperty("--kb");
+  };
+}
+
+export function useKeyboardInset(): void {
+  useEffect(() => attachKeyboardInset(), []);
+}
