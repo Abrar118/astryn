@@ -351,7 +351,6 @@ pub const CORE_COMMANDS: &[&str] = &[
     "get_slack_status",
     "get_teams_status",
     "get_llm_config",
-    "get_llm_presets",
     "get_docs_status",
     "get_bitbucket_status",
     "get_clickup_status",
@@ -366,9 +365,6 @@ pub const CORE_COMMANDS: &[&str] = &[
     "get_jira_status",
     "get_keep_running",
     "set_keep_running",
-    "get_mcp_status",
-    "set_mcp_access",
-    "regenerate_mcp_token",
 ];
 
 /// The module that owns a registered Tauri command, if it is not core.
@@ -461,10 +457,6 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         "set_llm_config"
         | "clear_llm_config"
         | "test_llm_connection"
-        | "get_local_model_status"
-        | "download_local_model"
-        | "cancel_local_model_download"
-        | "remove_local_model"
         | "assistant_status"
         | "get_assistant_settings"
         | "set_assistant_settings"
@@ -649,7 +641,6 @@ mod tests {
             ("doc_links.rs", include_str!("../commands/doc_links.rs")),
             ("clickup.rs", include_str!("../commands/clickup.rs")),
             ("reports.rs", include_str!("../commands/reports.rs")),
-            ("local_llm.rs", include_str!("../commands/local_llm.rs")),
             ("assistant.rs", include_str!("../commands/assistant.rs")),
             ("phone.rs", include_str!("../commands/phone.rs")),
             ("local_tasks.rs", include_str!("../commands/local_tasks.rs")),

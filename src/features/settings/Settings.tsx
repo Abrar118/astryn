@@ -5,9 +5,6 @@ import { SettingsNav } from "./SettingsNav";
 import { DEFAULT_SECTION, SETTINGS_GROUPS, takeRequestedSection, type SettingsSection } from "./settingsSection";
 import { ModulesSection } from "./sections/ModulesSection";
 
-const AgentAccessSection = lazy(() =>
-  import("./sections/AgentAccessSection").then((m) => ({ default: m.AgentAccessSection })),
-);
 const AiSection = lazy(() =>
   import("./sections/AiSection").then((m) => ({ default: m.AiSection })),
 );
@@ -92,8 +89,6 @@ function SectionBody({ section }: { section: SettingsSection }) {
       return <DocsSection />;
     case "ai":
       return <AiSection />;
-    case "agents":
-      return <AgentAccessSection />;
     case "appearance":
       return <AppearanceSection />;
     case "calendar":

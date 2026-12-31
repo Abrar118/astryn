@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{mail, work, McpSettings};
+use super::{mail, work};
 use crate::commands::{self, AppState};
 use crate::generators::facts::ReportKind;
 use crate::local_tasks::db::{CreateTaskInput, Filters, TaskPatch};
@@ -22,27 +22,16 @@ const MAX_RESULT_CHARS: usize = 100_000;
 /// Longest calendar window one call may ask for.
 const MAX_CALENDAR_DAYS: i64 = 366;
 
-/// What the owner must have allowed, beyond agent access itself.
+/// What the owner must have allowed before the assistant runs a tool.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Gate {
     Read,
-    /// Changes Astryn data.
+    /// Changes Astryn data (needs approval in the assistant).
     Write,
     /// Returns what other people wrote in Google Chat.
     Chat,
     /// Returns the text of the owner's mail.
     Mail,
-}
-
-impl Gate {
-    fn open(self, allowed: McpSettings) -> bool {
-        match self {
-            Gate::Read => true,
-            Gate::Write => allowed.read_write,
-            Gate::Chat => allowed.chat,
-            Gate::Mail => allowed.mail,
-        }
-    }
 }
 
 pub struct Tool {
@@ -260,13 +249,6 @@ pub const TOOLS: &[Tool] = &[
         schema: report_args,
     },
     Tool {
-        name: "generate_report",
-        description: "Write the daily scrum or weekly review with the AI model the user set up in Astryn: the same report the Reports screen produces. Slower than get_report (a model runs, possibly on-device) and sends the fact sheet to that model's provider. If no model is set up or it fails, returns the fact sheet with the reason. Same arguments as get_report.",
-        gate: Gate::Read,
-        owners: REPORTS,
-        schema: report_args,
-    },
-    Tool {
         name: "list_jira_tickets",
         description: "Synced Jira tickets, each with the merge requests that name it and their pipeline status. By default only open tickets assigned to the user.",
         gate: Gate::Read,
@@ -371,14 +353,6 @@ pub const TOOLS: &[Tool] = &[
     },
 ];
 
-/// The tools offered right now: module enabled, and gated ones only when allowed.
-pub fn visible(state: &AppState, allowed: McpSettings) -> Vec<&'static Tool> {
-    TOOLS
-        .iter()
-        .filter(|t| t.gate.open(allowed) && t.owners.iter().any(|m| state.module_active(*m)))
-        .collect()
-}
-
 /// Look up a tool whose owning module is enabled, ignoring its gate.
 pub(crate) fn find(state: &AppState, name: &str) -> Option<&'static Tool> {
     TOOLS
@@ -430,7 +404,7 @@ pub(crate) fn check_args(name: &str, args: &Value) -> Result<(), String> {
         }
         "update_local_checklist_item" => parse::<ChecklistArgs>(cloned).map(|_| ()),
         "get_calendar" => parse::<RangeArgs>(cloned).map(|_| ()),
-        "get_report" | "generate_report" => parse::<ReportArgs>(cloned).map(|_| ()),
+        "get_report" => parse::<ReportArgs>(cloned).map(|_| ()),
         "get_mail_thread" => mail::check_thread_args(cloned),
         "sync" => parse::<SyncArgs>(cloned).map(|_| ()),
         _ => Ok(()),
@@ -506,22 +480,6 @@ pub(crate) async fn execute(app: &AppHandle, name: &str, args: Value) -> Result<
     Ok(text)
 }
 
-/// Run one tool and return the text for the agent. `Err` is shown to the agent
-/// as a tool error.
-pub async fn call(
-    app: &AppHandle,
-    name: &str,
-    args: Value,
-    allowed: McpSettings,
-) -> Result<String, String> {
-    let state = app.state::<AppState>();
-    visible(&state, allowed)
-        .into_iter()
-        .find(|t| t.name == name)
-        .ok_or_else(|| "Unknown tool, or it is not available right now.".to_string())?;
-    execute(app, name, args).await
-}
-
 async fn run(app: &AppHandle, state: &AppState, name: &str, args: Value) -> R {
     use commands::local_tasks as lt;
     match name {
@@ -561,7 +519,6 @@ async fn run(app: &AppHandle, state: &AppState, name: &str, args: Value) -> R {
                 .map_err(|e| e.to_string())?;
             Ok(Value::String(sheet))
         }
-        "generate_report" => generate_report(app, report_window(args)?).await,
         "list_jira_tickets" => work::list_tickets(app, state, args).await,
         "get_jira_ticket" => work::get_ticket(app, state, args).await,
         "list_merge_requests" => work::list_merge_requests(app, state, args).await,
@@ -582,29 +539,6 @@ fn report_window(args: Value) -> Result<crate::generators::facts::WindowArgs, St
         a.workdays.as_deref().unwrap_or(&[]),
         time::OffsetDateTime::now_utc(),
     ))
-}
-
-/// Generation ids from here up never collide with the UI's (`Date.now()`), so
-/// the Reports screen ignores the tokens streamed for an agent's report.
-static NEXT_AGENT_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 62);
-
-/// The same pass the Reports screen runs, through the same command. The model
-/// endpoint and its key stay in Rust; the agent gets only the text.
-async fn generate_report(app: &AppHandle, window: crate::generators::facts::WindowArgs) -> R {
-    let gen_id = NEXT_AGENT_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let r = commands::reports::generate_report(app.clone(), app.state(), window, gen_id)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(Value::String(match r.llm_text {
-        Some(text) => text,
-        None => format!(
-            "(No AI summary: {}.)\n\n{}",
-            r.llm_error
-                .as_deref()
-                .unwrap_or("no AI model is set up in Astryn"),
-            r.fact_sheet
-        ),
-    }))
 }
 
 fn valid_day(s: &str) -> Option<time::Date> {
@@ -770,7 +704,6 @@ async fn sync(app: &AppHandle, state: &AppState, sources: Option<Vec<String>>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::test_state;
 
     const EXPECTED: &[&str] = &[
         "list_local_tree",
@@ -784,7 +717,6 @@ mod tests {
         "add_local_comment",
         "get_calendar",
         "get_report",
-        "generate_report",
         "list_jira_tickets",
         "get_jira_ticket",
         "list_merge_requests",
@@ -804,108 +736,16 @@ mod tests {
     }
 
     #[test]
-    fn chat_needs_its_own_permission_and_changes_need_theirs() {
-        let offered = |allowed: McpSettings| {
-            TOOLS
-                .iter()
-                .filter(|t| t.gate.open(allowed))
-                .map(|t| t.name)
-                .collect::<Vec<_>>()
-        };
-        let read = offered(McpSettings::default());
-        assert!(read.contains(&"list_merge_requests"));
-        assert!(
-            !read.contains(&"list_chat_mentions")
-                && !read.contains(&"delete_local_task")
-                && !read.contains(&"list_mail")
-                && !read.contains(&"list_unanswered_mail")
-                && !read.contains(&"get_mail_thread")
-        );
-        let write = offered(McpSettings {
-            read_write: true,
-            ..Default::default()
-        });
-        assert!(
-            write.contains(&"delete_local_task")
-                && !write.contains(&"list_chat_mentions")
-                && !write.contains(&"list_mail")
-        );
-        let chat = offered(McpSettings {
-            chat: true,
-            ..Default::default()
-        });
-        assert!(
-            chat.contains(&"list_chat_mentions")
-                && !chat.contains(&"delete_local_task")
-                && !chat.contains(&"list_mail")
-        );
-        let mail_only = offered(McpSettings {
-            mail: true,
-            ..Default::default()
-        });
-        assert!(
-            mail_only.contains(&"list_mail")
-                && mail_only.contains(&"list_unanswered_mail")
-                && mail_only.contains(&"get_mail_thread")
-                && !mail_only.contains(&"list_chat_mentions")
-                && !mail_only.contains(&"delete_local_task")
-        );
-    }
-
-    #[tokio::test]
-    async fn visible_keeps_mail_closed_when_mail_is_false() {
-        let (_d, state) = test_state(&[
-            ModuleId::Linear,
-            ModuleId::LocalTasks,
-            ModuleId::Reports,
-            ModuleId::Jira,
-            ModuleId::Github,
-            ModuleId::Gitlab,
-            ModuleId::Bitbucket,
-            ModuleId::GoogleCalendar,
-            ModuleId::GoogleTasks,
-            ModuleId::GoogleChat,
-            ModuleId::Gmail,
-        ])
-        .await;
-        let without_mail: Vec<&str> = visible(
-            &state,
-            McpSettings {
-                enabled: true,
-                read_write: true,
-                chat: true,
-                mail: false,
-            },
-        )
-        .into_iter()
-        .map(|t| t.name)
-        .collect();
-        let expected_before: Vec<&str> = EXPECTED
-            .iter()
-            .copied()
-            .filter(|n| !matches!(*n, "list_mail" | "list_unanswered_mail" | "get_mail_thread"))
-            .collect();
-        assert_eq!(without_mail, expected_before);
-        assert!(!Gate::Mail.open(McpSettings {
-            enabled: true,
-            read_write: true,
-            chat: true,
-            mail: false,
-        }));
-
-        let with_mail: Vec<&str> = visible(
-            &state,
-            McpSettings {
-                enabled: true,
-                read_write: true,
-                chat: true,
-                mail: true,
-            },
-        )
-        .into_iter()
-        .map(|t| t.name)
-        .collect();
-        assert_eq!(with_mail, EXPECTED);
+    fn gates_classify_read_write_chat_and_mail_tools() {
+        let gate = |name: &str| TOOLS.iter().find(|t| t.name == name).unwrap().gate;
+        assert_eq!(gate("list_merge_requests"), Gate::Read);
+        assert_eq!(gate("get_report"), Gate::Read);
+        assert_eq!(gate("delete_local_task"), Gate::Write);
+        assert_eq!(gate("create_local_task"), Gate::Write);
+        assert_eq!(gate("list_chat_mentions"), Gate::Chat);
+        assert_eq!(gate("list_mail"), Gate::Mail);
+        assert_eq!(gate("list_unanswered_mail"), Gate::Mail);
+        assert_eq!(gate("get_mail_thread"), Gate::Mail);
     }
 
     #[test]

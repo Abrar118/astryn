@@ -1,0 +1,8 @@
+//! Tools the built-in assistant can call. Each tool runs the same command
+//! function the UI does, so module guards and generation guards apply
+//! unchanged; nothing here exposes credentials or provider connections.
+
+mod mail;
+pub(crate) mod tools;
+mod window;
+mod work;

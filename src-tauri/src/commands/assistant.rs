@@ -15,7 +15,6 @@ use crate::assistant::triage::RankedItem;
 use crate::assistant::{
     approvals, channels, chat, engine, items, projects, schedule, sessions, store, tools, triage,
 };
-use crate::generators::presets;
 use crate::google::calendar;
 
 pub(crate) const MAX_HISTORY_LIST: i64 = 100;
@@ -88,9 +87,7 @@ pub(crate) async fn assistant_status_logic(state: &AppState) -> Result<Assistant
         .await
         .map_err(CmdError::Assistant)?;
     let cfg = get_llm_config_logic(state.secret_store.clone(), &state.pool).await?;
-    let is_llamacpp = cfg
-        .as_ref()
-        .is_some_and(|c| c.provider == presets::LLAMACPP && !c.model.trim().is_empty());
+    let is_llamacpp = cfg.as_ref().is_some_and(|c| !c.model.trim().is_empty());
     let our_model = if is_llamacpp {
         cfg.as_ref().map(|c| c.model.clone())
     } else {
@@ -710,11 +707,9 @@ mod tests {
         set_llm_config_logic(
             state.secret_store.clone(),
             &state.pool,
-            "llamacpp".to_string(),
             url,
             "ours".to_string(),
             None,
-            false,
         )
         .await
         .unwrap();
@@ -761,11 +756,9 @@ mod tests {
         set_llm_config_logic(
             state2.secret_store.clone(),
             &state2.pool,
-            "llamacpp".to_string(),
             url2,
             "ours".to_string(),
             None,
-            false,
         )
         .await
         .unwrap();

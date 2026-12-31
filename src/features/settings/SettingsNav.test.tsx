@@ -31,7 +31,8 @@ describe("SettingsNav module gating", () => {
     expect(screen.getByText("GitHub")).toBeTruthy();
     expect(screen.getByText("Appearance")).toBeTruthy();
     expect(screen.queryByText("Slack")).toBeNull();
-    expect(screen.queryByText("AI")).toBeNull();
+    expect(screen.queryByText("Assistant")).toBeNull();
+    expect(screen.queryByText("Agent access")).toBeNull();
     expect(screen.queryByText("Linear")).toBeNull();
   });
 

@@ -12,7 +12,6 @@ use super::router::{LoadTiming, ModelState, Router};
 use crate::commands::reports::get_llm_config_logic;
 use crate::commands::{AppState, LLM_API_KEY_ACCOUNT};
 use crate::db;
-use crate::generators::presets;
 use crate::modules::ModuleId;
 
 const ENABLED_KEY: &str = "assistant_enabled";
@@ -173,9 +172,6 @@ async fn router_from_config(state: &AppState) -> Result<(Router, String), String
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Configure llama.cpp in Settings first.".to_string())?;
-    if cfg.provider != presets::LLAMACPP {
-        return Err("The assistant only uses llama.cpp on this computer.".to_string());
-    }
     if cfg.model.trim().is_empty() {
         return Err("Choose a model in Settings first.".to_string());
     }
@@ -352,7 +348,9 @@ pub async fn shut_down(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::reports::set_llm_config_logic;
+    use crate::commands::reports::{
+        set_llm_config_logic, LLM_BASE_URL_KEY, LLM_MODEL_KEY, LLM_PROVIDER_KEY,
+    };
     use crate::commands::test_state;
     use serde_json::{json, Value};
     use std::collections::VecDeque;
@@ -454,17 +452,31 @@ mod tests {
     }
 
     async fn configure_provider(state: &AppState, provider: &str, url: &str) {
-        set_llm_config_logic(
-            state.secret_store.clone(),
-            &state.pool,
-            provider.to_string(),
-            url.to_string(),
-            "ours".to_string(),
-            Some("secret-key".to_string()),
-            false,
-        )
-        .await
-        .unwrap();
+        if provider == "llamacpp" {
+            set_llm_config_logic(
+                state.secret_store.clone(),
+                &state.pool,
+                url.to_string(),
+                "ours".to_string(),
+                Some("secret-key".to_string()),
+            )
+            .await
+            .unwrap();
+        } else {
+            db::save_setting(&state.pool, LLM_PROVIDER_KEY, provider)
+                .await
+                .unwrap();
+            db::save_setting(&state.pool, LLM_BASE_URL_KEY, url)
+                .await
+                .unwrap();
+            db::save_setting(&state.pool, LLM_MODEL_KEY, "ours")
+                .await
+                .unwrap();
+            state
+                .secret_store
+                .set(LLM_API_KEY_ACCOUNT, "secret-key")
+                .unwrap();
+        }
     }
 
     #[tokio::test]

@@ -105,7 +105,7 @@ describe("AssistantPanel", () => {
     [
       "not llama.cpp",
       { ...baseStatus, configured: false, enabled: false, router: "off" },
-      "Choose llama.cpp on this computer above to use the assistant",
+      "Set up the model on this computer to use the assistant",
       undefined,
     ],
     [

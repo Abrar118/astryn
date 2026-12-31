@@ -19,7 +19,7 @@ document.addEventListener("pointerdown", () => delete document.documentElement.d
 
 const queryClient = new QueryClient();
 
-// An agent changed data through the MCP server: refetch whatever is on screen.
+// The assistant changed data: refetch whatever is on screen.
 // Caught: outside a real Tauri webview (plain `vite`) listen() rejects.
 void listen("agent-data-changed", () => void queryClient.invalidateQueries()).catch(() => {});
 

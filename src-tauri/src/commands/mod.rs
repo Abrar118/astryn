@@ -35,9 +35,7 @@ pub mod google_chat;
 pub mod google_drive;
 pub mod google_tasks;
 pub mod jira;
-pub mod local_llm;
 pub mod local_tasks;
-pub mod mcp;
 pub mod modules;
 pub mod phone;
 pub mod reports;
@@ -130,8 +128,6 @@ pub enum CmdError {
     ImageUnavailable,
     #[error("Preview unavailable.")]
     PreviewUnavailable,
-    #[error("Could not open the agent access port; another program may be using it.")]
-    AgentPortInUse,
     #[error("No GitHub token is configured.")]
     GitHubNotConfigured,
     #[error("That documentation source no longer exists.")]

@@ -16,12 +16,12 @@ use time::{Date, Duration, OffsetDateTime, UtcOffset};
 
 use super::store::{self, ApprovalRow};
 use super::{engine, pull_request, sessions, tools};
+use crate::agent_tools;
+use crate::agent_tools::tools::Gate;
 use crate::commands::AppState;
 use crate::db::{gitlab as gitlab_db, google as google_db, jira as jdb};
 use crate::google::{calendar, scopes, GoogleError};
 use crate::jira::{self, adf, JiraError, JiraRequest};
-use crate::mcp;
-use crate::mcp::tools::Gate;
 use crate::modules::ModuleId;
 
 pub const APPROVALS_CHANGED_EVENT: &str = "assistant-approvals-changed";
@@ -733,14 +733,14 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
         tools::validate_reschedule(args, now)?;
         return Ok(());
     }
-    let tool = mcp::tools::TOOLS
+    let tool = agent_tools::tools::TOOLS
         .iter()
         .find(|t| t.name == kind)
         .ok_or_else(|| "Unknown tool.".to_string())?;
     if tool.gate != Gate::Write {
         return Err("That tool does not require approval.".to_string());
     }
-    mcp::tools::check_args(kind, args)
+    agent_tools::tools::check_args(kind, args)
 }
 
 async fn find_pending(
@@ -1269,7 +1269,7 @@ pub async fn approve(
             "reschedule_task" => true,
             "create_calendar_event" => cal_enabled,
             "add_jira_comment" | "move_jira_issue" => jira_ready,
-            _ => mcp::tools::find(&state, kind).is_some(),
+            _ => agent_tools::tools::find(&state, kind).is_some(),
         },
         |kind, value| async move {
             if kind == "propose_memory" {
@@ -1448,7 +1448,7 @@ pub async fn approve(
                 let _ = app_for_emit.emit("agent-data-changed", ());
                 Ok(msg)
             } else {
-                mcp::tools::execute(&app_for_run, &kind, value).await
+                agent_tools::tools::execute(&app_for_run, &kind, value).await
             }
         },
     )
@@ -1527,7 +1527,7 @@ mod tests {
 
     #[test]
     fn every_write_tool_in_allowlist_has_a_summary() {
-        for tool in mcp::tools::TOOLS {
+        for tool in agent_tools::tools::TOOLS {
             if tool.gate != Gate::Write {
                 continue;
             }

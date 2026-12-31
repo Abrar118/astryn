@@ -52,19 +52,19 @@ On first run, a picker lets you choose which modules and screens to turn on.
 - **Desktop notifications** for new review requests, changes requested, failed pipelines, Chat mentions and direct messages, newly assigned Jira or Linear tickets, meetings starting within ten minutes, and WhatsApp unread counts. Nothing is sent while the app is not running.
 - **Tray icon** — closing the window keeps Astryn syncing and notifying; open or quit it from the tray. Settings → Appearance changes this (off by default on Linux, where not every desktop has a tray).
 - **Jira tickets linked to code** — a ticket key in a branch name or title links the merge request, its pipeline and the ticket, both ways.
-- **Agent access** — a coding agent such as Claude Code can also read Jira tickets, merge requests and pipelines, and, behind its own switch, Google Chat mentions.
-- **Coding sessions and pull requests** — after your explicit approval, the local assistant can start an interactive Claude Code or Antigravity session in an allowlisted project folder, or push a non-protected branch by its exact HEAD commit and open a GitHub pull request or GitLab merge request. The MCP server never exposes these tools.
+- **Agent access (MCP)** — Removed on 2026-12-31 at the owner's request.
+- **Coding sessions and pull requests** — after your explicit approval, the local assistant can start an interactive Claude Code or Antigravity session in an allowlisted project folder, or push a non-protected branch by its exact HEAD commit and open a GitHub pull request or GitLab merge request.
 
 ### Phone companion
 
-Reach your local assistant's brief, chat, approvals, and reminders from your iPhone over your private Tailscale network (requires the AI module and the assistant to be turned on). Your PC must be on and awake with Astryn running.
+Reach your local assistant's brief, chat, approvals, and reminders from your iPhone over your private Tailscale network (requires the Assistant module and the assistant to be turned on). Your PC must be on and awake with Astryn running.
 
 **On your PC:**
 
 1. Install [Tailscale](https://tailscale.com/download) and sign in.
 2. In the Tailscale admin console under **DNS**, turn on **MagicDNS** and **HTTPS certificates**.
 3. Copy your PC's Tailscale name (for example `my-pc.tail1234.ts.net`).
-4. In Astryn, open **Settings → AI**, turn on the assistant, enter your PC's Tailscale name under **Phone**, click **Save**, and turn on **Allow my phone**.
+4. In Astryn, open **Settings → Assistant**, turn on the assistant, enter your PC's Tailscale name under **Phone**, click **Save**, and turn on **Allow my phone**.
 5. Run `tailscale serve --bg 47822` in a terminal on your PC. **Never use `tailscale funnel`** — your assistant must stay on your private tailnet, and Astryn rejects Funnel requests.
 
 **On your iPhone:**
@@ -72,7 +72,7 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 1. Install Tailscale from the App Store and sign in with the **same Tailscale account**.
 2. Keep Tailscale connected and open `https://<your-pc-name>` in Safari.
 3. In Safari, tap **Share → Add to Home Screen**, then open Astryn from the Home Screen. It has its own sign-in, and notifications only work there.
-4. On your PC, click **Pair a phone** in **Settings → AI → Phone**, then enter the 8-digit code on your iPhone (the code expires after 5 minutes).
+4. On your PC, click **Pair a phone** in **Settings → Assistant → Phone**, then enter the 8-digit code on your iPhone (the code expires after 5 minutes).
 
 ### WhatsApp
 
@@ -161,8 +161,8 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 
 - **Daily scrum and weekly review generators** over a `Asia/Dhaka` window that respects your configured workdays.
 - **Deterministic fact sheet first** — the Markdown summary of what actually moved is always produced from your cached data, with no model involved.
-- **Optional LLM prose pass** on top, streamed token by token. Any **OpenAI-compatible endpoint** works (hosted or local) — configure a base URL, model, and optional API key; a Test button lists the models the endpoint reports. Reasoning-model `<think>` spans are stripped from the output.
-- With no endpoint configured the fact sheet still generates; a failed model pass surfaces a sanitized reason and never loses the deterministic half.
+- **Optional assistant write-up pass** on top, streamed token by token from your local `llama.cpp` server configured in **Settings → Assistant**. Reasoning-model `<think>` spans are stripped from the output. The AI provider choice with the built-in report model was removed on 2026-12-31 at the owner's request.
+- When the assistant is off or unconfigured the fact sheet still generates; a failed model pass surfaces a sanitized reason and never loses the deterministic half.
 
 ### Inbox
 
@@ -220,7 +220,7 @@ Each integration is optional, and only needs its credentials if you turn it on. 
 - **Slack:** credentials auto-detected from a local Slack install where possible, or pasted manually
 - **Microsoft Teams:** your own Microsoft app registration's client ID, and optionally a tenant
 - **ClickUp:** an API token
-- **AI:** any OpenAI-compatible LLM endpoint, hosted or local, for the report prose pass
+- **Assistant:** a local `llama.cpp` server on this computer, for the assistant and optional report write-ups
 
 ## Development
 

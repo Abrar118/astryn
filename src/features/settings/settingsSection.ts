@@ -3,7 +3,6 @@ import { BitbucketIcon, ClickUpIcon, GitHubIcon, GitLabIcon, GoogleIcon, JiraIco
 import {
   Blocks,
   BookText,
-  Bot,
   BrainCircuit,
   Calendar,
   ListTodo,
@@ -27,7 +26,6 @@ export type SettingsSection =
   | "documentation"
   | "local-tasks"
   | "ai"
-  | "agents"
   | "appearance"
   | "calendar";
 
@@ -67,8 +65,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     items: [
       { id: "local-tasks", label: "Local tasks", icon: ListTodo, module: "local-tasks", tint: "tint-green" },
       { id: "documentation", label: "Documentation", icon: BookText, module: "docs", tint: "tint-amber" },
-      { id: "ai", label: "AI", icon: BrainCircuit, module: "llm", tint: "tint-violet" },
-      { id: "agents", label: "Agent access", icon: Bot, module: "core", tint: "tint-blue" },
+      { id: "ai", label: "Assistant", icon: BrainCircuit, module: "llm", tint: "tint-violet" },
     ],
   },
   {
@@ -84,6 +81,13 @@ export const DEFAULT_SECTION: SettingsSection = SETTINGS_GROUPS[0].items[0].id;
 
 const RELOAD_SECTION_KEY = "astryn.settings.section";
 const VALID_SECTIONS = new Set<string>(SETTINGS_GROUPS.flatMap((g) => g.items.map((i) => i.id)));
+const RETIRED_SECTIONS: Record<string, SettingsSection> = { agents: "ai" };
+
+function resolveSection(raw: string | null): SettingsSection | null {
+  if (!raw) return null;
+  if (raw in RETIRED_SECTIONS) return RETIRED_SECTIONS[raw];
+  return VALID_SECTIONS.has(raw) ? (raw as SettingsSection) : null;
+}
 
 // Deep-link seam. `setActiveView("settings")` carries no parameters, so a screen
 // that wants to send the user to a *specific* section (Docs' "add a repository"
@@ -92,14 +96,16 @@ const VALID_SECTIONS = new Set<string>(SETTINGS_GROUPS.flatMap((g) => g.items.ma
 let requested: SettingsSection | null = null;
 
 export function requestSettingsSection(section: SettingsSection): void {
-  requested = section;
+  requested = resolveSection(section);
 }
 
 /** Persist a one-shot Settings section across a full webview reload. */
 export function requestSettingsSectionAcrossReload(section: SettingsSection): void {
-  requested = section;
+  const resolved = resolveSection(section);
+  requested = resolved;
   try {
-    sessionStorage.setItem(RELOAD_SECTION_KEY, section);
+    if (resolved) sessionStorage.setItem(RELOAD_SECTION_KEY, resolved);
+    else sessionStorage.removeItem(RELOAD_SECTION_KEY);
   } catch {
     // Storage unavailable — reload still lands on DEFAULT_SECTION ("modules").
   }
@@ -109,7 +115,7 @@ export function requestSettingsSectionAcrossReload(section: SettingsSection): vo
 export function hasPendingSettingsReload(): boolean {
   try {
     const raw = sessionStorage.getItem(RELOAD_SECTION_KEY);
-    return raw !== null && VALID_SECTIONS.has(raw);
+    return resolveSection(raw) !== null;
   } catch {
     return false;
   }
@@ -123,7 +129,7 @@ export function takeRequestedSection(): SettingsSection | null {
   try {
     const raw = sessionStorage.getItem(RELOAD_SECTION_KEY);
     sessionStorage.removeItem(RELOAD_SECTION_KEY);
-    if (raw && VALID_SECTIONS.has(raw)) persisted = raw as SettingsSection;
+    persisted = resolveSection(raw);
   } catch {
     // Storage unavailable.
   }

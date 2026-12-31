@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { gooeyToast } from "goey-toast";
 import { ChevronRight, Copy, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
 import { cn } from "@/lib/utils";
-import { errorText, getLlmConfig, type ReportKind } from "@/lib/commands";
+import { useAssistantStatus } from "@/lib/assistantQueries";
+import { errorText, type ReportKind } from "@/lib/commands";
+import { useModules } from "@/lib/modules";
 import { dailyWindow, weeklyWindow } from "@/lib/reportWindow";
 import { cancel, generate, setDraft, useReportSlot } from "@/lib/reportsStore";
 import { useWorkdays } from "@/lib/workweek";
@@ -39,7 +40,9 @@ async function copyText(text: string) {
 export function ReportsPage() {
   const { setActiveView } = useWorkspace();
   const workdays = useWorkdays();
-  const { data: llmCfg } = useQuery({ queryKey: ["llm-config"], queryFn: getLlmConfig });
+  const llmOn = useModules().isActive("llm");
+  const { data: assistant, isLoading: assistantLoading } = useAssistantStatus();
+  const assistantReady = llmOn && Boolean(assistant?.enabled && assistant?.configured);
 
   // Which kind is shown; the generated text itself lives in reportsStore (keyed
   // by kind) so it survives this component unmounting when you switch tabs.
@@ -63,7 +66,7 @@ export function ReportsPage() {
     try {
       const res = await generate(kind, window);
       if (res?.llmError) {
-        gooeyToast.error("AI pass failed — showing plain facts", { description: res.llmError });
+        gooeyToast.error("Assistant pass failed — showing plain facts", { description: res.llmError });
       }
     } catch (err) {
       gooeyToast.error("Could not generate the report", { description: errorText(err) });
@@ -77,10 +80,10 @@ export function ReportsPage() {
       : streaming
         ? { tone: "info", label: slot.draft ? "Streaming…" : "Assembling facts…" }
         : slot.result?.llmError
-          ? { tone: "warning", label: "Facts (AI pass failed)" }
+          ? { tone: "warning", label: "Facts (assistant pass failed)" }
           : slot.result?.llmText
             ? { tone: "success", label: `Draft · ${slot.result.model}` }
-            : { tone: "neutral", label: "Facts (no AI pass)" };
+            : { tone: "neutral", label: "Plain facts" };
 
   const outline = (sections ?? []).filter((s) => s.selected).map((s) => s.label.toLowerCase());
 
@@ -143,16 +146,16 @@ export function ReportsPage() {
             <dd className="text-foreground">{win.sinceLabel} · Asia/Dhaka</dd>
           </div>
           <div className="flex items-center gap-1.5">
-            <dt className="text-muted-foreground">ai endpoint</dt>
+            <dt className="text-muted-foreground">written by</dt>
             <dd className="flex items-center gap-1.5 text-foreground">
-              <IndicatorLamp tone={llmCfg ? "success" : "off"} />
-              {llmCfg === undefined ? (
+              <IndicatorLamp tone={assistantReady ? "success" : "off"} />
+              {llmOn && assistantLoading ? (
                 "checking…"
-              ) : llmCfg ? (
-                llmCfg.model
+              ) : assistantReady ? (
+                assistant?.ourModel ?? "assistant"
               ) : (
                 <span>
-                  none —{" "}
+                  plain facts —{" "}
                   <button
                     type="button"
                     onClick={() => {
@@ -161,9 +164,8 @@ export function ReportsPage() {
                     }}
                     className="dash-control rounded-sm underline decoration-muted-foreground underline-offset-4 hover:decoration-foreground"
                   >
-                    configure one
-                  </button>{" "}
-                  for prose, or generate plain facts
+                    turn on the assistant
+                  </button>
                 </span>
               )}
             </dd>
@@ -173,7 +175,7 @@ export function ReportsPage() {
         {slot.result?.llmError && (
           <p className="flex items-start gap-2 rounded-xl bg-card px-4 py-3 text-[12px] text-foreground">
             <IndicatorLamp tone="warning" className="mt-1" />
-            <span>AI pass failed — this is the deterministic fact sheet. {slot.result.llmError}</span>
+            <span>Assistant pass failed — this is the deterministic fact sheet. {slot.result.llmError}</span>
           </p>
         )}
 

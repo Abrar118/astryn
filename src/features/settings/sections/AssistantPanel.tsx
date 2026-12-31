@@ -32,7 +32,7 @@ function assistantReadout(status: AssistantStatus): { lamp: Lamp; text: string; 
   if (!status.configured) {
     return {
       lamp: "off",
-      text: "Choose llama.cpp on this computer above to use the assistant",
+      text: "Set up the model on this computer to use the assistant",
     };
   }
   if (!status.enabled) {
@@ -279,7 +279,7 @@ export function AssistantPanel() {
           <Switch
             label="Turn on the assistant"
             checked={status.enabled}
-            // Turning it off always works, also after switching to another provider.
+            // Turning it off always works, also when the model isn't configured.
             disabled={busy || (!status.configured && !status.enabled)}
             onChange={(on) => void toggleEnabled(on)}
           />

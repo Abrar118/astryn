@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { gooeyToast } from "goey-toast";
-import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,225 +9,225 @@ import {
   clearLlmConfig,
   errorText,
   getLlmConfig,
-  getLlmPresets,
-  getLocalModelStatus,
   setLlmConfig,
   testLlmConnection,
 } from "@/lib/commands";
 import { ASSISTANT_KEYS } from "@/lib/assistantQueries";
 import { SectionHeader } from "../SectionHeader";
 import { AssistantPanel } from "./AssistantPanel";
-import { LocalModelPanel } from "./LocalModelPanel";
 import { PhonePanel } from "./PhonePanel";
 import { ProjectsPanel } from "./ProjectsPanel";
 
-const DEFAULT_PROVIDER = "ollama";
+const DEFAULT_BASE_URL = "http://127.0.0.1:8080";
+const DEFAULT_MODEL = "qwen4-35b-a3b";
 
 export function AiSection() {
   const qc = useQueryClient();
-  // AI provider (report generators). Provider/URL/model prefill from the saved
-  // config (null local state = "not edited yet"); picking a preset fills its URL
-  // and default model. The API key is paste-once like the other secrets —
-  // cleared from state immediately and never echoed back.
+  // Local llama.cpp model connection (used by both the assistant and report write-ups).
+  // The optional key is paste-once like other secrets — cleared from state immediately
+  // and never echoed back.
   const { data: llmCfg } = useQuery({ queryKey: ["llm-config"], queryFn: getLlmConfig });
-  const { data: presets } = useQuery({
-    queryKey: ["llm-presets"],
-    queryFn: getLlmPresets,
-    staleTime: Infinity,
-  });
-  const { data: localModel } = useQuery({ queryKey: ["local-model"], queryFn: getLocalModelStatus });
-  const [providerSel, setProviderSel] = useState<string | null>(null);
-  const [llmUrl, setLlmUrl] = useState<string | null>(null);
-  const [llmModel, setLlmModel] = useState<string | null>(null);
-  const [llmKeyInput, setLlmKeyInput] = useState("");
-  const [llmSaving, setLlmSaving] = useState(false);
+  const [urlInput, setUrlInput] = useState<string | null>(null);
+  const [modelInput, setModelInput] = useState<string | null>(null);
+  const [keyInput, setKeyInput] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+
   const invalidateLlm = () => {
     void qc.invalidateQueries({ queryKey: ["llm-config"] });
     void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
   };
 
-  const provider = providerSel ?? llmCfg?.provider ?? DEFAULT_PROVIDER;
-  const preset = presets?.find((p) => p.id === provider);
-  const onDevice = preset?.onDevice ?? false;
-  const sameAsSaved = llmCfg?.provider === provider;
-
-  const pickProvider = (id: string) => {
-    setProviderSel(id);
-    setLlmKeyInput("");
-    const next = presets?.find((p) => p.id === id);
-    if (llmCfg?.provider === id) {
-      // Back to what is saved.
-      setLlmUrl(null);
-      setLlmModel(null);
-    } else {
-      setLlmUrl(next?.baseUrl ?? "");
-      setLlmModel(next?.defaultModel ?? "");
-    }
+  const resetForm = () => {
+    setUrlInput(null);
+    setModelInput(null);
+    setKeyInput("");
   };
 
-  const llmTestMut = useMutation({
+  const testMut = useMutation({
     mutationFn: () => testLlmConnection(),
     onSuccess: (models) =>
       gooeyToast.success(
         models.length === 0
-          ? "Endpoint OK"
-          : `Endpoint OK — ${models.length} model${models.length === 1 ? "" : "s"} available`,
+          ? "Connection OK"
+          : `Connection OK — ${models.length} model${models.length === 1 ? "" : "s"} available`,
       ),
-    onError: (err) => gooeyToast.error("Endpoint test failed", { description: errorText(err) }),
+    onError: (err) => gooeyToast.error("Connection test failed", { description: errorText(err) }),
   });
-  const llmClearMut = useMutation({
+
+  const clearMut = useMutation({
     mutationFn: () => clearLlmConfig(),
     onSuccess: () => {
-      setProviderSel(null);
-      setLlmUrl(null);
-      setLlmModel(null);
-      gooeyToast.success("AI provider cleared");
+      resetForm();
+      setEditing(false);
+      gooeyToast.success("Model settings cleared");
       invalidateLlm();
     },
-    onError: (err) => gooeyToast.error("Could not clear the provider", { description: errorText(err) }),
+    onError: (err) => gooeyToast.error("Could not clear model settings", { description: errorText(err) }),
   });
-  const llmBusy = llmSaving || llmTestMut.isPending || llmClearMut.isPending;
+
+  const busy = saving || testMut.isPending || clearMut.isPending;
+  const unconfigured = llmCfg === null;
+  const showForm = unconfigured || (Boolean(llmCfg) && editing);
+  const baseUrlValue = urlInput ?? llmCfg?.baseUrl ?? DEFAULT_BASE_URL;
+  const modelValue = modelInput ?? llmCfg?.model ?? DEFAULT_MODEL;
+
+  const toggleEditing = () => {
+    resetForm();
+    setEditing((prev) => !prev);
+  };
 
   // Direct async (not a TanStack mutation) so the key never enters the mutation cache.
-  const handleLlmSave = async (e: FormEvent) => {
+  const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    if (llmBusy) return;
-    const baseUrl = onDevice ? "" : (llmUrl ?? (sameAsSaved ? llmCfg?.baseUrl : "") ?? "").trim();
-    const model = onDevice ? "" : (llmModel ?? (sameAsSaved ? llmCfg?.model : "") ?? "").trim();
-    if (!onDevice && (!baseUrl || !model)) return;
-    const key = onDevice ? null : llmKeyInput.trim() || null;
-    setLlmKeyInput(""); // clear the secret from component state immediately
-    setLlmSaving(true);
+    if (busy) return;
+    const baseUrl = baseUrlValue.trim();
+    const model = modelValue.trim();
+    if (!baseUrl || !model) return;
+    const key = keyInput.trim() || null;
+    setKeyInput(""); // clear the secret from component state immediately
+    setSaving(true);
     try {
-      await setLlmConfig(provider, baseUrl, model, key);
-      gooeyToast.success("AI provider saved");
+      await setLlmConfig(baseUrl, model, key);
+      resetForm();
+      setEditing(false);
+      gooeyToast.success("Model settings saved");
       invalidateLlm();
     } catch (err) {
-      gooeyToast.error("Could not save the provider", { description: errorText(err) });
+      gooeyToast.error("Could not save model settings", { description: errorText(err) });
     } finally {
-      setLlmSaving(false);
+      setSaving(false);
     }
   };
 
-  return (
-    <>
-      <SectionHeader
-        title="AI"
-        description="The model that writes up your generated reports: a hosted API, Ollama, or a model on this computer."
-      />
-      <SettingsPanel label="AI connection">
+  const connectionPanel = (
+    <section aria-labelledby="model-panel-title" className="flex flex-col gap-2">
+      <h2 id="model-panel-title" className="text-[13px] font-semibold tracking-tight text-foreground">
+        Model on this computer
+      </h2>
+      <SettingsPanel>
         <ConnectionReadout
           lamp={llmCfg ? "neutral" : "off"}
           text={
             llmCfg === undefined
               ? "Checking…"
               : llmCfg === null
-                ? "No AI provider — reports show plain facts"
+                ? "No model configured — reports show plain facts"
                 : llmCfg.model
           }
-          detail={
-            llmCfg
-              ? llmCfg.provider === "local"
-                ? "On this computer"
-                : `${llmCfg.baseUrl}${llmCfg.hasApiKey ? " · key saved" : ""}`
-              : undefined
+          detail={llmCfg ? `${llmCfg.baseUrl}${llmCfg.hasApiKey ? " · key saved" : ""}` : undefined}
+          actions={
+            llmCfg ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-expanded={editing}
+                  aria-controls={editing ? "llm-config-form" : undefined}
+                  disabled={busy}
+                  onClick={toggleEditing}
+                >
+                  Change
+                </Button>
+                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => testMut.mutate()}>
+                  Test connection
+                </Button>
+                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => clearMut.mutate()}>
+                  Clear
+                </Button>
+              </>
+            ) : undefined
           }
-          actions={llmCfg ? (
-            <>
-              <Button type="button" variant="outline" size="sm" disabled={llmBusy} onClick={() => llmTestMut.mutate()}>
-                Test connection
-              </Button>
-              <Button type="button" variant="ghost" size="sm" disabled={llmBusy} onClick={() => llmClearMut.mutate()}>
-                Clear
-              </Button>
-            </>
-          ) : undefined}
         />
-        <form className="dash-zone grid gap-x-3 gap-y-3 px-4 py-4 sm:grid-cols-2" onSubmit={handleLlmSave}>
-          <div className="flex flex-col gap-2 sm:col-span-2">
-            <Label htmlFor="llm-provider">Provider</Label>
-            <div className="relative">
-              <select
-                id="llm-provider"
-                value={provider}
-                onChange={(e) => pickProvider(e.currentTarget.value)}
-                disabled={llmBusy || !presets}
-                className="h-[34px] w-full appearance-none cursor-pointer rounded-lg border-0 bg-muted pl-2.5 pr-8 text-[13px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-              >
-                {(presets ?? []).map((p) => (
-                  <option key={p.id} value={p.id} className="bg-popover text-foreground">
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                aria-hidden
-                className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+        {showForm && (
+          <form
+            id="llm-config-form"
+            className="dash-zone grid gap-x-3 gap-y-3 px-4 py-4 sm:grid-cols-2"
+            onSubmit={handleSave}
+          >
+            <div className="flex flex-col gap-2 sm:col-span-2">
+              <Label htmlFor="llm-url">Address</Label>
+              <Input
+                id="llm-url"
+                type="text"
+                autoComplete="off"
+                placeholder={DEFAULT_BASE_URL}
+                value={baseUrlValue}
+                onChange={(e) => setUrlInput(e.currentTarget.value)}
+                disabled={busy}
               />
             </div>
-          </div>
-          {onDevice ? (
-            <LocalModelPanel />
-          ) : (
-            <>
-              <div className="flex flex-col gap-2 sm:col-span-2">
-                <Label htmlFor="llm-url">AI endpoint (OpenAI-compatible)</Label>
-                <Input
-                  id="llm-url"
-                  type="text"
-                  autoComplete="off"
-                  placeholder="http://localhost:11434"
-                  value={llmUrl ?? (sameAsSaved ? llmCfg?.baseUrl : "") ?? ""}
-                  onChange={(e) => setLlmUrl(e.currentTarget.value)}
-                  disabled={llmBusy}
-                />
-              </div>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="llm-model">Model</Label>
-                <Input
-                  id="llm-model"
-                  type="text"
-                  autoComplete="off"
-                  placeholder="model name"
-                  value={llmModel ?? (sameAsSaved ? llmCfg?.model : "") ?? ""}
-                  onChange={(e) => setLlmModel(e.currentTarget.value)}
-                  disabled={llmBusy}
-                />
-              </div>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="llm-key">{preset?.needsKey ? "API key" : "API key (optional)"}</Label>
-                <Input
-                  id="llm-key"
-                  type="password"
-                  autoComplete="off"
-                  placeholder={
-                    sameAsSaved && llmCfg?.hasApiKey
-                      ? "Saved — leave blank to keep it"
-                      : preset?.needsKey
-                        ? "Paste your key"
-                        : "Not needed for Ollama"
-                  }
-                  value={llmKeyInput}
-                  onChange={(e) => setLlmKeyInput(e.currentTarget.value)}
-                  disabled={llmBusy}
-                />
-              </div>
-              <p className="text-[12px] text-muted-foreground sm:col-span-2">
-                The key is stored in the system keychain and never shown again. Switching provider
-                drops the old key so it is never sent to a different service.
-              </p>
-            </>
-          )}
-          <div className="sm:col-span-2">
-            <Button type="submit" disabled={llmBusy || (onDevice && !localModel?.present)}>
-              {onDevice ? "Use on-device model" : "Save provider"}
-            </Button>
-          </div>
-        </form>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="llm-model">Model</Label>
+              <Input
+                id="llm-model"
+                type="text"
+                autoComplete="off"
+                placeholder={DEFAULT_MODEL}
+                value={modelValue}
+                onChange={(e) => setModelInput(e.currentTarget.value)}
+                disabled={busy}
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="llm-key">Key (optional)</Label>
+              <Input
+                id="llm-key"
+                type="password"
+                autoComplete="off"
+                placeholder={
+                  !llmCfg?.hasApiKey
+                    ? "Optional"
+                    : baseUrlValue.trim() === llmCfg.baseUrl
+                      ? "Leave empty to keep the saved key"
+                      : "Enter the key for the new address"
+                }
+                value={keyInput}
+                onChange={(e) => setKeyInput(e.currentTarget.value)}
+                disabled={busy}
+              />
+            </div>
+            <p className="text-[12px] text-muted-foreground sm:col-span-2">
+              Stored in the system keychain and never shown again.
+            </p>
+            <div className="flex items-center gap-2 sm:col-span-2">
+              <Button type="submit" disabled={busy || !baseUrlValue.trim() || !modelValue.trim()}>
+                Save
+              </Button>
+              {llmCfg && (
+                <Button type="button" variant="ghost" disabled={busy} onClick={toggleEditing}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </form>
+        )}
       </SettingsPanel>
-      <AssistantPanel />
-      <PhonePanel />
-      <ProjectsPanel />
+    </section>
+  );
+
+  return (
+    <>
+      <SectionHeader
+        title="Assistant"
+        description="Your assistant runs on this computer with llama.cpp. It also writes up your reports."
+      />
+      {unconfigured ? (
+        <>
+          {connectionPanel}
+          <AssistantPanel />
+          <PhonePanel />
+          <ProjectsPanel />
+        </>
+      ) : (
+        <>
+          <AssistantPanel />
+          <PhonePanel />
+          <ProjectsPanel />
+          {connectionPanel}
+        </>
+      )}
     </>
   );
 }

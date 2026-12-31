@@ -554,11 +554,9 @@ mod tests {
         set_llm_config_logic(
             state.secret_store.clone(),
             &state.pool,
-            "llamacpp".to_string(),
             url.to_string(),
             "ours".to_string(),
             None,
-            false,
         )
         .await
         .unwrap();
