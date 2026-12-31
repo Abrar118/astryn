@@ -1,16 +1,31 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
 import interactionPlugin from "@fullcalendar/interaction";
-import type { DatesSetArg, EventClickArg, EventContentArg, EventDropArg, EventMountArg } from "@fullcalendar/core";
+import type {
+  DatesSetArg,
+  DayHeaderContentArg,
+  EventClickArg,
+  EventContentArg,
+  EventDropArg,
+  EventMountArg,
+} from "@fullcalendar/core";
 import type { DropArg } from "@fullcalendar/interaction";
 import { useCalendarTasks, useTasks, useUnscheduledTasks, useUpdateTask } from "@/lib/taskQueries";
 import { ME, isReadOnly, type Task, type TaskFilters } from "@/lib/tracker";
 import { dhakaToday, rangeFromDates, toDateStr } from "@/lib/dates";
-import { hiddenDaysFor, useWorkdays } from "@/lib/workweek";
+import { DAY_LABELS, hiddenDaysFor, useWorkdays } from "@/lib/workweek";
 import { useIssueMenu } from "@/features/issues/IssueContextMenu";
 import { mountIssueMentionHoverCard } from "@/features/drawer/comments/IssueMentionPill";
 import type { MentionTarget } from "@/features/drawer/markdownComponents";
@@ -18,9 +33,9 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useGoogleCalendarSync, useGoogleEvents, useGoogleReady } from "@/lib/googleQueries";
 import type { GoogleEvent } from "@/lib/commands";
-import { eventAccent, useReadableOn } from "./eventStyle";
+import { eventAccent } from "./eventStyle";
 import { GoogleEventDetail, type EventAnchor } from "./GoogleEventDetail";
-import { dhakaWallClock, eventStartLabel, toCalendarEvent } from "./googleEvents";
+import { dhakaWallClock, eventStartLabel, eventTimeLabel, isShortEvent, toCalendarEvent } from "./googleEvents";
 import { FilterBar } from "./FilterBar";
 import { UnscheduledRail } from "./UnscheduledRail";
 
@@ -45,13 +60,13 @@ function toMentionTarget(i: Task): MentionTarget {
 }
 
 /**
- * A calendar event chip filled with the task's state (or priority) color, its
- * text black or white for AA contrast against that fill, plus the same rich
- * issue hover-card used by editor mention pills. Overdue chips carry a
- * destructive ring (plus an sr-only label, so color is not the only cue).
- * The right-click menu is wired
- * separately on the FullCalendar element (see `eventDidMount`) because a React
- * `onContextMenu` inside FullCalendar's custom event content does not fire.
+ * A calendar task chip: a single-line soft bar tinted with the task's state
+ * (or priority) color and prefixed with a hollow ring so tasks read distinctly
+ * from events, plus the same rich issue hover-card used by editor mention
+ * pills. Overdue chips carry a destructive outline (plus an sr-only label, so
+ * color is not the only cue). The right-click menu is wired separately on the
+ * FullCalendar element (see `eventDidMount`) because a React `onContextMenu`
+ * inside FullCalendar's custom event content does not fire.
  */
 function CalendarChip({
   title,
@@ -67,7 +82,6 @@ function CalendarChip({
   const ref = useRef<HTMLDivElement>(null);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cleanup = useRef<(() => void) | null>(null);
-  const text = useReadableOn(color);
 
   const close = () => {
     if (openTimer.current) {
@@ -91,15 +105,13 @@ function CalendarChip({
   return (
     <div
       ref={ref}
-      className={cn(
-        "cal-chip flex items-start gap-1.5 overflow-hidden rounded-md px-1.5 py-1 text-[12px] font-medium leading-[1.35]",
-        overdue && "cal-chip-overdue",
-      )}
-      style={{ backgroundColor: color, color: text }}
+      className={cn("cal-bar font-medium", overdue && "cal-chip-overdue")}
+      style={{ "--chip": color } as CSSProperties}
       onMouseEnter={scheduleOpen}
       onMouseLeave={close}
     >
-      <span className="line-clamp-2">
+      <span aria-hidden className="cal-task-ring" />
+      <span className="min-w-0 flex-1 truncate">
         {overdue && <span className="sr-only">Overdue: </span>}
         {title}
       </span>
@@ -108,20 +120,56 @@ function CalendarChip({
 }
 
 /**
- * A Google Calendar event: filled with the calendar's colour, time first so it
- * reads as an appointment rather than a task chip.
+ * A Google Calendar event rendered as a soft bar (all-day or multi-day in
+ * month view), a dotted line (timed in month view and the overflow list), or
+ * a soft block (timed in week view). Past events dim slightly.
  */
-function GoogleChip({ event }: { event: GoogleEvent }) {
+function GoogleChip({
+  event,
+  layout,
+  past,
+}: {
+  event: GoogleEvent;
+  layout: "bar" | "line" | "block";
+  past: boolean;
+}) {
   const start = eventStartLabel(event);
-  const fill = event.calendarColor ?? "var(--muted-foreground)";
-  const text = useReadableOn(fill);
+  const color = event.calendarColor ?? "var(--muted-foreground)";
+  const style = { "--chip": color } as CSSProperties;
+
+  if (layout === "bar") {
+    return (
+      <div className={cn("cal-bar", past && "cal-past")} style={style} title={event.title}>
+        {start && <span className="shrink-0 tabular-nums">{start}</span>}
+        <span className="min-w-0 flex-1 truncate">{event.title}</span>
+      </div>
+    );
+  }
+
+  if (layout === "line") {
+    return (
+      <div className={cn("cal-line", past && "cal-past")} style={style} title={event.title}>
+        <span aria-hidden className="cal-dot" />
+        {start && <span className="shrink-0 text-muted-foreground tabular-nums">{start}</span>}
+        <span className="min-w-0 flex-1 truncate">{event.title}</span>
+      </div>
+    );
+  }
+
+  const short = isShortEvent(event);
   return (
-    <div
-      className="cal-chip flex h-full items-start gap-1.5 overflow-hidden rounded-md px-1.5 py-0.5 text-[12px] leading-[1.35]"
-      style={{ backgroundColor: fill, color: text }}
-    >
-      {start && <span className="shrink-0 tabular-nums">{start}</span>}
-      <span className="line-clamp-2 min-w-0">{event.title}</span>
+    <div className={cn("cal-block", past && "cal-past")} style={style} title={event.title}>
+      {short ? (
+        <div className="truncate">
+          <span className="font-medium">{event.title}</span>
+          {start && <span className="tabular-nums">, {start}</span>}
+        </div>
+      ) : (
+        <>
+          <div className="truncate font-medium">{event.title}</div>
+          <div className="truncate text-[11px] tabular-nums">{eventTimeLabel(event)}</div>
+        </>
+      )}
     </div>
   );
 }
@@ -206,11 +254,33 @@ export function CalendarPage() {
     [googleInputs, scheduled, colorBy, today],
   );
 
-  // Matte lamp chip with the shared issue hover-card. (Right-click is wired via
-  // eventDidMount below.)
+  const renderDayHeader = (arg: DayHeaderContentArg) => {
+    const day = DAY_LABELS[arg.date.getDay()];
+    if (arg.view.type !== "timeGridWeek") return day;
+    return (
+      <div className="cal-head">
+        <span className="cal-head-day">{day}</span>
+        <span className="cal-head-num" data-today={arg.isToday ? "true" : undefined}>
+          {arg.date.getDate()}
+        </span>
+      </div>
+    );
+  };
+
+  // Soft bar, dotted line, or week block; task bars carry the shared hover-card.
+  // (Right-click is wired via eventDidMount below.)
   const renderEvent = (arg: EventContentArg) => {
     const google = arg.event.extendedProps.google as GoogleEvent | undefined;
-    if (google) return <GoogleChip event={google} />;
+    if (google) {
+      const layout = google.allDay
+        ? "bar"
+        : arg.view.type === "timeGridWeek"
+          ? "block"
+          : google.startDay !== google.endDay
+            ? "bar"
+            : "line";
+      return <GoogleChip event={google} layout={layout} past={arg.isPast} />;
+    }
     const { color, overdue } = arg.event.extendedProps as { color: string; overdue: boolean };
     const issue = issuesById.get(arg.event.id);
     return (
@@ -295,6 +365,9 @@ export function CalendarPage() {
             dayMaxEvents={true}
             fixedWeekCount={false}
             headerToolbar={false}
+            slotLabelFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
+            scrollTime="08:00:00"
+            dayHeaderContent={renderDayHeader}
             events={events}
             eventContent={renderEvent}
             eventDidMount={onEventDidMount}

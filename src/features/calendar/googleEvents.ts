@@ -40,6 +40,14 @@ export function eventStartLabel(e: GoogleEvent): string {
   return e.allDay ? "" : clock.format(new Date(e.startAt));
 }
 
+const SHORT_EVENT_MS = 45 * 60_000;
+
+/** True when a timed event lasts 45 minutes or less. */
+export function isShortEvent(e: GoogleEvent): boolean {
+  if (e.allDay) return false;
+  return Date.parse(e.endAt) - Date.parse(e.startAt) <= SHORT_EVENT_MS;
+}
+
 /** FullCalendar input for an event: read-only, tagged so the page can tell it from a task. */
 export function toCalendarEvent(e: GoogleEvent): EventInput {
   return {
