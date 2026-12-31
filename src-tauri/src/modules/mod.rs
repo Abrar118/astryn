@@ -605,6 +605,13 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "get_gmail_thread"
         | "list_unanswered_mail"
         | "gmail_open_link" => Some(ModuleId::Gmail),
+        "list_news"
+        | "get_news_story"
+        | "set_news_saved"
+        | "refresh_news"
+        | "news_status"
+        | "news_image"
+        | "summarise_news_story" => Some(ModuleId::News),
         _ => None,
     }
 }
@@ -670,6 +677,7 @@ mod tests {
             ),
             ("google_chat.rs", include_str!("../commands/google_chat.rs")),
             ("gmail.rs", include_str!("../commands/gmail.rs")),
+            ("news.rs", include_str!("../commands/news.rs")),
         ] {
             let src = src.replace("\r\n", "\n");
             for chunk in src.split("#[tauri::command]").skip(1) {

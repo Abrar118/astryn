@@ -97,7 +97,8 @@ fn session_cookie(headers: &HeaderMap) -> Option<&str> {
     found
 }
 
-fn finish(mut resp: Response, is_api: bool) -> Response {
+fn finish(mut resp: Response, is_api: bool, is_news_image: bool) -> Response {
+    let cacheable = is_news_image && resp.status() == StatusCode::OK;
     let headers = resp.headers_mut();
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
@@ -111,7 +112,7 @@ fn finish(mut resp: Response, is_api: bool) -> Response {
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    if is_api {
+    if is_api && !cacheable {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     resp
@@ -125,12 +126,14 @@ pub async fn middleware(
     let path = req.uri().path().to_string();
     let is_api = path == "/api" || path.starts_with("/api/");
     let is_pair = req.method() == Method::POST && path == "/api/pair";
+    let is_news_image = req.method() == Method::GET && path.starts_with("/api/news/image/");
 
     // 1. Refuse Tailscale Funnel requests outright.
     if req.headers().contains_key(FUNNEL_HEADER) {
         return finish(
             json_error(StatusCode::FORBIDDEN, "Funnel requests are not allowed."),
             is_api,
+            is_news_image,
         );
     }
 
@@ -139,13 +142,18 @@ pub async fn middleware(
         return finish(
             json_error(StatusCode::MISDIRECTED_REQUEST, "Wrong host."),
             is_api,
+            is_news_image,
         );
     }
 
     // 3. Non-GET requests require exact Origin and application/json Content-Type.
     if req.method() != Method::GET {
         if !single_header_eq(req.headers(), header::ORIGIN, &ctx.expected_origin) {
-            return finish(json_error(StatusCode::FORBIDDEN, "Wrong origin."), is_api);
+            return finish(
+                json_error(StatusCode::FORBIDDEN, "Wrong origin."),
+                is_api,
+                is_news_image,
+            );
         }
         let mut cts = req.headers().get_all(header::CONTENT_TYPE).iter();
         let ct_ok = match (cts.next(), cts.next()) {
@@ -156,6 +164,7 @@ pub async fn middleware(
             return finish(
                 json_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Expected JSON."),
                 is_api,
+                is_news_image,
             );
         }
     }
@@ -166,6 +175,7 @@ pub async fn middleware(
             return finish(
                 json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
                 is_api,
+                is_news_image,
             );
         };
         let session_id =
@@ -175,19 +185,21 @@ pub async fn middleware(
                     return finish(
                         json_error(StatusCode::UNAUTHORIZED, "Sign in required."),
                         is_api,
+                        is_news_image,
                     );
                 }
                 Err(_) => {
                     return finish(
                         json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
                         is_api,
+                        is_news_image,
                     );
                 }
             };
         req.extensions_mut().insert(SessionId(session_id));
     }
 
-    finish(next.run(req).await, is_api)
+    finish(next.run(req).await, is_api, is_news_image)
 }
 
 #[cfg(test)]

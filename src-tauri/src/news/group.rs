@@ -8,12 +8,13 @@ use rayon::prelude::*;
 pub const JOIN_AT: f32 = 0.88;
 pub const WORD_WEIGHT: f32 = 0.3;
 pub const WINDOW_HOURS: i64 = 72;
+/// Newest articles compared at once. Every pair takes 4 bytes, so 4,000 is 64 MB.
+pub const MAX_DOCS: usize = 4_000;
 
 pub struct Doc<'a> {
     pub text: &'a str,
     pub vector: &'a [f32],
     pub story: Option<i64>,
-    pub published_ms: i64,
 }
 
 fn words(text: &str) -> HashSet<String> {
@@ -222,7 +223,6 @@ mod tests {
             text,
             vector,
             story,
-            published_ms: 0,
         }
     }
 

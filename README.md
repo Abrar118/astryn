@@ -55,6 +55,7 @@ On first run, a picker lets you choose which modules and screens to turn on.
 - **Agent access (MCP)** — Removed on 2026-12-31 at the owner's request.
 - **Coding sessions and pull requests** — after your explicit approval, the local assistant can start an interactive Claude Code or Antigravity session in an allowlisted project folder, or push a non-protected branch by its exact HEAD commit and open a GitHub pull request or GitLab merge request.
 - **Google Classroom** — the local assistant can read your active classes, open work and due dates, recent grades, announcements and materials live (read-only, nothing cached).
+- **News** — fetches public RSS/Atom feeds from selected news outlets and Google News every 30 minutes, groups matching stories locally using the bundled embedding model, caches story images on disk, and writes optional neutral summaries with your local model. The desktop **News** page offers a two-column reader with topic filters, search, saved stories, and source coverage details; on the phone companion, the **News** tab provides a full-screen vertical swipe feed with listen, save, share, and a neutral-summary sheet.
 
 ### Phone and other computers
 

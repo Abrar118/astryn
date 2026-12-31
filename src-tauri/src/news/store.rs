@@ -58,7 +58,6 @@ pub struct StoredDoc {
     pub story_id: i64,
     pub title: String,
     pub summary: String,
-    pub published_ms: i64,
     pub vector: Vec<f32>,
 }
 
@@ -196,15 +195,18 @@ pub async fn pending_embeddings(
     model_name: &str,
     now: OffsetDateTime,
 ) -> Result<Vec<PendingEmbed>, sqlx::Error> {
-    let rows: Vec<(i64, String, String)> = sqlx::query_as(
+    let mut rows: Vec<(i64, String, String)> = sqlx::query_as(
         "SELECT id, title, summary FROM news_articles
          WHERE (embedding IS NULL OR embedding_model IS NOT ?1) AND published_ms >= ?2
-         ORDER BY id",
+         ORDER BY published_ms DESC, id
+         LIMIT ?3",
     )
     .bind(model_name)
     .bind(ms(now - Duration::hours(group::WINDOW_HOURS)))
+    .bind(group::MAX_DOCS as i64)
     .fetch_all(pool)
     .await?;
+    rows.sort_by_key(|r| r.0);
     Ok(rows
         .into_iter()
         .map(|(id, title, summary)| PendingEmbed { id, title, summary })
@@ -217,28 +219,27 @@ pub async fn recent_docs(
     now: OffsetDateTime,
 ) -> Result<Vec<StoredDoc>, sqlx::Error> {
     let cutoff_ms = ms(now - Duration::hours(group::WINDOW_HOURS));
-    let rows: Vec<(i64, i64, String, String, i64, Vec<u8>)> = sqlx::query_as(
-        "SELECT id, story_id, title, summary, published_ms, embedding
+    let rows: Vec<(i64, i64, String, String, Vec<u8>)> = sqlx::query_as(
+        "SELECT id, story_id, title, summary, embedding
          FROM news_articles
          WHERE published_ms >= ?1 AND embedding IS NOT NULL AND embedding_model = ?2
-         ORDER BY published_ms DESC, id ASC",
+         ORDER BY published_ms DESC, id ASC
+         LIMIT ?3",
     )
     .bind(cutoff_ms)
     .bind(MODEL_NAME)
+    .bind(group::MAX_DOCS as i64)
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
-        .map(
-            |(id, story_id, title, summary, published_ms, blob)| StoredDoc {
-                id,
-                story_id,
-                title,
-                summary,
-                published_ms,
-                vector: from_blob(&blob),
-            },
-        )
+        .map(|(id, story_id, title, summary, blob)| StoredDoc {
+            id,
+            story_id,
+            title,
+            summary,
+            vector: from_blob(&blob),
+        })
         .collect())
 }
 
@@ -524,6 +525,44 @@ pub async fn set_saved(pool: &SqlitePool, id: i64, saved: bool) -> Result<bool, 
         .bind(id)
         .execute(pool)
         .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// Store a neutral summary and its key only if the story still has the exact
+/// same set of article ids (single conditional UPDATE inside a transaction).
+pub async fn save_summary(
+    pool: &SqlitePool,
+    story_id: i64,
+    expected_ids: &[i64],
+    summary_json: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut expected = expected_ids.to_vec();
+    expected.sort_unstable();
+    expected.dedup();
+    if expected.is_empty() {
+        return Ok(false);
+    }
+    let key = story_key(&expected);
+    let expected_json = serde_json::to_string(&expected).unwrap_or_else(|_| "[]".to_string());
+    let mut tx = pool.begin().await?;
+    let res = sqlx::query(
+        "UPDATE news_stories
+         SET summary = ?1, summary_key = ?2
+         WHERE id = ?3
+           AND (SELECT COUNT(*) FROM news_articles WHERE story_id = ?3) = ?4
+           AND NOT EXISTS (
+             SELECT 1 FROM news_articles
+             WHERE story_id = ?3 AND id NOT IN (SELECT value FROM json_each(?5))
+           )",
+    )
+    .bind(summary_json)
+    .bind(&key)
+    .bind(story_id)
+    .bind(expected.len() as i64)
+    .bind(&expected_json)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(res.rows_affected() > 0)
 }
 

@@ -3,24 +3,34 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::stream::{self, StreamExt};
 use serde::Serialize;
 use sqlx::SqlitePool;
+use tauri::{AppHandle, Emitter, Manager};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
 use super::outlets::{self, Feed};
 use super::store::{self, NewArticle};
-use super::{feed, group};
+use super::{feed, group, image};
+use crate::commands::{AppState, CmdError};
 use crate::doc_search::embedder::{Embedder, MODEL_NAME};
+use crate::doc_search::engine::Engine;
+use crate::modules::ModuleId;
+
+pub const CHANGED_EVENT: &str = "news-changed";
+pub const ALREADY_REFRESHING_MSG: &str = "News is already refreshing.";
 
 const MAX_CONCURRENCY: usize = 6;
 const EMBED_BATCH: usize = 16;
 const MAX_SUMMARY_EMBED_CHARS: usize = 250;
 const MAX_FEED_BYTES: usize = 6 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
+const START_DELAY: Duration = Duration::from_secs(20);
+const CHECK_INTERVAL: Duration = Duration::from_secs(60);
+const REFRESH_EVERY: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +44,11 @@ pub struct Report {
 pub struct NewsState {
     pub lock: tokio::sync::Mutex<()>,
     pub last: std::sync::Mutex<Option<Report>>,
+    pub last_attempt: std::sync::Mutex<Option<Instant>>,
+}
+
+pub fn should_refresh(active: bool, last_attempt: Option<Instant>, now: Instant) -> bool {
+    active && last_attempt.is_none_or(|t| now.saturating_duration_since(t) >= REFRESH_EVERY)
 }
 
 pub fn embed_text(title: &str, summary: &str) -> String {
@@ -114,6 +129,71 @@ pub async fn fetch_feed(url: &str) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
+async fn embed_and_group(
+    pool: &SqlitePool,
+    embedder: Arc<dyn Embedder>,
+    now: OffsetDateTime,
+) -> Result<(), String> {
+    let pending = store::pending_embeddings(pool, MODEL_NAME, now)
+        .await
+        .map_err(|_| "Internal error.".to_string())?;
+    let mut work: Vec<(i64, String)> = pending
+        .into_iter()
+        .map(|p| (p.id, embed_text(&p.title, &p.summary)))
+        .collect();
+    work.sort_by(|a, b| a.1.len().cmp(&b.1.len()).then_with(|| a.0.cmp(&b.0)));
+
+    for chunk in work.chunks(EMBED_BATCH) {
+        let ids: Vec<i64> = chunk.iter().map(|(id, _)| *id).collect();
+        let texts: Vec<String> = chunk.iter().map(|(_, text)| text.clone()).collect();
+        let e = embedder.clone();
+        let vectors = tokio::task::spawn_blocking(move || e.embed(&texts))
+            .await
+            .map_err(|_| "Internal error.".to_string())??;
+        let updates: Vec<(i64, Vec<f32>)> = ids.into_iter().zip(vectors).collect();
+        store::set_embeddings(pool, &updates, MODEL_NAME)
+            .await
+            .map_err(|_| "Internal error.".to_string())?;
+    }
+
+    let recent_docs = store::recent_docs(pool, now)
+        .await
+        .map_err(|_| "Internal error.".to_string())?;
+    if !recent_docs.is_empty() {
+        let grouped_article_ids = tokio::task::spawn_blocking(move || {
+            let doc_texts: Vec<String> = recent_docs
+                .iter()
+                .map(|d| embed_text(&d.title, &d.summary))
+                .collect();
+            let docs: Vec<group::Doc<'_>> = recent_docs
+                .iter()
+                .zip(&doc_texts)
+                .map(|(d, text)| group::Doc {
+                    text,
+                    vector: &d.vector,
+                    story: Some(d.story_id),
+                })
+                .collect();
+            group::group(&docs)
+                .into_iter()
+                .filter(|c| c.len() > 1)
+                .map(|c| {
+                    c.into_iter()
+                        .map(|idx| recent_docs[idx].id)
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .map_err(|_| "Internal error.".to_string())?;
+
+        store::apply_groups(pool, &grouped_article_ids)
+            .await
+            .map_err(|_| "Internal error.".to_string())?;
+    }
+    Ok(())
+}
+
 pub async fn refresh_with<F, Fut>(
     pool: &SqlitePool,
     embedder: Option<Arc<dyn Embedder>>,
@@ -124,15 +204,34 @@ where
     F: Fn(&'static str) -> Fut,
     Fut: Future<Output = Result<Vec<u8>, String>>,
 {
-    let mut fetched: Vec<(usize, &'static Feed, Result<Vec<u8>, String>)> =
-        stream::iter(outlets::FEEDS.iter().enumerate())
-            .map(|(idx, f)| {
-                let fut = fetch(f.url);
-                async move { (idx, f, fut.await) }
-            })
-            .buffer_unordered(MAX_CONCURRENCY)
-            .collect()
-            .await;
+    refresh_with_guard(pool, embedder, now, || true, fetch).await
+}
+
+async fn refresh_with_guard<F, Fut, G>(
+    pool: &SqlitePool,
+    embedder: Option<Arc<dyn Embedder>>,
+    now: OffsetDateTime,
+    still_on: G,
+    fetch: F,
+) -> Result<Report, String>
+where
+    F: Fn(&'static str) -> Fut,
+    Fut: Future<Output = Result<Vec<u8>, String>>,
+    G: Fn() -> bool,
+{
+    // Built up front: a closure inside the stream makes this future not `Send`.
+    let requests: Vec<_> = outlets::FEEDS
+        .iter()
+        .enumerate()
+        .map(|(idx, f)| {
+            let fut = fetch(f.url);
+            async move { (idx, f, fut.await) }
+        })
+        .collect();
+    let mut fetched: Vec<(usize, &'static Feed, Result<Vec<u8>, String>)> = stream::iter(requests)
+        .buffer_unordered(MAX_CONCURRENCY)
+        .collect()
+        .await;
     fetched.sort_by_key(|(idx, _, _)| *idx);
 
     let mut failed_feeds = 0usize;
@@ -143,7 +242,10 @@ where
         match result {
             Ok(xml) => {
                 if let Some(outlet) = outlets::outlet(f.outlet) {
-                    for item in feed::parse(&xml, outlet, now) {
+                    let items = tokio::task::spawn_blocking(move || feed::parse(&xml, outlet, now))
+                        .await
+                        .unwrap_or_default();
+                    for item in items {
                         parsed_articles.push(NewArticle {
                             outlet: f.outlet.to_string(),
                             topic: f.topic,
@@ -166,70 +268,23 @@ where
     if failed_feeds == outlets::FEEDS.len() {
         return Err("Could not reach any news source.".to_string());
     }
+    if !still_on() {
+        return Err(CmdError::ModuleDisabled.to_string());
+    }
 
     let new_articles = store::insert_articles(pool, &parsed_articles, now)
         .await
         .map_err(|_| "Internal error.".to_string())?;
 
     if let Some(embedder) = embedder {
-        let pending = store::pending_embeddings(pool, MODEL_NAME, now)
-            .await
-            .map_err(|_| "Internal error.".to_string())?;
-        let mut work: Vec<(i64, String)> = pending
-            .into_iter()
-            .map(|p| (p.id, embed_text(&p.title, &p.summary)))
-            .collect();
-        work.sort_by(|a, b| a.1.len().cmp(&b.1.len()).then_with(|| a.0.cmp(&b.0)));
-
-        for chunk in work.chunks(EMBED_BATCH) {
-            let ids: Vec<i64> = chunk.iter().map(|(id, _)| *id).collect();
-            let texts: Vec<String> = chunk.iter().map(|(_, text)| text.clone()).collect();
-            let e = embedder.clone();
-            let vectors = tokio::task::spawn_blocking(move || e.embed(&texts))
-                .await
-                .map_err(|_| "Internal error.".to_string())??;
-            let updates: Vec<(i64, Vec<f32>)> = ids.into_iter().zip(vectors).collect();
-            store::set_embeddings(pool, &updates, MODEL_NAME)
-                .await
-                .map_err(|_| "Internal error.".to_string())?;
+        if still_on() {
+            // If embedding fails, keep the articles ungrouped and continue so pruning still runs.
+            let _ = embed_and_group(pool, embedder, now).await;
         }
+    }
 
-        let recent_docs = store::recent_docs(pool, now)
-            .await
-            .map_err(|_| "Internal error.".to_string())?;
-        if !recent_docs.is_empty() {
-            let grouped_article_ids = tokio::task::spawn_blocking(move || {
-                let doc_texts: Vec<String> = recent_docs
-                    .iter()
-                    .map(|d| embed_text(&d.title, &d.summary))
-                    .collect();
-                let docs: Vec<group::Doc<'_>> = recent_docs
-                    .iter()
-                    .zip(&doc_texts)
-                    .map(|(d, text)| group::Doc {
-                        text,
-                        vector: &d.vector,
-                        story: Some(d.story_id),
-                        published_ms: d.published_ms,
-                    })
-                    .collect();
-                group::group(&docs)
-                    .into_iter()
-                    .filter(|c| c.len() > 1)
-                    .map(|c| {
-                        c.into_iter()
-                            .map(|idx| recent_docs[idx].id)
-                            .collect::<Vec<_>>()
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .await
-            .map_err(|_| "Internal error.".to_string())?;
-
-            store::apply_groups(pool, &grouped_article_ids)
-                .await
-                .map_err(|_| "Internal error.".to_string())?;
-        }
+    if !still_on() {
+        return Err(CmdError::ModuleDisabled.to_string());
     }
 
     store::prune(pool, now)
@@ -241,6 +296,73 @@ where
         failed: failed_outlets.into_iter().map(String::from).collect(),
         at: now.format(&Rfc3339).unwrap_or_default(),
     })
+}
+
+/// Refresh every news feed now, group stories if the local embedding model is
+/// present (regardless of the docs search switch), clean orphaned images, and
+/// notify listeners.
+pub async fn refresh_now(app: &AppHandle) -> Result<Report, String> {
+    let state = app.state::<AppState>();
+    state.require(ModuleId::News).map_err(|e| e.to_string())?;
+    let Ok(_guard) = state.news.lock.try_lock() else {
+        return Err(ALREADY_REFRESHING_MSG.to_string());
+    };
+    if !state.module_active(ModuleId::News) {
+        return Err(CmdError::ModuleDisabled.to_string());
+    }
+    *state
+        .news
+        .last_attempt
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+
+    let engine = app.state::<Arc<Engine>>();
+    let embedder = if engine.model_present() {
+        engine.embedder_unchecked().await.ok()
+    } else {
+        None
+    };
+
+    let now = OffsetDateTime::now_utc();
+    let report = refresh_with_guard(
+        &state.pool,
+        embedder,
+        now,
+        || state.module_active(ModuleId::News),
+        |url| fetch_feed(url),
+    )
+    .await?;
+
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        image::clean(&data_dir, &state.pool).await;
+    }
+
+    *state.news.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(report.clone());
+    let _ = app.emit(CHANGED_EVENT, ());
+    Ok(report)
+}
+
+/// Background refresh loop: first check 20 s after start, then every 60 s.
+/// Refreshes when News is active and at least 30 minutes passed since the last attempt.
+pub fn start(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let first = tokio::time::Instant::now() + START_DELAY;
+        let mut interval = tokio::time::interval_at(first, CHECK_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let state = app.state::<AppState>();
+            let active = state.module_active(ModuleId::News);
+            let last = *state
+                .news
+                .last_attempt
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if should_refresh(active, last, Instant::now()) {
+                let _ = refresh_now(&app).await;
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -340,6 +462,81 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err, "Could not reach any news source.");
+    }
+
+    #[tokio::test]
+    async fn failing_embedder_keeps_articles_ungrouped_and_still_prunes() {
+        struct BrokenEmbedder;
+        impl Embedder for BrokenEmbedder {
+            fn embed(&self, _texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+                Err("embedding failed".to_string())
+            }
+        }
+
+        let (_d, pool) = pool().await;
+        let old = now() - time::Duration::days(8);
+        store::insert_articles(
+            &pool,
+            &[NewArticle {
+                outlet: "bbc".into(),
+                topic: outlets::Topic::World,
+                title: "Stale".into(),
+                summary: String::new(),
+                url: "https://bbc/old".into(),
+                image_url: None,
+                published_ms: store::ms(old),
+            }],
+            now(),
+        )
+        .await
+        .unwrap();
+
+        let bbc_world = "https://feeds.bbci.co.uk/news/world/rss.xml";
+        let guardian_world = "https://www.theguardian.com/world/rss";
+        let report = refresh_with(
+            &pool,
+            Some(Arc::new(BrokenEmbedder)),
+            now(),
+            |url| async move {
+                match url {
+                    u if u == bbc_world => {
+                        Ok(rss_item("Annual holiday travel surge", "https://bbc/1"))
+                    }
+                    u if u == guardian_world => Ok(rss_item(
+                        "Workers take time away for holiday",
+                        "https://g/1",
+                    )),
+                    _ => Ok(b"<rss version=\"2.0\"><channel/></rss>".to_vec()),
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.new_articles, 2);
+        let stories = store::list(&pool, None, false, 0, 10, now()).await.unwrap();
+        assert_eq!(stories.len(), 2);
+        let total_articles: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM news_articles")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(total_articles, 2);
+    }
+
+    #[test]
+    fn should_refresh_respects_active_flag_and_interval() {
+        let t0 = Instant::now();
+        assert!(!should_refresh(false, None, t0));
+        assert!(should_refresh(true, None, t0));
+        assert!(!should_refresh(
+            true,
+            Some(t0),
+            t0 + Duration::from_secs(29 * 60 + 59)
+        ));
+        assert!(should_refresh(
+            true,
+            Some(t0),
+            t0 + Duration::from_secs(30 * 60)
+        ));
     }
 
     /// Reads the real feeds with the real model. Run it alone, in release:

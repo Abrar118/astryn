@@ -6,7 +6,7 @@ use std::sync::{Arc, RwLock};
 
 use serde::Serialize;
 use sqlx::SqlitePool;
-use tauri::State;
+use tauri::{Manager, State};
 
 use super::bitbucket::{BITBUCKET_EMAIL_ACCOUNT, BITBUCKET_TOKEN_ACCOUNT};
 use super::reports::{LLM_BASE_URL_KEY, LLM_MODEL_KEY, LLM_PROVIDER_KEY};
@@ -428,6 +428,7 @@ pub async fn remove_module_data(
         ModuleId::GoogleDrive => Some(state.google.drive_lock.lock().await),
         ModuleId::GoogleChat => Some(state.google.chat_lock.lock().await),
         ModuleId::Gmail => Some(state.google.gmail_lock.lock().await),
+        ModuleId::News => Some(state.news.lock.lock().await),
         _ => None,
     };
     // Local tasks exist nowhere else: keep a final snapshot in the backups folder.
@@ -447,6 +448,12 @@ pub async fn remove_module_data(
     if id == ModuleId::Llm && disabled {
         crate::assistant::engine::shut_down(&state).await;
         state.phone.stop().await;
+    }
+    if id == ModuleId::News && disabled {
+        *state.news.last.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Ok(dir) = app.path().app_data_dir() {
+            crate::news::image::wipe_dir(&dir).await;
+        }
     }
     remove_module_data_locked(&state.pool, state.secret_store.clone(), &state.modules, id).await?;
     Ok(())

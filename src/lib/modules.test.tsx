@@ -106,6 +106,7 @@ describe("MODULES", () => {
       "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [] },
       gmail: { kind: "provider", provides: ["mail"], requires: [], optional: [] },
       "google-classroom": { kind: "provider", provides: [], requires: [], optional: [] },
+      news: { kind: "feature", provides: [], requires: [], optional: [] },
     });
   });
 });

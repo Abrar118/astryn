@@ -13,8 +13,9 @@ describe("VIEWS", () => {
     expect(VIEWS).not.toContain("teams");
   });
 
-  it("includes the dashboard view", () => {
+  it("includes the dashboard and news views", () => {
     expect(VIEWS).toContain("dashboard");
+    expect(VIEWS).toContain("news");
   });
 });
 

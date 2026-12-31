@@ -11,9 +11,13 @@ import {
   deleteChannel,
   getChannels,
   getChat,
+  getNews,
   markChannelRead,
+  refreshNews,
   request,
+  saveNews,
   sendChat,
+  summariseNews,
   updateChannel,
 } from "./api";
 
@@ -168,6 +172,45 @@ describe("phone api", () => {
     await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1_000);
     expect(aborted).toBe(false);
 
+    await vi.advanceTimersByTimeAsync(APPROVAL_TIMEOUT_MS - REQUEST_TIMEOUT_MS - 1_000);
+    expect(aborted).toBe(true);
+    await assertion;
+  });
+
+  it("calls the news endpoints and gives summariseNews APPROVAL_TIMEOUT_MS", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(200, { stories: [], more: false }))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true }))
+      .mockResolvedValueOnce(jsonResponse(200, { started: true }));
+
+    await getNews("world", true, 20);
+    await saveNews(42, true);
+    await refreshNews();
+
+    const calls = fetchMock.mock.calls;
+    expect(calls[0][0]).toBe("/api/news?topic=world&saved=1&offset=20");
+    expect(calls[0][1]?.method).toBe("GET");
+    expect(calls[1][0]).toBe("/api/news/42/save");
+    expect(calls[1][1]?.method).toBe("POST");
+    expect(calls[1][1]?.body).toBe(JSON.stringify({ saved: true }));
+    expect(calls[2][0]).toBe("/api/news/refresh");
+    expect(calls[2][1]?.method).toBe("POST");
+
+    vi.useFakeTimers();
+    let aborted = false;
+    fetchMock.mockImplementationOnce(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            aborted = true;
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        }),
+    );
+    const pending = summariseNews(42);
+    const assertion = expect(pending).rejects.toBeInstanceOf(Unreachable);
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1_000);
+    expect(aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(APPROVAL_TIMEOUT_MS - REQUEST_TIMEOUT_MS - 1_000);
     expect(aborted).toBe(true);
     await assertion;

@@ -125,7 +125,7 @@ fn truncate_chars(s: &str, max: usize) -> String {
     }
 }
 
-fn clean_line(s: &str) -> String {
+pub(crate) fn clean_line_max(s: &str, max: usize) -> String {
     let mut out = String::with_capacity(s.len());
     let mut pending_space = false;
     for c in s.chars() {
@@ -147,7 +147,11 @@ fn clean_line(s: &str) -> String {
         }
         out.push(c);
     }
-    truncate_chars(&out, MAX_FIELD_CHARS)
+    truncate_chars(&out, max)
+}
+
+pub(crate) fn clean_line(s: &str) -> String {
+    clean_line_max(s, MAX_FIELD_CHARS)
 }
 
 pub fn parse(items: &[&Item], answer: &str, model: &str, now: &str) -> Vec<TriageRow> {

@@ -108,8 +108,20 @@ impl Engine {
 
     /// The loaded model, loading it first if needed. Marks it as just used.
     pub async fn embedder(self: &Arc<Self>) -> Result<Arc<dyn Embedder>, String> {
+        self.load_embedder(true).await
+    }
+
+    /// The loaded model, loading it even when docs semantic search is switched off.
+    pub async fn embedder_unchecked(self: &Arc<Self>) -> Result<Arc<dyn Embedder>, String> {
+        self.load_embedder(false).await
+    }
+
+    async fn load_embedder(
+        self: &Arc<Self>,
+        require_enabled: bool,
+    ) -> Result<Arc<dyn Embedder>, String> {
         const OFF: &str = "semantic search is off";
-        if !self.enabled.load(Ordering::SeqCst) {
+        if require_enabled && !self.enabled.load(Ordering::SeqCst) {
             return Err(OFF.into());
         }
         if let Some(e) = self.touch() {
@@ -145,7 +157,7 @@ impl Engine {
             // under the same lock, so a model that finished loading after the
             // switch-off is dropped here instead of lingering.
             let mut slot = self.slot.lock().unwrap();
-            if !self.enabled.load(Ordering::SeqCst) {
+            if require_enabled && !self.enabled.load(Ordering::SeqCst) {
                 return Err(OFF.into());
             }
             slot.embedder = Some(loaded.clone());

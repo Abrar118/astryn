@@ -82,6 +82,7 @@ describe("phone events", () => {
     const onChatDone = vi.fn();
     const onChatError = vi.fn();
     const onApprovals = vi.fn();
+    const onNews = vi.fn();
     const onConnectionChange = vi.fn();
 
     Object.defineProperty(document, "visibilityState", {
@@ -97,6 +98,7 @@ describe("phone events", () => {
         onChatDone,
         onChatError,
         onApprovals,
+        onNews,
         onConnectionChange,
       },
       { EventSourceCtor: FakeEventSource },
@@ -114,12 +116,14 @@ describe("phone events", () => {
     first.emit("chat-done", JSON.stringify({ channelId: 3 }));
     first.emit("chat-error", JSON.stringify({ channelId: 4, error: "Stopped." }));
     first.emit("approvals", "{}");
+    first.emit("news", "{}");
     first.emit("resync", "{}");
 
     expect(onChatText).toHaveBeenCalledWith(3, "hi ");
     expect(onChatDone).toHaveBeenCalledWith(3);
     expect(onChatError).toHaveBeenCalledWith(4, "Stopped.");
     expect(onApprovals).toHaveBeenCalledTimes(1);
+    expect(onNews).toHaveBeenCalledTimes(1);
     expect(onResync).toHaveBeenCalledTimes(1);
 
     setVisibility("hidden");

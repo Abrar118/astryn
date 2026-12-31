@@ -10,6 +10,11 @@ use time::{Date, Duration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOf
 use super::outlets::Outlet;
 
 const MAX_SUMMARY_CHARS: usize = 1_000;
+const MAX_TITLE_CHARS: usize = 300;
+/// A feed is untrusted: these keep one of them from filling memory or stalling a refresh.
+const MAX_ITEMS: usize = 200;
+const MAX_FIELD_BYTES: usize = 64 * 1024;
+const MAX_ENTITY_BYTES: usize = 16;
 const MAX_AGE: Duration = Duration::days(7);
 const MAX_FUTURE: Duration = Duration::hours(2);
 
@@ -69,7 +74,11 @@ impl RawItem {
 
     fn append(&mut self, field: Field, text: &str) {
         if let Some(buf) = self.slot_mut(field).as_mut() {
-            buf.push_str(text);
+            let mut end = text.len().min(MAX_FIELD_BYTES.saturating_sub(buf.len()));
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            buf.push_str(&text[..end]);
         }
     }
 }
@@ -162,6 +171,9 @@ pub fn parse(xml: &[u8], outlet: &Outlet, now: OffsetDateTime) -> Vec<Item> {
                     } else if path.is_empty() || end_name == item_tag {
                         if let Some(item) = finalize(current, outlet, now) {
                             items.push(item);
+                            if items.len() >= MAX_ITEMS {
+                                break;
+                            }
                         }
                         in_item = false;
                         current = RawItem::default();
@@ -304,6 +316,7 @@ fn finalize(raw: RawItem, outlet: &Outlet, now: OffsetDateTime) -> Option<Item> 
     let published = if published > now { now } else { published };
 
     let mut title = raw.title.as_deref().map(clean_text).unwrap_or_default();
+    title = truncate_chars(&title, MAX_TITLE_CHARS);
     if title.is_empty() {
         return None;
     }
@@ -489,12 +502,13 @@ fn decode_entities(input: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let after = &rest[amp + 1..];
-        if let Some(semi) = after.find(';') {
+        let semi = after
+            .bytes()
+            .take(MAX_ENTITY_BYTES + 1)
+            .position(|b| b == b';');
+        if let Some(semi) = semi {
             let candidate = &after[..semi];
-            if !candidate.is_empty()
-                && candidate.len() <= 16
-                && !candidate.contains(['&', ' ', '\n', '\t', '<'])
-            {
+            if !candidate.is_empty() && !candidate.contains(['&', ' ', '\n', '\t', '<']) {
                 if let Some(decoded) = resolve_entity(candidate) {
                     out.push_str(&decoded);
                     rest = &after[semi + 1..];
@@ -676,6 +690,31 @@ mod tests {
 
     fn now() -> OffsetDateTime {
         datetime!(2027-01-01 00:00:00 UTC)
+    }
+
+    #[test]
+    fn a_huge_feed_is_cut_to_the_limits() {
+        let item = |i: usize, title: &str| {
+            format!(
+                "<item><title>{title}</title><link>https://e.example/{i}</link>\
+                 <pubDate>Thu, 31 Dec 2026 22:00:00 GMT</pubDate></item>"
+            )
+        };
+        let many: String = (0..MAX_ITEMS + 50).map(|i| item(i, "Story")).collect();
+        let xml = format!("<rss><channel>{many}</channel></rss>");
+        let bbc = outlet("bbc").unwrap();
+        assert_eq!(parse(xml.as_bytes(), bbc, now()).len(), MAX_ITEMS);
+
+        // A long run of ampersands must not take quadratic time.
+        let long = format!(
+            "<rss><channel><item><title><![CDATA[{}é]]></title><link>https://e.example/x</link>\
+             <pubDate>Thu, 31 Dec 2026 22:00:00 GMT</pubDate></item></channel></rss>",
+            "&".repeat(5_000_000)
+        );
+        let started = std::time::Instant::now();
+        let items = parse(long.as_bytes(), bbc, now());
+        assert_eq!(items[0].title.chars().count(), MAX_TITLE_CHARS);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

@@ -1,4 +1,7 @@
 import { invoke, type Channel } from "@tauri-apps/api/core";
+import type { NewsPage, StoryView } from "./newsTypes";
+
+export type { NewsPage, StoryView };
 
 export type ConnectionStatus =
   | { state: "not_configured" }
@@ -1267,6 +1270,7 @@ export type ModuleId =
   | "llm"
   | "docs"
   | "reports"
+  | "news"
   | "link-previews"
   | "local-tasks"
   | "bitbucket"
@@ -1757,3 +1761,41 @@ export const cancelPhonePairing = (): Promise<void> => invoke("cancel_phone_pair
 export const listPhones = (): Promise<PhoneDevice[]> => invoke("list_phones");
 export const removePhone = (id: number): Promise<void> => invoke("remove_phone", { id });
 export const removeAllPhones = (): Promise<void> => invoke("remove_all_phones");
+
+// ---- News ----
+
+export type NewsReport = {
+  newArticles: number;
+  failed: string[];
+  at: string;
+};
+
+export type NewsStatus = {
+  refreshing: boolean;
+  last: NewsReport | null;
+  model: boolean;
+};
+
+export const listNews = (
+  topic: string | null,
+  saved: boolean,
+  offset: number,
+  query: string | null,
+): Promise<NewsPage> =>
+  invoke("list_news", { topic: topic ?? null, saved, offset, query: query ?? null });
+
+export const getNewsStory = (id: number): Promise<StoryView | null> =>
+  invoke("get_news_story", { id });
+
+export const setNewsSaved = (id: number, saved: boolean): Promise<boolean> =>
+  invoke("set_news_saved", { id, saved });
+
+export const refreshNews = (): Promise<NewsReport> => invoke("refresh_news");
+
+export const newsStatus = (): Promise<NewsStatus> => invoke("news_status");
+
+export const newsImage = (articleId: number): Promise<string | null> =>
+  invoke("news_image", { articleId });
+
+export const summariseNewsStory = (id: number, replace = false): Promise<StoryView> =>
+  invoke("summarise_news_story", { id, replace });

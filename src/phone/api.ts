@@ -1,3 +1,7 @@
+import type { NewsPage, NewsTopic, StoryView } from "../lib/newsTypes";
+
+export type { NewsPage, NewsTopic, StoryView };
+
 export const REQUEST_TIMEOUT_MS = 15_000;
 export const APPROVAL_TIMEOUT_MS = 150_000;
 
@@ -55,6 +59,8 @@ export interface PhoneState {
   notifications: boolean;
   /** An answer to a phone message is still being written. */
   chatBusy?: boolean;
+  /** Whether the News module is turned on on the PC. */
+  news?: boolean;
 }
 
 export interface BriefRow {
@@ -143,6 +149,7 @@ export type PhoneSseEvent =
   | { event: "chat-error"; data: { channelId: number; error: string } }
   | { event: "approvals"; data: Record<string, never> }
   | { event: "brief"; data: Record<string, never> }
+  | { event: "news"; data: Record<string, never> }
   | { event: "resync"; data: Record<string, never> };
 
 export type HttpMethod = "GET" | "POST" | "DELETE";
@@ -299,4 +306,35 @@ export function clearPush(): Promise<OkResponse> {
 
 export function logoutPhone(): Promise<OkResponse> {
   return request<OkResponse>("POST", "/api/logout", {});
+}
+
+export function getNews(
+  topic: NewsTopic | null,
+  saved: boolean,
+  offset: number,
+): Promise<NewsPage> {
+  const params = new URLSearchParams();
+  if (topic) {
+    params.set("topic", topic);
+  }
+  if (saved) {
+    params.set("saved", "1");
+  }
+  if (offset > 0) {
+    params.set("offset", String(offset));
+  }
+  const qs = params.toString();
+  return request<NewsPage>("GET", qs ? `/api/news?${qs}` : "/api/news");
+}
+
+export function saveNews(id: number, saved: boolean): Promise<OkResponse> {
+  return request<OkResponse>("POST", `/api/news/${id}/save`, { saved });
+}
+
+export function summariseNews(id: number): Promise<StoryView> {
+  return request<StoryView>("POST", `/api/news/${id}/summary`, {}, APPROVAL_TIMEOUT_MS);
+}
+
+export function refreshNews(): Promise<{ started: boolean }> {
+  return request<{ started: boolean }>("POST", "/api/news/refresh", {});
 }

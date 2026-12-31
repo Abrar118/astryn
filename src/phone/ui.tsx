@@ -16,11 +16,21 @@ export type IconName =
   | "note"
   | "trash"
   | "out"
-  | "share";
+  | "share"
+  | "news"
+  | "bookmark"
+  | "bookmarkFilled"
+  | "volume"
+  | "refresh"
+  | "world"
+  | "cpu"
+  | "briefcase"
+  | "flag"
+  | "external";
 
 export type StatusKind = "urgent" | "normal" | "wait" | "off" | "ok";
 
-export type TabId = "today" | "chat" | "approvals" | "more";
+export type TabId = "today" | "news" | "chat" | "approvals" | "more";
 
 function renderIconPath(name: IconName): ReactNode {
   switch (name) {
@@ -74,6 +84,57 @@ function renderIconPath(name: IconName): ReactNode {
       return <path d="M14 5h-8v14h8M11 12h9m-3-3.5 3.5 3.5-3.5 3.5" />;
     case "share":
       return <path d="M12 3v12M8 7l4-4 4 4M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />;
+    case "news":
+      return (
+        <>
+          <path d="M4 5h12a1 1 0 0 1 1 1v12a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2V5z" />
+          <path d="M17 9h2a1 1 0 0 1 1 1v8a2 2 0 0 1-2 2" />
+          <path d="M8 9h5M8 13h5M8 17h3" />
+        </>
+      );
+    case "bookmark":
+      return <path d="M6 4h12v16l-6-4-6 4V4z" />;
+    case "bookmarkFilled":
+      return <path d="M6 4h12v16l-6-4-6 4V4z" fill="currentColor" />;
+    case "volume":
+      return (
+        <>
+          <path d="M11 5 6 9H3v6h3l5 4V5z" />
+          <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+        </>
+      );
+    case "refresh":
+      return (
+        <>
+          <path d="M20 12a8 8 0 1 1-2.3-5.7" />
+          <path d="M20 4v4h-4" />
+        </>
+      );
+    case "world":
+      return (
+        <>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+        </>
+      );
+    case "cpu":
+      return (
+        <>
+          <rect x="7" y="7" width="10" height="10" rx="2" />
+          <path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4" />
+        </>
+      );
+    case "briefcase":
+      return (
+        <>
+          <rect x="3" y="7" width="18" height="13" rx="2" />
+          <path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 12h18" />
+        </>
+      );
+    case "flag":
+      return <path d="M5 21V4m0 1h12l-2.5 4.5L17 14H5" />;
+    case "external":
+      return <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />;
   }
 }
 
@@ -322,6 +383,7 @@ export function Segmented<T extends string>({
 
 const TABS: ReadonlyArray<{ id: TabId; icon: IconName; label: string }> = [
   { id: "today", icon: "today", label: "Today" },
+  { id: "news", icon: "news", label: "News" },
   { id: "chat", icon: "chat", label: "Chat" },
   { id: "approvals", icon: "check", label: "Approvals" },
   { id: "more", icon: "more", label: "More" },
@@ -332,6 +394,7 @@ export interface TabBarProps {
   onSelect: (tab: TabId) => void;
   pendingApprovals?: number;
   hasUnreadChat?: boolean;
+  showNews?: boolean;
 }
 
 export function TabBar({
@@ -339,11 +402,16 @@ export function TabBar({
   onSelect,
   pendingApprovals = 0,
   hasUnreadChat = false,
+  showNews = false,
 }: TabBarProps) {
+  const tabs = showNews ? TABS : TABS.filter((t) => t.id !== "news");
   return (
     <div className="botbar">
-      <nav className="tabbar glass" aria-label="Sections">
-        {TABS.map((tab) => {
+      <nav
+        className={tabs.length === 5 ? "tabbar glass five" : "tabbar glass"}
+        aria-label="Sections"
+      >
+        {tabs.map((tab) => {
           const isCurrent = active === tab.id;
           return (
             <button
