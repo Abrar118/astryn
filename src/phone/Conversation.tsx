@@ -1,4 +1,14 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import {
   Conflict,
   SignedOut,
@@ -29,6 +39,11 @@ export interface ConversationProps {
   loadError: string | null;
   draft: string;
   streaming: ActiveStream | null;
+  wide?: boolean;
+  showRightToggle?: boolean;
+  rightOpen?: boolean;
+  pendingApprovals?: number;
+  onToggleRight?: () => void;
   onDraftChange: (channelId: number, value: string) => void;
   onBack: () => void;
   onOpenChannel: (channelId: number) => void;
@@ -64,6 +79,185 @@ function busyMessage(err: Conflict, otherChannelName: string | null): string {
   return err.text || "Busy.";
 }
 
+export const MessageList = memo(function MessageList({
+  messages,
+}: {
+  messages: MessageRow[];
+}) {
+  let prevDay = "";
+  return (
+    <>
+      {messages.map((msg) => {
+        const day = dhakaDayKey(msg.createdAt);
+        const showDay = Boolean(day && day !== prevDay);
+        if (day) {
+          prevDay = day;
+        }
+        const isUser = msg.role === "user";
+        return (
+          <Fragment key={msg.id}>
+            {showDay ? <div className="daymark">{formatDhakaDayLabel(msg.createdAt)}</div> : null}
+            {isUser ? (
+              <div className="msg me">
+                <span className="sr">You: </span>
+                {msg.content}
+              </div>
+            ) : (
+              <div className="msg it">
+                <span className="sr">Astryn: </span>
+                {msg.content}
+              </div>
+            )}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+});
+
+export const StreamingMessage = memo(function StreamingMessage({ text }: { text: string }) {
+  return (
+    <div className="msg it">
+      <span className="sr">Astryn: </span>
+      <span>{text}</span>
+      <span className="cursor" aria-hidden="true" />
+    </div>
+  );
+});
+
+export interface ComposerProps {
+  channelId: number;
+  channelName: string;
+  draft: string;
+  streamingHere: boolean;
+  otherStreamActive: boolean;
+  otherStreamChannel: ChannelView | null;
+  sending: boolean;
+  firstLoad: boolean;
+  sendError: string | null;
+  wide?: boolean;
+  onDraftChange: (channelId: number, value: string) => void;
+  onClearSendError: () => void;
+  onSend: (event: FormEvent<HTMLFormElement>) => void;
+  onEnterSend?: () => void;
+  onStop: () => void;
+  onOpenChannel: (channelId: number) => void;
+}
+
+export const Composer = memo(function Composer({
+  channelId,
+  channelName,
+  draft,
+  streamingHere,
+  otherStreamActive,
+  otherStreamChannel,
+  sending,
+  firstLoad,
+  sendError,
+  wide = false,
+  onDraftChange,
+  onClearSendError,
+  onSend,
+  onEnterSend,
+  onStop,
+  onOpenChannel,
+}: ComposerProps) {
+  const hasText = draft.trim().length > 0;
+  const overLimit = draft.length > MAX_MESSAGE_CHARS;
+  const showCount = draft.length >= 7_000;
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!wide || event.key !== "Enter" || event.shiftKey) {
+      return;
+    }
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      return;
+    }
+    event.preventDefault();
+    onEnterSend?.();
+  };
+
+  return (
+    <div className="botbar">
+      {sendError ? (
+        <div className="bar-note glass err-note" role="alert">
+          <span className="bar-note-text">
+            <StatusMark kind="urgent" />
+            <span>{sendError}</span>
+          </span>
+        </div>
+      ) : otherStreamActive ? (
+        <div className="bar-note glass" role="status">
+          <span className="bar-note-text">
+            <StatusMark kind="wait" />
+            <span>
+              {otherStreamChannel
+                ? `Astryn is answering in ${otherStreamChannel.name}. Wait for it to finish.`
+                : "Astryn is answering in another channel. Wait for it to finish."}
+            </span>
+          </span>
+          {otherStreamChannel ? (
+            <button
+              type="button"
+              className="bar-note-action"
+              onClick={() => onOpenChannel(otherStreamChannel.id)}
+            >
+              Open
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {showCount ? (
+        <p className={overLimit ? "composer-count over" : "composer-count"}>
+          {draft.length.toLocaleString()} / 8,000
+        </p>
+      ) : null}
+
+      <form className="bar glass" onSubmit={onSend} noValidate>
+        <label className="sr" htmlFor="composer">
+          Message in {channelName}
+        </label>
+        <textarea
+          id="composer"
+          className="composer"
+          rows={computeComposerRows(draft)}
+          maxLength={MAX_MESSAGE_CHARS}
+          placeholder="Message"
+          enterKeyHint={wide ? "send" : "enter"}
+          value={draft}
+          onKeyDown={handleKeyDown}
+          onChange={(event) => {
+            onDraftChange(channelId, event.target.value);
+            if (sendError) {
+              onClearSendError();
+            }
+          }}
+        />
+        {streamingHere ? (
+          <button
+            type="button"
+            className="send on"
+            aria-label="Stop the answer"
+            onClick={onStop}
+          >
+            <Icon name="stop" />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className={hasText ? "send on" : "send"}
+            aria-label="Send"
+            disabled={!hasText || sending || firstLoad}
+          >
+            <Icon name="send" />
+          </button>
+        )}
+      </form>
+    </div>
+  );
+});
+
 export function Conversation({
   channel,
   channels,
@@ -72,6 +266,11 @@ export function Conversation({
   loadError,
   draft,
   streaming,
+  wide = false,
+  showRightToggle = false,
+  rightOpen = false,
+  pendingApprovals = 0,
+  onToggleRight,
   onDraftChange,
   onBack,
   onOpenChannel,
@@ -86,11 +285,18 @@ export function Conversation({
 }: ConversationProps) {
   const isMain = channel.id === MAIN_CHANNEL_ID;
   const streamingHere = streaming !== null && streaming.channelId === channel.id;
-  const otherStreamChannel =
-    streaming !== null && streaming.channelId !== channel.id
-      ? channels.find((c) => c.id === streaming.channelId) ?? null
-      : null;
-  const otherStreamActive = streaming !== null && streaming.channelId !== channel.id;
+  const streamingText = streamingHere ? streaming.text : "";
+  const otherStreamChannelId =
+    streaming !== null && streaming.channelId !== channel.id ? streaming.channelId : null;
+  const otherStreamChannel = useMemo(
+    () =>
+      otherStreamChannelId !== null
+        ? channels.find((c) => c.id === otherStreamChannelId) ?? null
+        : null,
+    [channels, otherStreamChannelId],
+  );
+  const otherStreamActive = otherStreamChannelId !== null;
+  const otherStreamChannelName = otherStreamChannel?.name ?? null;
 
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [editName, setEditName] = useState(channel.name);
@@ -103,6 +309,7 @@ export function Conversation({
   const [sendError, setSendError] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
   const editNameRef = useRef<HTMLInputElement>(null);
   const editPurposeRef = useRef<HTMLTextAreaElement>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
@@ -159,7 +366,25 @@ export function Conversation({
     if (nearBottomRef.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [channel.id, messages.length, streamingHere ? streaming.text : ""]);
+  }, [channel.id, messages.length, streamingText]);
+
+  // Keep pinned to the bottom when the text reflows, for example after resizing the window.
+  useEffect(() => {
+    const scrollEl = scrollRef.current;
+    const threadEl = threadRef.current;
+    if (!scrollEl || !threadEl || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      if (nearBottomRef.current) {
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+      }
+    });
+    observer.observe(threadEl);
+    return () => {
+      observer.disconnect();
+    };
+  }, [channel.id]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -246,8 +471,11 @@ export function Conversation({
     }
   };
 
-  const handleSend = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleClearSendError = useCallback(() => {
+    setSendError(null);
+  }, []);
+
+  const submitMessage = useCallback(async () => {
     if (streamingHere || sending || firstLoad) {
       return;
     }
@@ -274,7 +502,7 @@ export function Conversation({
         return;
       }
       if (err instanceof Conflict) {
-        setSendError(busyMessage(err, otherStreamChannel?.name ?? null));
+        setSendError(busyMessage(err, otherStreamChannelName));
         return;
       }
       setSendError(
@@ -283,9 +511,32 @@ export function Conversation({
     } finally {
       setSending(false);
     }
-  };
+  }, [
+    channel.id,
+    draft,
+    firstLoad,
+    onMessageSent,
+    onSendFailed,
+    onSending,
+    onSignedOut,
+    otherStreamChannelName,
+    sending,
+    streamingHere,
+  ]);
 
-  const handleStop = async () => {
+  const handleSend = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      void submitMessage();
+    },
+    [submitMessage],
+  );
+
+  const handleEnterSend = useCallback(() => {
+    void submitMessage();
+  }, [submitMessage]);
+
+  const handleStop = useCallback(async () => {
     try {
       await cancelChat();
       onStopRequested();
@@ -298,21 +549,28 @@ export function Conversation({
         err instanceof Error && err.message ? err.message : "Could not stop the answer.",
       );
     }
-  };
+  }, [onSignedOut, onStopRequested]);
 
-  const hasText = draft.trim().length > 0;
-  const overLimit = draft.length > MAX_MESSAGE_CHARS;
   const showCount = draft.length >= 7_000;
   const hasNote = Boolean(sendError || otherStreamActive || showCount);
 
-  let prevDay = "";
+  const layerClass = [
+    "layer",
+    "in-channel",
+    hasNote ? "has-note" : "",
+    wide ? "wide-conv" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
-    <div className={hasNote ? "layer in-channel has-note" : "layer in-channel"}>
+    <div className={layerClass}>
       <header className="topbar chan-head">
-        <button type="button" className="icon-btn" aria-label="Back to channels" onClick={onBack}>
-          <Icon name="back" />
-        </button>
+        {!wide ? (
+          <button type="button" className="icon-btn" aria-label="Back to channels" onClick={onBack}>
+            <Icon name="back" />
+          </button>
+        ) : null}
         <div className={`title ${channelColorClass(channel.id)}`}>
           <h2>
             <i aria-hidden="true" />
@@ -320,6 +578,22 @@ export function Conversation({
           </h2>
           <p>{channel.purpose || "No purpose set"}</p>
         </div>
+        {wide && showRightToggle ? (
+          <button
+            type="button"
+            className="wide-today-btn"
+            aria-expanded={rightOpen}
+            onClick={onToggleRight}
+          >
+            <span>Today</span>
+            {pendingApprovals > 0 ? (
+              <span className="wide-today-count">
+                {pendingApprovals}
+                <span className="sr"> waiting</span>
+              </span>
+            ) : null}
+          </button>
+        ) : null}
         <button
           type="button"
           className="icon-btn"
@@ -341,7 +615,7 @@ export function Conversation({
         aria-label={`Conversation in ${channel.name}`}
         onScroll={handleScroll}
       >
-        <div className="thread">
+        <div ref={threadRef} className="thread">
           {loading && messages.length === 0 && !streamingHere ? (
             <p className="hello" role="status">
               Loading conversation…
@@ -361,117 +635,30 @@ export function Conversation({
             </p>
           ) : null}
 
-          {messages.map((msg) => {
-            const day = dhakaDayKey(msg.createdAt);
-            const showDay = Boolean(day && day !== prevDay);
-            if (day) {
-              prevDay = day;
-            }
-            const isUser = msg.role === "user";
-            return (
-              <Fragment key={msg.id}>
-                {showDay ? <div className="daymark">{formatDhakaDayLabel(msg.createdAt)}</div> : null}
-                {isUser ? (
-                  <div className="msg me">
-                    <span className="sr">You: </span>
-                    {msg.content}
-                  </div>
-                ) : (
-                  <div className="msg it">
-                    <span className="sr">Astryn: </span>
-                    {msg.content}
-                  </div>
-                )}
-              </Fragment>
-            );
-          })}
+          <MessageList messages={messages} />
 
-          {streamingHere ? (
-            <div className="msg it">
-              <span className="sr">Astryn: </span>
-              <span>{streaming.text}</span>
-              <span className="cursor" aria-hidden="true" />
-            </div>
-          ) : null}
+          {streamingHere ? <StreamingMessage text={streamingText} /> : null}
         </div>
       </div>
 
-      <div className="botbar">
-        {sendError ? (
-          <div className="bar-note glass err-note" role="alert">
-            <span className="bar-note-text">
-              <StatusMark kind="urgent" />
-              <span>{sendError}</span>
-            </span>
-          </div>
-        ) : otherStreamActive ? (
-          <div className="bar-note glass" role="status">
-            <span className="bar-note-text">
-              <StatusMark kind="wait" />
-              <span>
-                {otherStreamChannel
-                  ? `Astryn is answering in ${otherStreamChannel.name}. Wait for it to finish.`
-                  : "Astryn is answering in another channel. Wait for it to finish."}
-              </span>
-            </span>
-            {otherStreamChannel ? (
-              <button
-                type="button"
-                className="bar-note-action"
-                onClick={() => onOpenChannel(otherStreamChannel.id)}
-              >
-                Open
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {showCount ? (
-          <p className={overLimit ? "composer-count over" : "composer-count"}>
-            {draft.length.toLocaleString()} / 8,000
-          </p>
-        ) : null}
-
-        <form className="bar glass" onSubmit={handleSend} noValidate>
-          <label className="sr" htmlFor="composer">
-            Message in {channel.name}
-          </label>
-          <textarea
-            id="composer"
-            className="composer"
-            rows={computeComposerRows(draft)}
-            maxLength={MAX_MESSAGE_CHARS}
-            placeholder="Message"
-            enterKeyHint="enter"
-            value={draft}
-            onChange={(event) => {
-              onDraftChange(channel.id, event.target.value);
-              if (sendError) {
-                setSendError(null);
-              }
-            }}
-          />
-          {streamingHere ? (
-            <button
-              type="button"
-              className="send on"
-              aria-label="Stop the answer"
-              onClick={() => void handleStop()}
-            >
-              <Icon name="stop" />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className={hasText ? "send on" : "send"}
-              aria-label="Send"
-              disabled={!hasText || sending || firstLoad}
-            >
-              <Icon name="send" />
-            </button>
-          )}
-        </form>
-      </div>
+      <Composer
+        channelId={channel.id}
+        channelName={channel.name}
+        draft={draft}
+        streamingHere={streamingHere}
+        otherStreamActive={otherStreamActive}
+        otherStreamChannel={otherStreamChannel}
+        sending={sending}
+        firstLoad={firstLoad}
+        sendError={sendError}
+        wide={wide}
+        onDraftChange={onDraftChange}
+        onClearSendError={handleClearSendError}
+        onSend={handleSend}
+        onEnterSend={handleEnterSend}
+        onStop={handleStop}
+        onOpenChannel={onOpenChannel}
+      />
 
       <Sheet
         open={sheet === "menu"}

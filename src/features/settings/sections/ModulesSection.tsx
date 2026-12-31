@@ -110,7 +110,7 @@ export function ModulesSection() {
             ))}
         </div>
         {!m.enabled && copy.removes.length > 0 && (
-          <div className="mt-auto flex justify-start pt-1">
+          <div className="-ml-2 mt-auto flex justify-start pt-1">
             <Popover
               align="start"
               button={`Remove ${copy.name} data`}

@@ -11,6 +11,32 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
+const IPHONE_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+const LINUX_CHROME_UA =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+
+function setNavigator(userAgent: string, platform: string, maxTouchPoints = 0): void {
+  Object.defineProperty(window.navigator, "userAgent", {
+    configurable: true,
+    value: userAgent,
+  });
+  Object.defineProperty(window.navigator, "platform", {
+    configurable: true,
+    value: platform,
+  });
+  Object.defineProperty(window.navigator, "maxTouchPoints", {
+    configurable: true,
+    value: maxTouchPoints,
+  });
+}
+
+function resetNavigator(): void {
+  delete (window.navigator as unknown as Record<string, unknown>).userAgent;
+  delete (window.navigator as unknown as Record<string, unknown>).platform;
+  delete (window.navigator as unknown as Record<string, unknown>).maxTouchPoints;
+}
+
 function setStandalone(value: boolean): void {
   Object.defineProperty(window.navigator, "standalone", {
     configurable: true,
@@ -34,10 +60,12 @@ describe("More", () => {
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
     setStandalone(true);
+    setNavigator(IPHONE_UA, "iPhone", 5);
   });
 
   afterEach(() => {
     cleanup();
+    resetNavigator();
     vi.unstubAllGlobals();
   });
 
@@ -143,5 +171,44 @@ describe("More", () => {
     await waitFor(() => {
       expect(onSignedOut).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("allows notifications without installing on a computer and uses 'this device' wording", () => {
+    setStandalone(false);
+    setNavigator(LINUX_CHROME_UA, "Linux x86_64", 0);
+    const requestPermission = vi.fn().mockResolvedValue("granted");
+    vi.stubGlobal("Notification", { permission: "default", requestPermission });
+    Object.defineProperty(window.navigator, "serviceWorker", {
+      configurable: true,
+      value: { ready: Promise.resolve({ pushManager: { subscribe: vi.fn(), getSubscription: vi.fn() } }) },
+    });
+
+    const onBackToChat = vi.fn();
+    render(
+      <More
+        reminders={[REMINDER]}
+        vapidPublicKey="dGVzdA"
+        notificationsEnabled={false}
+        connected
+        wide
+        onBackToChat={onBackToChat}
+        onReminderCompleted={vi.fn()}
+        onNotificationsChanged={vi.fn()}
+        onSignedOut={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText("Add to Home Screen first")).not.toBeInTheDocument();
+    const toggle = screen.getByRole("switch", { name: "Notifications on this device" });
+    expect(toggle).toBeEnabled();
+    expect(screen.getByText("Unpairs this device")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Keyboard" })).toBeInTheDocument();
+    expect(screen.getByText("Enter")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to chat" }));
+    expect(onBackToChat).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Sign out/ }));
+    expect(screen.getByRole("dialog", { name: "Sign out of this device?" })).toBeInTheDocument();
   });
 });

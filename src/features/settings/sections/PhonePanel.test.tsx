@@ -131,36 +131,36 @@ describe("PhonePanel", () => {
       "assistant off",
       { ...baseStatus, running: false, problem: "assistant_off" },
       "The assistant is off",
-      "Turn on the assistant above to allow your phone.",
+      "Turn on the assistant above to allow your phone and other computers.",
     ],
     [
       "no host",
       { ...baseStatus, host: "", running: false, problem: "no_host", url: null },
       "Add your PC's Tailscale name",
-      "Save a name ending in .ts.net to start phone access.",
+      "Save a name ending in .ts.net to start phone and computer access.",
     ],
     [
       "port in use",
       { ...baseStatus, running: false, problem: "port_in_use" },
       "Port 47822 is already in use",
-      "Close the program using port 47822, then turn phone access off and on.",
+      "Close the program using port 47822, then turn access off and on.",
     ],
     [
       "disabled",
       { ...baseStatus, enabled: false, running: false, problem: null },
-      "Phone access is off",
+      "Phone and computer access is off",
       undefined,
     ],
     [
       "running",
       baseStatus,
-      "Ready for your phone",
+      "Ready for your phone and other computers",
       "https://my-pc.tail1234.ts.net",
     ],
     [
       "enabled but not running",
       { ...baseStatus, running: false, problem: null },
-      "Phone access isn't running",
+      "Phone and computer access isn't running",
       undefined,
     ],
   ])("shows the readout for %s", async (_name, status, expectedText, expectedDetail) => {
@@ -176,7 +176,7 @@ describe("PhonePanel", () => {
     expect(screen.getByText("tailscale serve --bg 47822")).toBeInTheDocument();
   });
 
-  it("disables Allow my phone until a host is saved, but always lets it turn off", async () => {
+  it("disables Allow phone and other computers until a host is saved, but always lets it turn off", async () => {
     commands.getPhoneStatus.mockResolvedValue({
       ...baseStatus,
       enabled: false,
@@ -187,9 +187,11 @@ describe("PhonePanel", () => {
     });
     renderPanel();
 
-    const offNoHost = await screen.findByRole("switch", { name: "Allow my phone" });
+    const offNoHost = await screen.findByRole("switch", { name: "Allow phone and other computers" });
     expect(offNoHost).toBeDisabled();
-    expect(screen.getByText(/Changing this name signs out all paired phones/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Changing this name signs out all paired phones and computers/i),
+    ).toBeInTheDocument();
     expect(screen.getByPlaceholderText("my-pc.tail1234.ts.net")).toBeInTheDocument();
     cleanup();
 
@@ -203,7 +205,7 @@ describe("PhonePanel", () => {
     });
     renderPanel();
 
-    const onNoHost = await screen.findByRole("switch", { name: "Allow my phone" });
+    const onNoHost = await screen.findByRole("switch", { name: "Allow phone and other computers" });
     expect(onNoHost).toBeEnabled();
     expect(onNoHost).toBeChecked();
     fireEvent.click(onNoHost);
@@ -235,7 +237,7 @@ describe("PhonePanel", () => {
     try {
       renderPanel();
 
-      const pairBtn = await screen.findByRole("button", { name: "Pair a phone" });
+      const pairBtn = await screen.findByRole("button", { name: "Pair a phone or computer" });
       vi.useFakeTimers();
       await act(async () => {
         fireEvent.click(pairBtn);
@@ -267,7 +269,7 @@ describe("PhonePanel", () => {
     const { qc } = renderPanel();
     const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
 
-    const pairBtn = await screen.findByRole("button", { name: "Pair a phone" });
+    const pairBtn = await screen.findByRole("button", { name: "Pair a phone or computer" });
     await waitFor(() => {
       expect(phoneChangedHandler).not.toBeNull();
     });
@@ -288,7 +290,7 @@ describe("PhonePanel", () => {
   it("cancels an active pairing code", async () => {
     renderPanel();
 
-    const pairBtn = await screen.findByRole("button", { name: "Pair a phone" });
+    const pairBtn = await screen.findByRole("button", { name: "Pair a phone or computer" });
     fireEvent.click(pairBtn);
     expect(await screen.findByLabelText("Pairing code")).toHaveTextContent("1234 5678");
 

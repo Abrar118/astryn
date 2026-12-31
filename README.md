@@ -55,16 +55,16 @@ On first run, a picker lets you choose which modules and screens to turn on.
 - **Agent access (MCP)** — Removed on 2026-12-31 at the owner's request.
 - **Coding sessions and pull requests** — after your explicit approval, the local assistant can start an interactive Claude Code or Antigravity session in an allowlisted project folder, or push a non-protected branch by its exact HEAD commit and open a GitHub pull request or GitLab merge request.
 
-### Phone companion
+### Phone and other computers
 
-Reach your local assistant's brief, chat, approvals, and reminders from your iPhone over your private Tailscale network (requires the Assistant module and the assistant to be turned on). Your PC must be on and awake with Astryn running.
+Reach your local assistant's brief, chat, approvals, and reminders from your iPhone, Mac, or Linux PC over your private Tailscale network (requires the Assistant module and the assistant to be turned on). Your PC must be on and awake with Astryn running.
 
 **On your PC:**
 
 1. Install [Tailscale](https://tailscale.com/download) and sign in.
 2. In the Tailscale admin console under **DNS**, turn on **MagicDNS** and **HTTPS certificates**.
 3. Copy your PC's Tailscale name (for example `my-pc.tail1234.ts.net`).
-4. In Astryn, open **Settings → Assistant**, turn on the assistant, enter your PC's Tailscale name under **Phone**, click **Save**, and turn on **Allow my phone**.
+4. In Astryn, open **Settings → Assistant**, turn on the assistant, enter your PC's Tailscale name under **Phone and other computers**, click **Save**, and turn on **Allow phone and other computers**.
 5. Run `tailscale serve --bg 47822` in a terminal on your PC. **Never use `tailscale funnel`** — your assistant must stay on your private tailnet, and Astryn rejects Funnel requests.
 
 **On your iPhone:**
@@ -72,7 +72,14 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 1. Install Tailscale from the App Store and sign in with the **same Tailscale account**.
 2. Keep Tailscale connected and open `https://<your-pc-name>` in Safari.
 3. In Safari, tap **Share → Add to Home Screen**, then open Astryn from the Home Screen. It has its own sign-in, and notifications only work there.
-4. On your PC, click **Pair a phone** in **Settings → Assistant → Phone**, then enter the 8-digit code on your iPhone (the code expires after 5 minutes).
+4. On your PC, click **Pair a phone or computer** in **Settings → Assistant → Phone and other computers**, then enter the 8-digit code on your iPhone (the code expires after 5 minutes).
+
+**On a Mac or Linux PC:**
+
+1. Keep Tailscale connected (signed in with the same account) and open `https://<your-pc-name>` in your browser.
+2. Pairing works directly in the browser tab, and notifications can be turned on without installing where supported (Apple, FCM, and Mozilla push services).
+3. Installing is optional: in Safari on a Mac choose **File → Add to Dock**; in Chrome or Chromium click **Install Astryn** in the address bar.
+4. At widths of 900px and wider, Astryn switches to a three-column layout (channels, conversation, approvals and Today); below 1180px the right column toggles from the **Today** button in the header.
 
 ### WhatsApp
 

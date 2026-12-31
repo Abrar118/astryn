@@ -1,8 +1,21 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Conversation } from "./Conversation";
 import type { ChannelView, MessageRow } from "./api";
+
+const renderCounter = vi.hoisted(() => ({ dayKeyCalls: 0 }));
+
+vi.mock("./events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./events")>();
+  return {
+    ...actual,
+    dhakaDayKey: (...args: Parameters<typeof actual.dhakaDayKey>) => {
+      renderCounter.dayKeyCalls += 1;
+      return actual.dhakaDayKey(...args);
+    },
+  };
+});
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -296,5 +309,193 @@ describe("Conversation", () => {
     textarea.dispatchEvent(enterEvent);
     expect(enterEvent.defaultPrevented).toBe(false);
     expect(screen.getByRole("button", { name: "Send" })).toHaveClass("on");
+  });
+
+  it("in wide mode Enter sends, Shift+Enter adds a line, and IME composition is ignored", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true }))
+      .mockResolvedValueOnce(jsonResponse(202, { ok: true }));
+    const onMessageSent = vi.fn();
+
+    render(
+      <Conversation
+        channel={WORK_CHANNEL}
+        channels={[MAIN_CHANNEL, WORK_CHANNEL]}
+        messages={[]}
+        loading={false}
+        loadError={null}
+        draft="Hello wide"
+        streaming={null}
+        wide
+        onDraftChange={vi.fn()}
+        onBack={vi.fn()}
+        onOpenChannel={vi.fn()}
+        onChannelUpdated={vi.fn()}
+        onChannelDeleted={vi.fn()}
+        onChannelRead={vi.fn()}
+        onMessageSent={onMessageSent}
+        onStopRequested={vi.fn()}
+        onSignedOut={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Back to channels" })).not.toBeInTheDocument();
+    const textarea = screen.getByLabelText("Message in Work");
+
+    const shiftEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      textarea.dispatchEvent(shiftEnter);
+    });
+    expect(shiftEnter.defaultPrevented).toBe(false);
+    expect(onMessageSent).not.toHaveBeenCalled();
+
+    const composing = new KeyboardEvent("keydown", {
+      key: "Enter",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      textarea.dispatchEvent(composing);
+    });
+    expect(composing.defaultPrevented).toBe(false);
+    expect(onMessageSent).not.toHaveBeenCalled();
+
+    const imeKeyCode = fireEvent.keyDown(textarea, { key: "Enter", keyCode: 229 });
+    expect(imeKeyCode).toBe(true);
+    expect(onMessageSent).not.toHaveBeenCalled();
+
+    const sendEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      textarea.dispatchEvent(sendEnter);
+    });
+    expect(sendEnter.defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(onMessageSent).toHaveBeenCalledWith(2, "Hello wide");
+    });
+  });
+
+  it("does not re-render MessageList while streaming or typing", () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+    const messages: MessageRow[] = [
+      { id: 1, role: "user", content: "Hi", createdAt: "2026-12-30T03:00:00Z" },
+    ];
+    const channels = [MAIN_CHANNEL, WORK_CHANNEL];
+    const onDraftChange = vi.fn();
+    const onBack = vi.fn();
+    const onOpenChannel = vi.fn();
+    const onChannelUpdated = vi.fn();
+    const onChannelDeleted = vi.fn();
+    const onChannelRead = vi.fn();
+    const onMessageSent = vi.fn();
+    const onStopRequested = vi.fn();
+    const onSignedOut = vi.fn();
+
+    renderCounter.dayKeyCalls = 0;
+    const { rerender } = render(
+      <Conversation
+        channel={WORK_CHANNEL}
+        channels={channels}
+        messages={messages}
+        loading={false}
+        loadError={null}
+        draft=""
+        streaming={null}
+        onDraftChange={onDraftChange}
+        onBack={onBack}
+        onOpenChannel={onOpenChannel}
+        onChannelUpdated={onChannelUpdated}
+        onChannelDeleted={onChannelDeleted}
+        onChannelRead={onChannelRead}
+        onMessageSent={onMessageSent}
+        onStopRequested={onStopRequested}
+        onSignedOut={onSignedOut}
+      />,
+    );
+    expect(renderCounter.dayKeyCalls).toBe(1);
+
+    renderCounter.dayKeyCalls = 0;
+    for (const text of ["H", "He", "Hello", "Hello world"]) {
+      rerender(
+        <Conversation
+          channel={WORK_CHANNEL}
+          channels={channels}
+          messages={messages}
+          loading={false}
+          loadError={null}
+          draft=""
+          streaming={{ channelId: WORK_CHANNEL.id, text }}
+          onDraftChange={onDraftChange}
+          onBack={onBack}
+          onOpenChannel={onOpenChannel}
+          onChannelUpdated={onChannelUpdated}
+          onChannelDeleted={onChannelDeleted}
+          onChannelRead={onChannelRead}
+          onMessageSent={onMessageSent}
+          onStopRequested={onStopRequested}
+          onSignedOut={onSignedOut}
+        />,
+      );
+    }
+    expect(renderCounter.dayKeyCalls).toBe(0);
+
+    for (const draft of ["a", "ab", "abc"]) {
+      rerender(
+        <Conversation
+          channel={WORK_CHANNEL}
+          channels={channels}
+          messages={messages}
+          loading={false}
+          loadError={null}
+          draft={draft}
+          streaming={{ channelId: WORK_CHANNEL.id, text: "Hello world" }}
+          onDraftChange={onDraftChange}
+          onBack={onBack}
+          onOpenChannel={onOpenChannel}
+          onChannelUpdated={onChannelUpdated}
+          onChannelDeleted={onChannelDeleted}
+          onChannelRead={onChannelRead}
+          onMessageSent={onMessageSent}
+          onStopRequested={onStopRequested}
+          onSignedOut={onSignedOut}
+        />,
+      );
+    }
+    expect(renderCounter.dayKeyCalls).toBe(0);
+
+    const nextMessages: MessageRow[] = [
+      ...messages,
+      { id: 2, role: "assistant", content: "Hello world", createdAt: "2026-12-30T03:01:00Z" },
+    ];
+    rerender(
+      <Conversation
+        channel={WORK_CHANNEL}
+        channels={channels}
+        messages={nextMessages}
+        loading={false}
+        loadError={null}
+        draft="abc"
+        streaming={null}
+        onDraftChange={onDraftChange}
+        onBack={onBack}
+        onOpenChannel={onOpenChannel}
+        onChannelUpdated={onChannelUpdated}
+        onChannelDeleted={onChannelDeleted}
+        onChannelRead={onChannelRead}
+        onMessageSent={onMessageSent}
+        onStopRequested={onStopRequested}
+        onSignedOut={onSignedOut}
+      />,
+    );
+    expect(renderCounter.dayKeyCalls).toBe(2);
   });
 });

@@ -10,6 +10,34 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
+const IPHONE_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+const MAC_SAFARI_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const LINUX_CHROME_UA =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+
+function setNavigator(userAgent: string, platform: string, maxTouchPoints = 0): void {
+  Object.defineProperty(window.navigator, "userAgent", {
+    configurable: true,
+    value: userAgent,
+  });
+  Object.defineProperty(window.navigator, "platform", {
+    configurable: true,
+    value: platform,
+  });
+  Object.defineProperty(window.navigator, "maxTouchPoints", {
+    configurable: true,
+    value: maxTouchPoints,
+  });
+}
+
+function resetNavigator(): void {
+  delete (window.navigator as unknown as Record<string, unknown>).userAgent;
+  delete (window.navigator as unknown as Record<string, unknown>).platform;
+  delete (window.navigator as unknown as Record<string, unknown>).maxTouchPoints;
+}
+
 function setStandalone(standalone: boolean): void {
   Object.defineProperty(window.navigator, "standalone", {
     configurable: true,
@@ -36,10 +64,12 @@ describe("Pair", () => {
   beforeEach(() => {
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
+    setNavigator(IPHONE_UA, "iPhone", 5);
   });
 
   afterEach(() => {
-  cleanup();
+    cleanup();
+    resetNavigator();
     vi.unstubAllGlobals();
   });
 
@@ -110,5 +140,39 @@ describe("Pair", () => {
       "Your PC is off, asleep or not on Tailscale.",
     );
     expect(onPaired).not.toHaveBeenCalled();
+  });
+
+  it("pairs directly on Mac Safari with Add to Dock hint and 'this device' wording", () => {
+    setStandalone(false);
+    setNavigator(MAC_SAFARI_UA, "MacIntel", 0);
+    render(<Pair onPaired={vi.fn()} />);
+
+    expect(screen.getByRole("heading", { name: "Pair this device" })).toBeInTheDocument();
+    expect(screen.getByLabelText("8-digit code")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Device name/)).toHaveValue("Mac");
+    expect(screen.getByText(/File, then Add to Dock/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pair this device" })).toBeInTheDocument();
+  });
+
+  it("pairs directly on Linux Chrome with Install Astryn hint and 'Linux PC' name", () => {
+    setStandalone(false);
+    setNavigator(LINUX_CHROME_UA, "Linux x86_64", 0);
+    render(<Pair onPaired={vi.fn()} />);
+
+    expect(screen.getByRole("heading", { name: "Pair this device" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Device name/)).toHaveValue("Linux PC");
+    expect(screen.getByText(/Install Astryn/)).toBeInTheDocument();
+    expect(screen.getByText(/address bar/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pair this device" })).toBeInTheDocument();
+  });
+
+  it("uses 'Computer' and 'this device' for other computers", () => {
+    setStandalone(false);
+    setNavigator("Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Win32", 0);
+    render(<Pair onPaired={vi.fn()} />);
+
+    expect(screen.getByRole("heading", { name: "Pair this device" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Device name/)).toHaveValue("Computer");
+    expect(screen.getByRole("button", { name: "Pair this device" })).toBeInTheDocument();
   });
 });

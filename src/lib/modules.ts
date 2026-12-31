@@ -180,7 +180,7 @@ type ModuleDef = {
  * capabilities) plus its user-facing name, icon and copy. Order is display order.
  */
 export const MODULES: Record<ModuleId, ModuleDef> = {
-  linear: { kind: "provider", provides: ["tracker", "notifications"], requires: [], optional: [], name: "Linear", icon: LinearIcon, description: "Issues, calendar, dependencies and inbox.", removes: ["Linear API key", "cached issues"] },
+  linear: { kind: "provider", provides: ["tracker", "notifications"], requires: [], optional: [], name: "Linear", icon: LinearIcon, description: "Issues, calendar and inbox.", removes: ["Linear API key", "cached issues"] },
   github: { kind: "provider", provides: ["code-host", "docs-source"], requires: [], optional: [], name: "GitHub", icon: GitHubIcon, description: "Pull requests and repository documentation.", removes: ["GitHub token", "favorite repositories", "cached pull requests", "cached docs files"] },
   slack: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Slack", icon: SlackIcon, description: "Messages and mentions from your workspace.", removes: ["Slack token and cookie", "cached Slack messages"] },
   llm: {
@@ -212,7 +212,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     removes: ["all local spaces, lists and tasks", "their workflows, sprints and labels"],
     warning: "These tasks exist only on this computer. A final backup is saved to the backups folder first.",
   },
-  jira: { kind: "provider", provides: ["tracker"], requires: [], optional: [], name: "Jira", icon: JiraIcon, description: "Read-only Jira Cloud tickets in Issues, Calendar and Dependencies.", removes: ["Jira API token", "site, email and chosen projects", "cached Jira tickets"] },
+  jira: { kind: "provider", provides: ["tracker"], requires: [], optional: [], name: "Jira", icon: JiraIcon, description: "Read-only Jira Cloud tickets in Issues and Calendar.", removes: ["Jira API token", "site, email and chosen projects", "cached Jira tickets"] },
   bitbucket: { kind: "provider", provides: ["code-host"], requires: [], optional: [], name: "Bitbucket", icon: BitbucketIcon, description: "Pull requests from Bitbucket Cloud.", removes: ["Bitbucket email and API token", "favorite repositories", "cached pull requests"] },
   gitlab: { kind: "provider", provides: ["code-host"], requires: [], optional: [], name: "GitLab", icon: GitLabIcon, description: "Merge requests from GitLab, read through the glab CLI.", removes: ["favorite repositories", "cached merge requests", "the chosen GitLab host (glab keeps its own login)"] },
   clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "ClickUp", icon: ClickUpIcon, description: "ClickUp Docs as a documentation source.", removes: ["ClickUp token", "cached ClickUp Doc pages"] },

@@ -95,4 +95,44 @@ describe("Channels", () => {
     expect(onChannelCreated).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "New channel" })).toBeInTheDocument();
   });
+
+  it("renders compact sidebar rows with Astryn heading, aria-current, and footer", () => {
+    const channels: ChannelView[] = [
+      {
+        id: 1,
+        name: "Main",
+        purpose: "Brief",
+        lastMessage: null,
+        lastRole: null,
+        lastAt: null,
+        unread: false,
+      },
+      {
+        id: 2,
+        name: "Work",
+        purpose: "Tickets",
+        lastMessage: null,
+        lastRole: null,
+        lastAt: null,
+        unread: true,
+      },
+    ];
+
+    render(
+      <Channels
+        channels={channels}
+        compact
+        activeChannelId={2}
+        footer={<button type="button">Reminders and settings</button>}
+        onOpenChannel={vi.fn()}
+        onChannelCreated={vi.fn()}
+        onSignedOut={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Astryn" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Main" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("button", { name: /Work/ })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: "Reminders and settings" })).toBeInTheDocument();
+  });
 });

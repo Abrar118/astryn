@@ -38,39 +38,39 @@ function phoneReadout(status: PhoneStatus): { lamp: Lamp; text: string; detail?:
     return {
       lamp: "warning",
       text: "The assistant is off",
-      detail: "Turn on the assistant above to allow your phone.",
+      detail: "Turn on the assistant above to allow your phone and other computers.",
     };
   }
   if (status.problem === "no_host") {
     return {
       lamp: "warning",
       text: "Add your PC's Tailscale name",
-      detail: "Save a name ending in .ts.net to start phone access.",
+      detail: "Save a name ending in .ts.net to start phone and computer access.",
     };
   }
   if (status.problem === "port_in_use") {
     return {
       lamp: "danger",
       text: "Port 47822 is already in use",
-      detail: "Close the program using port 47822, then turn phone access off and on.",
+      detail: "Close the program using port 47822, then turn access off and on.",
     };
   }
   if (!status.enabled) {
     return {
       lamp: "off",
-      text: "Phone access is off",
+      text: "Phone and computer access is off",
     };
   }
   if (status.running) {
     return {
       lamp: "success",
-      text: "Ready for your phone",
+      text: "Ready for your phone and other computers",
       detail: status.url ?? (status.host ? `https://${status.host}` : undefined),
     };
   }
   return {
     lamp: "neutral",
-    text: "Phone access isn't running",
+    text: "Phone and computer access isn't running",
   };
 }
 
@@ -236,7 +236,7 @@ export function PhonePanel() {
         setSecondsLeft(0);
       }
     } catch (err) {
-      gooeyToast.error("Couldn't update phone access", { description: errorText(err) });
+      gooeyToast.error("Couldn't update phone and computer access", { description: errorText(err) });
       void qc.invalidateQueries({ queryKey: PHONE_QUERY_KEY });
     } finally {
       setBusy(false);
@@ -311,7 +311,7 @@ export function PhonePanel() {
       await removePhone(id);
       await qc.invalidateQueries({ queryKey: PHONE_DEVICES_KEY });
     } catch (err) {
-      gooeyToast.error("Couldn't remove the phone", { description: errorText(err) });
+      gooeyToast.error("Couldn't remove the device", { description: errorText(err) });
     } finally {
       setBusy(false);
     }
@@ -337,14 +337,14 @@ export function PhonePanel() {
       await removeAllPhones();
       await qc.invalidateQueries({ queryKey: PHONE_DEVICES_KEY });
     } catch (err) {
-      gooeyToast.error("Couldn't remove phones", { description: errorText(err) });
+      gooeyToast.error("Couldn't remove paired devices", { description: errorText(err) });
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <SettingsPanel label="Phone">
+    <SettingsPanel label="Phone and other computers">
       <ConnectionReadout {...readout} />
 
       <form noValidate onSubmit={(e) => void handleSaveHost(e)} className="dash-zone flex flex-col gap-2 px-4 py-4">
@@ -370,7 +370,7 @@ export function PhonePanel() {
           </Button>
         </div>
         <p id="phone-tailscale-host-hint" className="text-[12px] text-muted-foreground">
-          Example: my-pc.tail1234.ts.net. Changing this name signs out all paired phones.
+          Example: my-pc.tail1234.ts.net. Changing this name signs out all paired phones and computers.
         </p>
         {hostError && (
           <p role="alert" className="text-[12px] text-destructive">
@@ -380,13 +380,13 @@ export function PhonePanel() {
       </form>
 
       <SettingsZone
-        title="Allow my phone"
-        hint="Lets your paired phone reach the assistant over your private Tailscale network."
+        title="Allow phone and other computers"
+        hint="Lets your paired phone or another computer reach the assistant over your private Tailscale network."
         aside={
           <Switch
-            label="Allow my phone"
+            label="Allow phone and other computers"
             checked={status.enabled}
-            // Turning phone access off must always remain possible, even without a saved name.
+            // Turning access off must always remain possible, even without a saved name.
             disabled={busy || (!hasSavedHost && !status.enabled)}
             onChange={(on) => void handleToggleEnabled(on)}
           />
@@ -395,7 +395,7 @@ export function PhonePanel() {
 
       <SettingsZone
         title="Tailscale Serve command"
-        hint="Run this once on your PC so your phone can connect over HTTPS. Never use tailscale funnel."
+        hint="Run this once on your PC so your phone and other computers can connect over HTTPS. Never use tailscale funnel."
       >
         <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2">
           <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[12px] text-foreground">
@@ -408,8 +408,8 @@ export function PhonePanel() {
       </SettingsZone>
 
       <SettingsZone
-        title="Pair a phone"
-        hint="Generate a one-time code to sign in from your phone. It expires after 5 minutes."
+        title="Pair a phone or computer"
+        hint="Generate a one-time code to sign in from your phone or another computer. It expires after 5 minutes."
         aside={
           <Button
             type="button"
@@ -418,7 +418,7 @@ export function PhonePanel() {
             disabled={busy || !status.running}
             onClick={() => void handleStartPairing()}
           >
-            Pair a phone
+            Pair a phone or computer
           </Button>
         }
       >
@@ -449,7 +449,7 @@ export function PhonePanel() {
       </SettingsZone>
 
       <SettingsZone
-        title="Phones"
+        title="Phones and computers"
         aside={
           phones.length > 0 ? (
             <Button
@@ -465,7 +465,7 @@ export function PhonePanel() {
         }
       >
         {phones.length === 0 ? (
-          <p className="text-[13px] text-muted-foreground">No paired phones yet.</p>
+          <p className="text-[13px] text-muted-foreground">No paired phones or computers yet.</p>
         ) : (
           <ul className="flex flex-col gap-1.5">
             {phones.map((phone) => {

@@ -26,6 +26,7 @@ export interface ApprovalsProps {
   approvals: ApprovalView[];
   loading: boolean;
   loadError: string | null;
+  embedded?: boolean;
   onReload: () => Promise<void> | void;
   onSignedOut: () => void;
 }
@@ -159,6 +160,7 @@ export function Approvals({
   approvals,
   loading,
   loadError,
+  embedded = false,
   onReload,
   onSignedOut,
 }: ApprovalsProps) {
@@ -320,6 +322,201 @@ export function Approvals({
       return timeB - timeA || b.id - a.id;
     });
 
+  const body = (
+    <>
+      <div className="tabs-s">
+        <Segmented
+          label="Which approvals"
+          value={subTab}
+          onChange={setSubTab}
+          options={SUB_TAB_OPTIONS}
+        />
+      </div>
+
+      {loadError && approvals.length === 0 ? (
+        <p className="err" role="alert">
+          <StatusMark kind="urgent" />
+          <span>{loadError}</span>
+        </p>
+      ) : null}
+
+      {loading && approvals.length === 0 ? (
+        <p className="placeholder-note" role="status">
+          Loading approvals…
+        </p>
+      ) : subTab === "waiting" ? (
+        waitingList.length === 0 ? (
+          <p className="placeholder-note">Nothing waiting for your OK.</p>
+        ) : (
+          <div className="approval-stack">
+            {waitingList.map((approval) => {
+              const busy = busyIds.has(approval.id);
+              const uncertain = uncertainIds.has(approval.id);
+              const error = cardErrors[approval.id];
+              const createdLabel = formatDhakaDateTime(approval.createdAt);
+
+              return (
+                <article
+                  key={approval.id}
+                  className="decision"
+                  aria-label={`Needs your OK: ${approval.summary}`}
+                >
+                  <div className="legend">
+                    <StatusMark kind="wait" />
+                    Needs your OK · {formatKindLabel(approval.kind)}
+                    {createdLabel ? (
+                      <>
+                        {" · "}
+                        <time dateTime={approval.createdAt}>{createdLabel}</time>
+                      </>
+                    ) : null}
+                  </div>
+                  <h3>{approval.summary}</h3>
+
+                  <PayloadDetails raw={approval.payload} />
+
+                  {error ? (
+                    <p className="err decision-err" role="alert">
+                      <StatusMark kind={uncertain ? "wait" : "urgent"} />
+                      <span>{error}</span>
+                    </p>
+                  ) : null}
+
+                  <div className="actions">
+                    {uncertain ? (
+                      <button
+                        type="button"
+                        className="btn outline block later"
+                        onClick={() => setSubTab("history")}
+                      >
+                        Check History
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="btn primary"
+                          disabled={busy}
+                          onClick={() => openConfirm(approval)}
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          className="btn danger"
+                          disabled={busy}
+                          onClick={() => void runDecision(approval, { decision: "reject" })}
+                        >
+                          <Icon name="close" />
+                          Reject
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost later"
+                          disabled={busy}
+                          onClick={() => handleNotNow(approval.id)}
+                        >
+                          Not now
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )
+      ) : historyList.length === 0 ? (
+        <p className="placeholder-note">No decided approvals yet.</p>
+      ) : (
+        <ul className="panel history-panel">
+          {historyList.map((approval) => {
+            const info = historyStatus(approval.status);
+            const when = formatDhakaDateTime(approval.decidedAt ?? approval.createdAt);
+            return (
+              <li key={approval.id}>
+                <div className="row">
+                  <StatusMark kind={info.kind} />
+                  <span className="body history-meta">
+                    <span className="t">{approval.summary}</span>
+                    <span className="d">
+                      {info.label}
+                      {when ? ` · ${when}` : ""}
+                    </span>
+                    {approval.result ? (
+                      <span className="receipt-result">{showHidden(approval.result)}</span>
+                    ) : null}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
+  );
+
+  const confirmSheet = (
+    <Sheet
+      open={confirming !== null}
+      onClose={closeConfirm}
+      title="Approve this request?"
+      initialFocusRef={cancelConfirmRef}
+      footer={
+        confirming ? (
+          <>
+            <p className="note">Allows this one change only. Astryn asks again next time.</p>
+            <button
+              type="button"
+              className="btn primary block"
+              disabled={!confirmArmed || busyIds.has(confirming.id)}
+              onClick={() =>
+                void runDecision(confirming, {
+                  decision: "approve",
+                  digest: confirming.digest,
+                })
+              }
+            >
+              {busyIds.has(confirming.id) ? "Sending…" : "Allow once"}
+            </button>
+            <button
+              ref={cancelConfirmRef}
+              type="button"
+              className="btn outline block"
+              disabled={busyIds.has(confirming.id)}
+              onClick={closeConfirm}
+            >
+              Cancel
+            </button>
+          </>
+        ) : null
+      }
+    >
+      {confirming ? (
+        <div className="solid">
+          <p className="confirm-title">{confirming.summary}</p>
+          <PayloadDetails raw={confirming.payload} />
+        </div>
+      ) : null}
+    </Sheet>
+  );
+
+  if (embedded) {
+    return (
+      <section className="wide-approvals" aria-label="Approvals">
+        <div className="wide-right-head">
+          <h3>Approvals</h3>
+          <span className="legend">
+            <StatusMark kind={waitingList.length > 0 ? "wait" : "ok"} />
+            {waitingList.length} waiting
+          </span>
+        </div>
+        {body}
+        {confirmSheet}
+      </section>
+    );
+  }
+
   return (
     <>
       <header className="topbar head">
@@ -330,181 +527,9 @@ export function Approvals({
         </span>
       </header>
       <main className="scroll" tabIndex={0} aria-label="Approvals">
-        <div className="face">
-          <div className="tabs-s">
-            <Segmented
-              label="Which approvals"
-              value={subTab}
-              onChange={setSubTab}
-              options={SUB_TAB_OPTIONS}
-            />
-          </div>
-
-          {loadError && approvals.length === 0 ? (
-            <p className="err" role="alert">
-              <StatusMark kind="urgent" />
-              <span>{loadError}</span>
-            </p>
-          ) : null}
-
-          {loading && approvals.length === 0 ? (
-            <p className="placeholder-note" role="status">
-              Loading approvals…
-            </p>
-          ) : subTab === "waiting" ? (
-            waitingList.length === 0 ? (
-              <p className="placeholder-note">Nothing waiting for your OK.</p>
-            ) : (
-              <div className="approval-stack">
-                {waitingList.map((approval) => {
-                  const busy = busyIds.has(approval.id);
-                  const uncertain = uncertainIds.has(approval.id);
-                  const error = cardErrors[approval.id];
-                  const createdLabel = formatDhakaDateTime(approval.createdAt);
-
-                  return (
-                    <article
-                      key={approval.id}
-                      className="decision"
-                      aria-label={`Needs your OK: ${approval.summary}`}
-                    >
-                      <div className="legend">
-                        <StatusMark kind="wait" />
-                        Needs your OK · {formatKindLabel(approval.kind)}
-                        {createdLabel ? (
-                          <>
-                            {" · "}
-                            <time dateTime={approval.createdAt}>{createdLabel}</time>
-                          </>
-                        ) : null}
-                      </div>
-                      <h3>{approval.summary}</h3>
-
-                      <PayloadDetails raw={approval.payload} />
-
-                      {error ? (
-                        <p className="err decision-err" role="alert">
-                          <StatusMark kind={uncertain ? "wait" : "urgent"} />
-                          <span>{error}</span>
-                        </p>
-                      ) : null}
-
-                      <div className="actions">
-                        {uncertain ? (
-                          <button
-                            type="button"
-                            className="btn outline block later"
-                            onClick={() => setSubTab("history")}
-                          >
-                            Check History
-                          </button>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className="btn primary"
-                              disabled={busy}
-                              onClick={() => openConfirm(approval)}
-                            >
-                              Approve
-                            </button>
-                            <button
-                              type="button"
-                              className="btn danger"
-                              disabled={busy}
-                              onClick={() => void runDecision(approval, { decision: "reject" })}
-                            >
-                              <Icon name="close" />
-                              Reject
-                            </button>
-                            <button
-                              type="button"
-                              className="btn ghost later"
-                              disabled={busy}
-                              onClick={() => handleNotNow(approval.id)}
-                            >
-                              Not now
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )
-          ) : historyList.length === 0 ? (
-            <p className="placeholder-note">No decided approvals yet.</p>
-          ) : (
-            <ul className="panel history-panel">
-              {historyList.map((approval) => {
-                const info = historyStatus(approval.status);
-                const when = formatDhakaDateTime(approval.decidedAt ?? approval.createdAt);
-                return (
-                  <li key={approval.id}>
-                    <div className="row">
-                      <StatusMark kind={info.kind} />
-                      <span className="body history-meta">
-                        <span className="t">{approval.summary}</span>
-                        <span className="d">
-                          {info.label}
-                          {when ? ` · ${when}` : ""}
-                        </span>
-                        {approval.result ? (
-                          <span className="receipt-result">{showHidden(approval.result)}</span>
-                        ) : null}
-                      </span>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
+        <div className="face">{body}</div>
       </main>
-
-      <Sheet
-        open={confirming !== null}
-        onClose={closeConfirm}
-        title="Approve this request?"
-        initialFocusRef={cancelConfirmRef}
-        footer={
-          confirming ? (
-            <>
-              <p className="note">Allows this one change only. Astryn asks again next time.</p>
-              <button
-                type="button"
-                className="btn primary block"
-                disabled={!confirmArmed || busyIds.has(confirming.id)}
-                onClick={() =>
-                  void runDecision(confirming, {
-                    decision: "approve",
-                    digest: confirming.digest,
-                  })
-                }
-              >
-                {busyIds.has(confirming.id) ? "Sending…" : "Allow once"}
-              </button>
-              <button
-                ref={cancelConfirmRef}
-                type="button"
-                className="btn outline block"
-                disabled={busyIds.has(confirming.id)}
-                onClick={closeConfirm}
-              >
-                Cancel
-              </button>
-            </>
-          ) : null
-        }
-      >
-        {confirming ? (
-          <div className="solid">
-            <p className="confirm-title">{confirming.summary}</p>
-            <PayloadDetails raw={confirming.payload} />
-          </div>
-        ) : null}
-      </Sheet>
+      {confirmSheet}
     </>
   );
 }

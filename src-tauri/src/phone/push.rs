@@ -100,7 +100,7 @@ fn generate_key() -> Result<Vapid, String> {
     }
 }
 
-/// Validates an Apple Web Push endpoint URL.
+/// Validates a Web Push endpoint URL (Apple, FCM, or Mozilla).
 pub fn valid_endpoint(raw: &str) -> Option<Url> {
     if raw.chars().count() > MAX_ENDPOINT_CHARS {
         return None;
@@ -129,7 +129,10 @@ pub fn valid_endpoint(raw: &str) -> Option<Url> {
 }
 
 fn allowed_host(host: &str) -> bool {
-    if host == "web.push.apple.com" {
+    if matches!(
+        host,
+        "web.push.apple.com" | "fcm.googleapis.com" | "updates.push.services.mozilla.com"
+    ) {
         return true;
     }
     match host.strip_suffix(".push.apple.com") {
@@ -360,6 +363,13 @@ mod tests {
             "https://[::1]/abc",
             "https://web.push.apple.com/abc#frag",
             "https://.push.apple.com/abc",
+            "https://fcm.googleapis.com.evil.com/abc",
+            "https://evil-fcm.googleapis.com/abc",
+            "https://x.fcm.googleapis.com/abc",
+            "http://fcm.googleapis.com/fcm/send/abc",
+            "https://updates.push.services.mozilla.com.evil.com/abc",
+            "https://x.updates.push.services.mozilla.com/abc",
+            "http://updates.push.services.mozilla.com/wpush/v2/abc",
         ];
         for url in refused {
             assert!(valid_endpoint(url).is_none(), "expected refusal: {url}");
@@ -375,6 +385,8 @@ mod tests {
             "https://web.push.apple.com/abc",
             "https://api.push.apple.com/x",
             "https://web.push.apple.com:443/abc",
+            "https://fcm.googleapis.com/fcm/send/abc",
+            "https://updates.push.services.mozilla.com/wpush/v2/abc",
         ];
         for url in accepted {
             assert!(valid_endpoint(url).is_some(), "expected acceptance: {url}");

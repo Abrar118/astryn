@@ -13,6 +13,7 @@ export interface TodayProps {
   attention: RankedItem[];
   pendingApprovals: number;
   connected: boolean;
+  embedded?: boolean;
   onOpenApprovals: () => void;
   onAttentionChanged: (itemKey: string, urgent: boolean) => void;
   onSignedOut: () => void;
@@ -58,6 +59,7 @@ export function Today({
   attention,
   pendingApprovals,
   connected,
+  embedded = false,
   onOpenApprovals,
   onAttentionChanged,
   onSignedOut,
@@ -99,39 +101,121 @@ export function Today({
     }
   };
 
+  const statusLegend = (
+    <span className="legend">
+      {connected ? (
+        <>
+          <span className="dot" aria-hidden="true" />
+          Connected
+        </>
+      ) : (
+        <>
+          <StatusMark kind="off" />
+          Offline
+        </>
+      )}
+    </span>
+  );
+
+  const briefSection = (
+    <section className="brief" aria-label="Morning brief">
+      <div className="legend">
+        Morning brief{" "}
+        {brief ? (
+          <time dateTime={brief.createdAt}>{formatBriefTimestamp(brief.createdAt)}</time>
+        ) : null}
+      </div>
+      {briefParagraphs.length > 0 ? (
+        briefParagraphs.map((paragraph, idx) => <p key={idx}>{paragraph}</p>)
+      ) : (
+        <p className="placeholder-note">No brief yet today.</p>
+      )}
+    </section>
+  );
+
+  const attentionSection = (
+    <section aria-label="Needs you">
+      <div className="group-head">
+        <h3>
+          Needs you
+          <span className="count">{attention.length}</span>
+        </h3>
+      </div>
+      {labelError ? (
+        <p className="err decision-err" role="alert">
+          <StatusMark kind="urgent" />
+          <span>{labelError}</span>
+        </p>
+      ) : null}
+      {attention.length === 0 ? (
+        <p className="placeholder-note">Nothing needs you right now.</p>
+      ) : (
+        <ul className="panel">
+          {attention.map((item) => {
+            const urgent = isItemUrgent(item);
+            const expanded = expandedKey === item.key;
+            const detail = formatItemDetail(item);
+            return (
+              <li key={item.key}>
+                <button
+                  type="button"
+                  className="row"
+                  aria-expanded={expanded}
+                  onClick={() => setExpandedKey(expanded ? null : item.key)}
+                >
+                  <StatusMark kind={urgent ? "urgent" : "normal"} />
+                  <span className="body">
+                    <span className="t">{item.title}</span>
+                    {detail ? <span className="d">{detail}</span> : null}
+                  </span>
+                  <span className={urgent ? "u urgent" : "u"}>
+                    {urgent ? "Urgent" : "Not urgent"}
+                  </span>
+                </button>
+                {expanded ? (
+                  <div className="row-more">
+                    <Segmented
+                      label={`How urgent is ${item.title}?`}
+                      value={urgent ? "urgent" : "normal"}
+                      options={URGENCY_OPTIONS}
+                      onChange={(value) => {
+                        if (savingKey !== item.key) {
+                          void handleUrgency(item, value);
+                        }
+                      }}
+                    />
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+
+  if (embedded) {
+    return (
+      <section className="wide-today" aria-label="Today">
+        <div className="wide-right-head">
+          <h3>{formatDhakaHeaderDate()}</h3>
+          {statusLegend}
+        </div>
+        {briefSection}
+        {attentionSection}
+      </section>
+    );
+  }
+
   return (
     <>
       <header className="topbar head date">
         <h2>{formatDhakaHeaderDate()}</h2>
-        <span className="legend">
-          {connected ? (
-            <>
-              <span className="dot" aria-hidden="true" />
-              Connected
-            </>
-          ) : (
-            <>
-              <StatusMark kind="off" />
-              Offline
-            </>
-          )}
-        </span>
+        {statusLegend}
       </header>
       <main className="scroll" tabIndex={0} aria-label="Today">
         <div className="face">
-          <section className="brief" aria-label="Morning brief">
-            <div className="legend">
-              Morning brief{" "}
-              {brief ? (
-                <time dateTime={brief.createdAt}>{formatBriefTimestamp(brief.createdAt)}</time>
-              ) : null}
-            </div>
-            {briefParagraphs.length > 0 ? (
-              briefParagraphs.map((paragraph, idx) => <p key={idx}>{paragraph}</p>)
-            ) : (
-              <p className="placeholder-note">No brief yet today.</p>
-            )}
-          </section>
+          {briefSection}
 
           {pendingApprovals > 0 ? (
             <button type="button" className="ok-row" onClick={onOpenApprovals}>
@@ -146,64 +230,7 @@ export function Today({
             </button>
           ) : null}
 
-          <section aria-label="Needs you">
-            <div className="group-head">
-              <h3>
-                Needs you
-                <span className="count">{attention.length}</span>
-              </h3>
-            </div>
-            {labelError ? (
-              <p className="err decision-err" role="alert">
-                <StatusMark kind="urgent" />
-                <span>{labelError}</span>
-              </p>
-            ) : null}
-            {attention.length === 0 ? (
-              <p className="placeholder-note">Nothing needs you right now.</p>
-            ) : (
-              <ul className="panel">
-                {attention.map((item) => {
-                  const urgent = isItemUrgent(item);
-                  const expanded = expandedKey === item.key;
-                  const detail = formatItemDetail(item);
-                  return (
-                    <li key={item.key}>
-                      <button
-                        type="button"
-                        className="row"
-                        aria-expanded={expanded}
-                        onClick={() => setExpandedKey(expanded ? null : item.key)}
-                      >
-                        <StatusMark kind={urgent ? "urgent" : "normal"} />
-                        <span className="body">
-                          <span className="t">{item.title}</span>
-                          {detail ? <span className="d">{detail}</span> : null}
-                        </span>
-                        <span className={urgent ? "u urgent" : "u"}>
-                          {urgent ? "Urgent" : "Not urgent"}
-                        </span>
-                      </button>
-                      {expanded ? (
-                        <div className="row-more">
-                          <Segmented
-                            label={`How urgent is ${item.title}?`}
-                            value={urgent ? "urgent" : "normal"}
-                            options={URGENCY_OPTIONS}
-                            onChange={(value) => {
-                              if (savingKey !== item.key) {
-                                void handleUrgency(item, value);
-                              }
-                            }}
-                          />
-                        </div>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
+          {attentionSection}
         </div>
       </main>
     </>
