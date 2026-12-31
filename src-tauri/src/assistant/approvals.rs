@@ -24,9 +24,11 @@ const MAX_SUMMARY_TEXT_CHARS: usize = 200;
 const MAX_MEMORY_CHARS: usize = 300;
 const MAX_APPROVAL_AGE: Duration = Duration::hours(24);
 const MAX_APPROVAL_RESULT_CHARS: usize = 2_000;
-const WRONG_DIGEST_MSG: &str = "This changed. Look at it again.";
-const TOO_OLD_MSG: &str = "This request is too old. Ask again.";
-const ALREADY_HANDLED_MSG: &str = "Already handled.";
+pub(crate) const WRONG_DIGEST_MSG: &str = "This changed. Look at it again.";
+pub(crate) const TOO_OLD_MSG: &str = "This request is too old. Ask again.";
+pub(crate) const ALREADY_HANDLED_MSG: &str = "Already handled.";
+pub(crate) const NOT_FOUND_MSG: &str = "Approval request not found.";
+pub(crate) const MODULE_OFF_MSG: &str = "That module is turned off.";
 const MEMORY_FULL_MSG: &str = "Memory is full (50 items). Remove one in Settings first.";
 
 /// Hex SHA-256 of `kind`, `"\n"`, and `payload`.
@@ -347,7 +349,7 @@ where
     let row = store::get_approval(pool, id)
         .await
         .map_err(|_| "Internal error.".to_string())?
-        .ok_or_else(|| "Approval request not found.".to_string())?;
+        .ok_or_else(|| NOT_FOUND_MSG.to_string())?;
 
     if digest(&row.kind, &row.payload) != expected_digest {
         return Err(WRONG_DIGEST_MSG.to_string());
@@ -362,7 +364,7 @@ where
     }
 
     if !module_enabled(&row.kind) {
-        return Err("That module is turned off.".to_string());
+        return Err(MODULE_OFF_MSG.to_string());
     }
 
     let claimed = store::claim_approval(pool, id, &now_str)
@@ -453,7 +455,7 @@ pub(crate) async fn reject_inner(
         return Err(if exists {
             ALREADY_HANDLED_MSG.to_string()
         } else {
-            "Approval request not found.".to_string()
+            NOT_FOUND_MSG.to_string()
         });
     }
     store::get_approval(pool, id)

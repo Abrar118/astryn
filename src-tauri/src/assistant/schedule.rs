@@ -3,6 +3,7 @@
 
 use std::fmt::Write;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::{Duration as StdDuration, Instant};
 
 use serde_json::{json, Value};
@@ -385,7 +386,12 @@ pub(crate) async fn tick_with(
     engine::unload_if_idle(state, instant_now).await;
 }
 
-pub async fn tick(app: &AppHandle) {
+pub enum ScheduledPush {
+    Brief,
+    Reminder,
+}
+
+pub async fn tick(app: &AppHandle, on_push: &(dyn Fn(ScheduledPush) + Send + Sync)) {
     let state = app.state::<AppState>();
     let now = OffsetDateTime::now_utc();
     let instant_now = Instant::now();
@@ -395,7 +401,10 @@ pub async fn tick(app: &AppHandle) {
         &state,
         now,
         instant_now,
-        move |title, body| show_notification(&app_n, title, body),
+        move |title, body| {
+            show_notification(&app_n, title, body);
+            on_push(ScheduledPush::Brief);
+        },
         move || {
             let _ = app_e.emit(BRIEF_CHANGED_EVENT, ());
         },
@@ -410,15 +419,18 @@ fn ticker() -> tokio::time::Interval {
 }
 
 /// Two timers, so a brief that takes minutes never delays a reminder.
-pub fn start(app: AppHandle) {
+pub fn start(app: AppHandle, on_push: impl Fn(ScheduledPush) + Send + Sync + 'static) {
+    let on_push = Arc::new(on_push);
     let reminders = app.clone();
+    let on_reminder = Arc::clone(&on_push);
     tauri::async_runtime::spawn(async move {
         let mut interval = ticker();
         loop {
             interval.tick().await;
             let state = reminders.state::<AppState>();
             remind_with(&state, OffsetDateTime::now_utc(), |title, body| {
-                show_notification(&reminders, title, body)
+                show_notification(&reminders, title, body);
+                on_reminder(ScheduledPush::Reminder);
             })
             .await;
         }
@@ -427,7 +439,7 @@ pub fn start(app: AppHandle) {
         let mut interval = ticker();
         loop {
             interval.tick().await;
-            tick(&app).await;
+            tick(&app, on_push.as_ref()).await;
         }
     });
 }

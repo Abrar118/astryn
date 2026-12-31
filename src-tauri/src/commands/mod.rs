@@ -39,6 +39,7 @@ pub mod local_llm;
 pub mod local_tasks;
 pub mod mcp;
 pub mod modules;
+pub mod phone;
 pub mod reports;
 pub mod slack;
 pub mod teams;
@@ -339,6 +340,7 @@ pub struct AppState {
     /// stops as soon as a newer generation claims this slot.
     pub llm_generation: AtomicU64,
     pub assistant: crate::assistant::engine::AssistantState,
+    pub phone: crate::phone::server::PhoneServer,
     pub bitbucket: crate::bitbucket::BitbucketState,
     pub gitlab: crate::gitlab::GitlabState,
     pub google: crate::google::GoogleState,
@@ -1575,6 +1577,7 @@ pub(crate) async fn test_state(
         clickup_generation: AtomicU64::new(0),
         llm_generation: AtomicU64::new(0),
         assistant: crate::assistant::engine::AssistantState::default(),
+        phone: crate::phone::server::PhoneServer::default(),
         bitbucket: BitbucketState::new(
             Arc::new(crate::bitbucket::fake::FakeBitbucketCreds(None)),
             BitbucketClient::new().unwrap(),

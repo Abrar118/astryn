@@ -131,6 +131,23 @@ must remain stable belong in `public/`; reuse `public/icons/` and the existing
   identical across platforms. Run keyring calls off the async executor
   (`spawn_blocking`).
 
+## Phone Server Security
+
+- Bind to `127.0.0.1:47822` only (reached through `tailscale serve --bg 47822`);
+  enforce `phone/guard.rs` middleware on every route (including 404/405): reject
+  `Tailscale-Funnel-Request`, require exact single `Host` (`*.ts.net`, no port or
+  path), require exact `Origin` and `application/json` on non-GET requests, and
+  require a valid `__Host-astryn` (`HttpOnly; Secure; SameSite=Strict; Path=/`)
+  session cookie on `/api/*` except `POST /api/pair`.
+- Store only SHA-256 hashes of session tokens (capped at 10, 30-day idle /
+  90-day max age), keep the P-256 VAPID key in the keychain (`phone_vapid_key`),
+  never return tokens/hashes/keys to clients, and wipe all sessions whenever the
+  configured host changes or `Llm` data is removed.
+- Never allow `replace: true` from phone chat, require `(kind, payload)` digest
+  matching for approvals, keep SSE capped at 4 streams per session and close
+  streams on removal, and send only empty Web Push wake-ups to validated
+  `https://web.push.apple.com` / `https://*.push.apple.com` URLs.
+
 ## Product Conventions
 
 - All product date bucketing and work-week logic uses `Asia/Dhaka`; the week

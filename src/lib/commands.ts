@@ -1688,3 +1688,38 @@ export const approveAssistantAction = (id: number, digest: string): Promise<Omit
   invoke("approve_assistant_action", { id, digest });
 export const rejectAssistantAction = (id: number): Promise<Omit<AssistantApproval, "digest">> =>
   invoke("reject_assistant_action", { id });
+
+// ---- Phone companion (loopback server behind Tailscale Serve) ----
+
+export type PhoneProblem = "assistant_off" | "no_host" | "port_in_use";
+
+export type PhoneStatus = {
+  enabled: boolean;
+  host: string;
+  running: boolean;
+  problem: PhoneProblem | null;
+  command: string;
+  url: string | null;
+};
+
+export type PhonePairingCode = {
+  code: string;
+  expiresInSeconds: number;
+};
+
+export type PhoneDevice = {
+  id: number;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string;
+  notifications: boolean;
+};
+
+export const getPhoneStatus = (): Promise<PhoneStatus> => invoke("get_phone_status");
+export const setPhoneAccess = (enabled: boolean, host: string): Promise<PhoneStatus> =>
+  invoke("set_phone_access", { enabled, host });
+export const startPhonePairing = (): Promise<PhonePairingCode> => invoke("start_phone_pairing");
+export const cancelPhonePairing = (): Promise<void> => invoke("cancel_phone_pairing");
+export const listPhones = (): Promise<PhoneDevice[]> => invoke("list_phones");
+export const removePhone = (id: number): Promise<void> => invoke("remove_phone", { id });
+export const removeAllPhones = (): Promise<void> => invoke("remove_all_phones");

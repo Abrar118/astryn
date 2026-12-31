@@ -16,8 +16,8 @@ use crate::assistant::{approvals, chat, engine, items, schedule, store, tools, t
 use crate::generators::presets;
 use crate::google::calendar;
 
-const MAX_HISTORY_LIST: i64 = 100;
-const MAX_APPROVAL_LIST: i64 = 100;
+pub(crate) const MAX_HISTORY_LIST: i64 = 100;
+pub(crate) const MAX_APPROVAL_LIST: i64 = 100;
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -62,7 +62,7 @@ async fn set_assistant_settings_logic(
         .map_err(CmdError::Assistant)
 }
 
-async fn label_attention_logic(
+pub(crate) async fn label_attention_logic(
     state: &AppState,
     item_key: &str,
     urgent: bool,
@@ -81,9 +81,7 @@ async fn label_attention_logic(
         .map_err(|_| CmdError::Internal)
 }
 
-#[tauri::command]
-pub async fn assistant_status(state: State<'_, AppState>) -> Result<AssistantStatus, CmdError> {
-    state.require(crate::modules::ModuleId::Llm)?;
+pub(crate) async fn assistant_status_logic(state: &AppState) -> Result<AssistantStatus, CmdError> {
     let settings = engine::load_settings(&state.pool)
         .await
         .map_err(CmdError::Assistant)?;
@@ -106,7 +104,7 @@ pub async fn assistant_status(state: State<'_, AppState>) -> Result<AssistantSta
             other_model: None,
         });
     }
-    let Ok((router, model)) = engine::connect(&state).await else {
+    let Ok((router, model)) = engine::connect(state).await else {
         return Ok(AssistantStatus {
             enabled: true,
             configured: true,
@@ -167,6 +165,52 @@ pub async fn assistant_status(state: State<'_, AppState>) -> Result<AssistantSta
     }
 }
 
+pub(crate) fn cancel_chat_logic(state: &AppState) {
+    state
+        .assistant
+        .chat_generation
+        .fetch_add(1, Ordering::SeqCst);
+}
+
+pub(crate) async fn assistant_history_logic(
+    state: &AppState,
+) -> Result<Vec<store::MessageRow>, CmdError> {
+    store::list_messages(&state.pool, MAX_HISTORY_LIST)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+pub(crate) async fn complete_assistant_reminder_logic(
+    state: &AppState,
+    id: i64,
+) -> Result<bool, CmdError> {
+    let now_str = calendar::format_instant(OffsetDateTime::now_utc());
+    store::complete_reminder(&state.pool, id, &now_str)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+pub(crate) async fn list_assistant_approvals_logic(
+    state: &AppState,
+) -> Result<Vec<ApprovalView>, CmdError> {
+    let rows = store::list_approvals(&state.pool, MAX_APPROVAL_LIST)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let digest = approvals::digest(&row.kind, &row.payload);
+            ApprovalView { row, digest }
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn assistant_status(state: State<'_, AppState>) -> Result<AssistantStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    assistant_status_logic(&state).await
+}
+
 #[tauri::command]
 pub async fn get_assistant_settings(
     state: State<'_, AppState>,
@@ -179,11 +223,14 @@ pub async fn get_assistant_settings(
 
 #[tauri::command]
 pub async fn set_assistant_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     settings: engine::Settings,
 ) -> Result<engine::Settings, CmdError> {
     state.require(crate::modules::ModuleId::Llm)?;
-    set_assistant_settings_logic(&state, settings).await
+    let updated = set_assistant_settings_logic(&state, settings).await?;
+    state.phone.apply(&app).await;
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -283,10 +330,7 @@ pub async fn assistant_send(
 #[tauri::command]
 pub async fn assistant_cancel(state: State<'_, AppState>) -> Result<(), CmdError> {
     state.require(crate::modules::ModuleId::Llm)?;
-    state
-        .assistant
-        .chat_generation
-        .fetch_add(1, Ordering::SeqCst);
+    cancel_chat_logic(&state);
     Ok(())
 }
 
@@ -295,9 +339,7 @@ pub async fn assistant_history(
     state: State<'_, AppState>,
 ) -> Result<Vec<store::MessageRow>, CmdError> {
     state.require(crate::modules::ModuleId::Llm)?;
-    store::list_messages(&state.pool, MAX_HISTORY_LIST)
-        .await
-        .map_err(|_| CmdError::Internal)
+    assistant_history_logic(&state).await
 }
 
 #[tauri::command]
@@ -367,10 +409,7 @@ pub async fn complete_assistant_reminder(
     id: i64,
 ) -> Result<(), CmdError> {
     state.require(crate::modules::ModuleId::Llm)?;
-    let now_str = calendar::format_instant(OffsetDateTime::now_utc());
-    store::complete_reminder(&state.pool, id, &now_str)
-        .await
-        .map_err(|_| CmdError::Internal)?;
+    complete_assistant_reminder_logic(&state, id).await?;
     Ok(())
 }
 
@@ -391,16 +430,7 @@ pub async fn list_assistant_approvals(
     state: State<'_, AppState>,
 ) -> Result<Vec<ApprovalView>, CmdError> {
     state.require(crate::modules::ModuleId::Llm)?;
-    let rows = store::list_approvals(&state.pool, MAX_APPROVAL_LIST)
-        .await
-        .map_err(|_| CmdError::Internal)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let digest = approvals::digest(&row.kind, &row.payload);
-            ApprovalView { row, digest }
-        })
-        .collect())
+    list_assistant_approvals_logic(&state).await
 }
 
 #[tauri::command]

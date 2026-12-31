@@ -41,6 +41,11 @@ hmac = "0.12"
 sha1 = "0.10"
 sha2 = "0.10"
 getrandom = "0.3"
+# Phone access: a loopback HTTP server and the Web Push signing key.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+hyper = { version = "1", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["server", "http1", "tokio", "service"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 # Local embeddings for docs search (pure Rust, no native ML library).
 candle-core = "0.11"
 candle-nn = "0.11"

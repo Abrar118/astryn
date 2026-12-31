@@ -487,7 +487,14 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "delete_assistant_reminder"
         | "list_assistant_approvals"
         | "approve_assistant_action"
-        | "reject_assistant_action" => Some(ModuleId::Llm),
+        | "reject_assistant_action"
+        | "get_phone_status"
+        | "set_phone_access"
+        | "start_phone_pairing"
+        | "cancel_phone_pairing"
+        | "list_phones"
+        | "remove_phone"
+        | "remove_all_phones" => Some(ModuleId::Llm),
         "generate_report" | "cancel_report" | "get_report_sections" | "set_report_sections" => {
             Some(ModuleId::Reports)
         }
@@ -638,6 +645,7 @@ mod tests {
             ("reports.rs", include_str!("../commands/reports.rs")),
             ("local_llm.rs", include_str!("../commands/local_llm.rs")),
             ("assistant.rs", include_str!("../commands/assistant.rs")),
+            ("phone.rs", include_str!("../commands/phone.rs")),
             ("local_tasks.rs", include_str!("../commands/local_tasks.rs")),
             ("bitbucket.rs", include_str!("../commands/bitbucket.rs")),
             ("gitlab.rs", include_str!("../commands/gitlab.rs")),
