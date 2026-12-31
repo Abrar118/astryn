@@ -12,7 +12,7 @@ import {
   type GoogleAccountStatus,
   type GoogleDriveFolder,
 } from "@/lib/commands";
-import { useDocsSources } from "@/lib/queries";
+import { refreshDocsSource, useDocsSources } from "@/lib/queries";
 import { SettingsZone } from "../SettingsPanel";
 
 const isDrive = (f: GoogleDriveFolder) => f.location.startsWith("drive/");
@@ -67,8 +67,13 @@ export function GoogleDrivePanel({ accounts }: { accounts: GoogleAccountStatus[]
     setAdding(f.location);
     try {
       const saved = await addGdriveDocsSource(accountId, f.location);
-      gooeyToast.success(`Added ${saved.name}`);
+      gooeyToast.success(`Added ${saved.name}. Syncing it now.`);
       for (const key of ["docs-sources", "docs-status", "docs-index-status"]) void qc.invalidateQueries({ queryKey: [key] });
+      void refreshDocsSource(qc, saved.id).catch((err) => {
+        gooeyToast.error(`Couldn't sync ${saved.name}`, {
+          description: `${errorText(err)} Open it in Docs to try again.`,
+        });
+      });
     } catch (err) {
       gooeyToast.error("Could not add the Drive folder", { description: errorText(err) });
     } finally {

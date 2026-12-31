@@ -1205,11 +1205,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: auto;
+  height: 26px;
+  padding: 0 10px;
   border-radius: 9999px;
-  font-size: 20px;
-  font-weight: 400;
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
 }

@@ -35,9 +35,13 @@ import { useGoogleCalendarSync, useGoogleEvents, useGoogleReady } from "@/lib/go
 import type { GoogleEvent } from "@/lib/commands";
 import { eventAccent } from "./eventStyle";
 import { GoogleEventDetail, type EventAnchor } from "./GoogleEventDetail";
-import { dhakaWallClock, eventStartLabel, eventTimeLabel, isShortEvent, toCalendarEvent } from "./googleEvents";
-import { FilterBar } from "./FilterBar";
+import { MONTHS, dhakaWallClock, eventStartLabel, eventTimeLabel, isShortEvent, toCalendarEvent } from "./googleEvents";
+import { CalendarFilters } from "./CalendarFilters";
+import { isTaskShown, useHiddenTaskFilters } from "./taskFilters";
 import { UnscheduledRail } from "./UnscheduledRail";
+
+/** Always query "my tasks" in every tracker; the Filters menu hides subsets locally. */
+const CALENDAR_FILTERS: TaskFilters = { assigneeId: ME };
 
 /** FullCalendar's clock: now as an Asia/Dhaka wall time, so "today" and the now-line follow the product zone. */
 const dhakaNow = () => dhakaWallClock(new Date().toISOString());
@@ -199,17 +203,16 @@ export function CalendarPage() {
     type: "dayGridMonth",
     showsToday: true,
   });
-  // Defaults to "my tasks" in every tracker; undefined assignee means "All assignees".
-  const [filters, setFilters] = useState<TaskFilters>({ assigneeId: ME });
   const [colorBy, setColorBy] = useState<"state" | "priority">("state");
+  const hiddenTasks = useHiddenTaskFilters();
   const [, setParams] = useSearchParams();
   const update = useUpdateTask();
   const { openMenu } = useIssueMenu();
   const workdays = useWorkdays();
   const hiddenDays = useMemo(() => hiddenDaysFor(workdays), [workdays]);
 
-  const { data: scheduled } = useCalendarTasks(range, filters);
-  const { data: unscheduled } = useUnscheduledTasks(filters);
+  const { data: scheduled } = useCalendarTasks(range, CALENDAR_FILTERS);
+  const { data: unscheduled } = useUnscheduledTasks(CALENDAR_FILTERS);
   const { data: allIssues } = useTasks({});
   useGoogleCalendarSync();
   const { accounts: calendarAccounts } = useGoogleReady("google-calendar");
@@ -229,11 +232,19 @@ export function CalendarPage() {
   const issuesById = useMemo(() => new Map((allIssues ?? []).map((i) => [i.id, i])), [allIssues]);
 
   const googleInputs = useMemo(() => (googleEvents ?? []).map(toCalendarEvent), [googleEvents]);
+  const visibleScheduled = useMemo(
+    () => (scheduled ?? []).filter((t) => isTaskShown(t, hiddenTasks)),
+    [scheduled, hiddenTasks],
+  );
+  const visibleUnscheduled = useMemo(
+    () => (unscheduled ?? []).filter((t) => isTaskShown(t, hiddenTasks)),
+    [unscheduled, hiddenTasks],
+  );
 
   const events = useMemo(
     () => [
       ...googleInputs,
-      ...(scheduled ?? [])
+      ...visibleScheduled
         .filter((i) => i.dueDate)
         .map((i) => {
           const { color, overdue } = eventAccent(i, colorBy, today);
@@ -251,7 +262,7 @@ export function CalendarPage() {
           };
         }),
     ],
-    [googleInputs, scheduled, colorBy, today],
+    [googleInputs, visibleScheduled, colorBy, today],
   );
 
   const renderDayHeader = (arg: DayHeaderContentArg) => {
@@ -261,7 +272,7 @@ export function CalendarPage() {
       <div className="cal-head">
         <span className="cal-head-day">{day}</span>
         <span className="cal-head-num" data-today={arg.isToday ? "true" : undefined}>
-          {arg.date.getDate()}
+          {`${MONTHS[arg.date.getMonth()]} ${arg.date.getDate()}`}
         </span>
       </div>
     );
@@ -333,8 +344,8 @@ export function CalendarPage() {
               <ChevronRight />
             </Button>
           </div>
-          <FilterBar filters={filters} colorBy={colorBy} onFilters={setFilters} onColorBy={setColorBy} />
-          <div role="group" aria-label="Calendar view" className="face-segment">
+          <CalendarFilters colorBy={colorBy} onColorBy={setColorBy} />
+          <div role="group" aria-label="Calendar view" className="face-segment ml-auto">
             {VIEWS.map((v) => (
               <button
                 key={v.value}
@@ -396,7 +407,7 @@ export function CalendarPage() {
           />
         </div>
         <UnscheduledRail
-          issues={unscheduled ?? []}
+          issues={visibleUnscheduled}
           onOpen={(id) => setParams({ issue: id })}
           onContextMenu={(e, id) => openMenu(e, id)}
           onCollapseChange={handleRailLayout}

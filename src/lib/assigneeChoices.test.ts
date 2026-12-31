@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assigneeChoices } from "./FilterBar";
+import { assigneeChoices } from "./assigneeChoices";
 import { ME } from "@/lib/tracker";
 
 describe("assigneeChoices", () => {
