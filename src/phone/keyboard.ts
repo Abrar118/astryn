@@ -1,5 +1,8 @@
 import { useEffect } from "react";
 
+/** The keyboard is still sliding in or out at these times after focus moves. */
+const SETTLE_MS = [100, 350, 700];
+
 export function computeKeyboardInset(
   layoutHeight: number,
   visualHeight: number,
@@ -30,12 +33,25 @@ export function attachKeyboardInset(
     root.style.setProperty("--kb", `${inset > height - win.innerHeight ? inset : 0}px`);
   };
 
+  // iOS can report the height before the keyboard's tick-mark bar is up, and
+  // then say nothing more, so measure again once it has settled.
+  let timers: number[] = [];
+  const settle = () => {
+    timers.forEach((t) => win.clearTimeout(t));
+    timers = SETTLE_MS.map((ms) => win.setTimeout(update, ms));
+  };
+
   update();
+  win.addEventListener("focusin", settle);
+  win.addEventListener("focusout", settle);
   vv.addEventListener("resize", update);
   vv.addEventListener("scroll", update);
   win.addEventListener("resize", update);
 
   return () => {
+    timers.forEach((t) => win.clearTimeout(t));
+    win.removeEventListener("focusin", settle);
+    win.removeEventListener("focusout", settle);
     vv.removeEventListener("resize", update);
     vv.removeEventListener("scroll", update);
     win.removeEventListener("resize", update);
