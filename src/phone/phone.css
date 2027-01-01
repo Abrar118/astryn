@@ -894,7 +894,7 @@ button.row:hover {
 .brief p {
   line-height: 1.55;
   text-wrap: pretty;
-  font-size: 16.5px;
+  font-size: 15px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -909,7 +909,7 @@ button.row:hover {
   margin: 10px 0;
   padding-left: 22px;
   color: var(--muted-fg);
-  font-size: 16.5px;
+  font-size: 15px;
   line-height: 1.55;
 }
 
