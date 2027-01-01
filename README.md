@@ -69,7 +69,7 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 2. In the Tailscale admin console under **DNS**, turn on **MagicDNS** and **HTTPS certificates**.
 3. Copy your PC's Tailscale name (for example `my-pc.tail1234.ts.net`).
 4. In Astryn, open **Settings → Assistant**, turn on the assistant, enter your PC's Tailscale name under **Phone and other computers**, click **Save**, and turn on **Allow phone and other computers**.
-5. Run `tailscale serve --bg 47822` in a terminal on your PC. **Never use `tailscale funnel`** — your assistant must stay on your private tailnet, and Astryn rejects Funnel requests.
+5. Under **HTTPS access through Tailscale**, click **Turn on** (or run `tailscale serve --bg 47822` in a terminal). **Never use `tailscale funnel`** — your assistant must stay on your private tailnet, and Astryn rejects Funnel requests.
 
 **On your iPhone:**
 

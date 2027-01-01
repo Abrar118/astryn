@@ -1856,6 +1856,17 @@ export const listPhones = (): Promise<PhoneDevice[]> => invoke("list_phones");
 export const removePhone = (id: number): Promise<void> => invoke("remove_phone", { id });
 export const removeAllPhones = (): Promise<void> => invoke("remove_all_phones");
 
+export type TailscaleStatus = {
+  installed: boolean;
+  signedIn: boolean;
+  name: string | null;
+  serving: "off" | "astryn" | "other";
+  approvalUrl: string | null;
+};
+export const getTailscaleStatus = (): Promise<TailscaleStatus> => invoke("get_tailscale_status");
+export const setTailscaleServe = (on: boolean): Promise<TailscaleStatus> =>
+  invoke("set_tailscale_serve", { on });
+
 // ---- News ----
 
 export type NewsReport = {

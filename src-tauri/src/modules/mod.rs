@@ -530,7 +530,9 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "cancel_phone_pairing"
         | "list_phones"
         | "remove_phone"
-        | "remove_all_phones" => Some(ModuleId::Llm),
+        | "remove_all_phones"
+        | "get_tailscale_status"
+        | "set_tailscale_serve" => Some(ModuleId::Llm),
         "generate_report" | "cancel_report" | "get_report_sections" | "set_report_sections" => {
             Some(ModuleId::Reports)
         }
