@@ -2,7 +2,7 @@
 //! Astryn only ever unloads a model that it loaded itself.
 
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,11 @@ pub(crate) const BUSY_MSG: &str = "Busy.";
 #[derive(Default)]
 pub struct AssistantState {
     pub(super) busy: tokio::sync::Mutex<()>,
+    /// Chat answers queued or running.
+    chats: AtomicUsize,
+    /// A job holds the model and listens to `interrupt`.
+    working: AtomicBool,
+    interrupt: tokio::sync::Notify,
     loaded: std::sync::Mutex<Option<Loaded>>,
     /// Bumped when the assistant is turned off: stops everything.
     pub generation: AtomicU64,
@@ -281,6 +286,62 @@ pub(crate) async fn unload_owned_unlocked(state: &AppState) {
     clear_owned_if(&state.assistant, &model);
 }
 
+/// Counted while a chat answer is wanted; see `AssistantState::chatting`.
+pub(crate) struct Chatting<'a>(&'a AtomicUsize);
+
+impl Drop for Chatting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct Working<'a>(&'a AtomicBool);
+
+impl Drop for Working<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl AssistantState {
+    /// Hold this for a chat answer, so a click on Stop or Unload never cuts it off.
+    pub(crate) fn chatting(&self) -> Chatting<'_> {
+        self.chats.fetch_add(1, Ordering::SeqCst);
+        Chatting(&self.chats)
+    }
+
+    /// Run a job that `claim` may cancel. The caller holds `busy`.
+    async fn interruptible<T>(
+        &self,
+        job: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        let interrupted = self.interrupt.notified();
+        tokio::pin!(interrupted);
+        interrupted.as_mut().enable();
+        self.working.store(true, Ordering::SeqCst);
+        let _working = Working(&self.working);
+        tokio::select! {
+            out = job => out,
+            _ = interrupted => Err("Stopped.".to_string()),
+        }
+    }
+
+    /// The model, for a click that stops or swaps it. A background job gives
+    /// way; a chat answer does not, and then this is `None`.
+    pub(crate) async fn claim(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        if let Ok(guard) = self.busy.try_lock() {
+            return Some(guard);
+        }
+        if self.chats.load(Ordering::SeqCst) > 0 || !self.working.load(Ordering::SeqCst) {
+            return None;
+        }
+        self.interrupt.notify_waiters();
+        tokio::time::timeout(Duration::from_secs(5), self.busy.lock())
+            .await
+            .ok()
+    }
+}
+
 pub(crate) async fn with_model_timed<T, F, Fut>(
     state: &AppState,
     replace: bool,
@@ -297,7 +358,8 @@ where
     if !keep_going() {
         return Err("Stopped.".to_string());
     }
-    run_loaded(state, router, model, replace, timing, keep_going, work).await
+    let job = run_loaded(state, router, model, replace, timing, keep_going, work);
+    state.assistant.interruptible(job).await
 }
 
 /// Load the model (starting the server if it is down) and run `work`. The caller
@@ -384,7 +446,8 @@ where
     if !keep_going() {
         return Err("Stopped.".to_string());
     }
-    run_loaded(state, router, model, replace, timing, keep_going, work).await
+    let job = run_loaded(state, router, model, replace, timing, keep_going, work);
+    state.assistant.interruptible(job).await
 }
 
 pub async fn try_with_model<T, F, Fut>(
@@ -439,6 +502,26 @@ pub async fn shut_down(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_click_takes_the_model_from_a_background_job_but_not_from_a_chat() {
+        let assistant = std::sync::Arc::new(AssistantState::default());
+        let held = assistant.clone();
+        let job = tokio::spawn(async move {
+            let _guard = held.busy.lock().await;
+            held.interruptible(std::future::pending::<Result<(), String>>())
+                .await
+        });
+        while !assistant.working.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+
+        let chat = assistant.chatting();
+        assert!(assistant.claim().await.is_none());
+        drop(chat);
+        assert!(assistant.claim().await.is_some());
+        assert_eq!(job.await.unwrap(), Err("Stopped.".to_string()));
+    }
     use crate::commands::reports::{
         set_llm_config_logic, LLM_BASE_URL_KEY, LLM_MODEL_KEY, LLM_PROVIDER_KEY,
     };

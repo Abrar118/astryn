@@ -679,14 +679,14 @@ impl ServerState {
         }
     }
 
-    /// Stop our own server (never an outside one). Refuses while the assistant
-    /// is writing an answer.
+    /// Stop our own server (never an outside one). Refuses while a chat
+    /// answer is being written; a background job is cancelled.
     pub async fn stop(&self, state: &AppState) -> Result<(), String> {
         let _busy = state
             .assistant
-            .busy
-            .try_lock()
-            .map_err(|_| BUSY_MSG.to_string())?;
+            .claim()
+            .await
+            .ok_or_else(|| BUSY_MSG.to_string())?;
         let (owns_live, died_now) = self.check_process();
         if died_now {
             self.notify_changed();
@@ -730,9 +730,9 @@ impl ServerState {
         }
         let _busy = state
             .assistant
-            .busy
-            .try_lock()
-            .map_err(|_| BUSY_MSG.to_string())?;
+            .claim()
+            .await
+            .ok_or_else(|| BUSY_MSG.to_string())?;
         let router = router_from_saved_config(state).await?;
         let list = router.models().await.map_err(|e| e.to_string())?;
         let others: Vec<String> = list
@@ -776,9 +776,9 @@ impl ServerState {
         }
         let _busy = state
             .assistant
-            .busy
-            .try_lock()
-            .map_err(|_| BUSY_MSG.to_string())?;
+            .claim()
+            .await
+            .ok_or_else(|| BUSY_MSG.to_string())?;
         let router = router_from_saved_config(state).await?;
         router.unload(id).await.map_err(|e| e.to_string())?;
         engine::clear_owned_if(&state.assistant, id);

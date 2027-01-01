@@ -207,7 +207,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     optional: [],
     name: "News",
     icon: Newspaper,
-    description: "News from 26 sources, grouped into stories, with neutral summaries.",
+    description: "News from 48 sources, grouped into stories, with neutral summaries.",
     removes: ["cached news articles and stories", "saved stories and summaries", "cached news images"],
   },
   "link-previews": { kind: "feature", provides: [], requires: [], optional: [], name: "Link previews", icon: Link2, description: "Rich previews for pasted links.", removes: [] },
