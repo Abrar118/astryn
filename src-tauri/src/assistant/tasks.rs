@@ -623,7 +623,8 @@ pub(crate) fn validate_comment(args: &Value) -> Result<ValidatedComment, String>
 
 pub(crate) fn validate_reminder_id(args: &Value) -> Result<i64, String> {
     let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
-    check_allowed_keys(obj, &["id"])?;
+    // A stored approval also carries the reminder it was made for.
+    check_allowed_keys(obj, &["id", "text", "dueAt"])?;
     let id = obj
         .get("id")
         .and_then(Value::as_i64)
@@ -789,6 +790,27 @@ pub(crate) async fn lookup_task(
         }
         _ => Ok(None),
     }
+}
+
+/// What an approval for a reminder stores. SQLite can give a deleted reminder's
+/// id to a new one, so the id alone doesn't say which reminder was approved.
+pub(crate) fn reminder_payload(rem: &ReminderRow) -> Value {
+    json!({ "id": rem.id, "text": rem.text, "dueAt": rem.due_at })
+}
+
+/// The reminder an approval was made for, or "not found" if its id now belongs
+/// to another one.
+pub(crate) async fn approved_reminder(
+    pool: &SqlitePool,
+    args: &Value,
+    require_open: bool,
+) -> Result<ReminderRow, String> {
+    let id = validate_reminder_id(args)?;
+    let rem = lookup_reminder(pool, id, require_open).await?;
+    if reminder_payload(&rem) != *args {
+        return Err(REMINDER_NOT_FOUND_MSG.to_string());
+    }
+    Ok(rem)
 }
 
 pub(crate) async fn lookup_reminder(

@@ -1046,14 +1046,14 @@ pub async fn propose(
     if kind == "complete_reminder" {
         let id = tasks::validate_reminder_id(args)?;
         let rem = tasks::lookup_reminder(pool, id, true).await?;
-        let payload = json!({ "id": rem.id });
+        let payload = tasks::reminder_payload(&rem);
         let summary = tasks::build_reminder_summary("Complete", &rem);
         return store_pending(pool, kind, &payload, summary, now).await;
     }
     if kind == "delete_reminder" {
         let id = tasks::validate_reminder_id(args)?;
         let rem = tasks::lookup_reminder(pool, id, false).await?;
-        let payload = json!({ "id": rem.id });
+        let payload = tasks::reminder_payload(&rem);
         let summary = tasks::build_reminder_summary("Delete", &rem);
         return store_pending(pool, kind, &payload, summary, now).await;
     }
@@ -1656,8 +1656,7 @@ where
     if !llm_active {
         return Err(MODULE_OFF_MSG.to_string());
     }
-    let id = tasks::validate_reminder_id(args)?;
-    let rem = tasks::lookup_reminder(pool, id, true).await?;
+    let rem = tasks::approved_reminder(pool, args, true).await?;
     if !apply(rem.id).await? {
         return Err(tasks::REMINDER_NOT_FOUND_MSG.to_string());
     }
@@ -1681,8 +1680,7 @@ where
     if !llm_active {
         return Err(MODULE_OFF_MSG.to_string());
     }
-    let id = tasks::validate_reminder_id(args)?;
-    let rem = tasks::lookup_reminder(pool, id, false).await?;
+    let rem = tasks::approved_reminder(pool, args, false).await?;
     apply(rem.id).await?;
     Ok(format!(
         "Deleted reminder #{}: \"{}\".",
@@ -4629,48 +4627,56 @@ mod tests {
         .unwrap();
         assert!(cr_sum.contains("Complete reminder"), "{cr_sum}");
         assert!(cr_sum.contains("Call Sam"), "{cr_sum}");
-        let p = pool.clone();
-        let cr_msg = run_complete_reminder(
-            &pool,
-            &json!({ "id": rem_id }),
-            true,
-            move |id| async move {
-                store::complete_reminder(&p, id, now_str)
-                    .await
-                    .map_err(|_| "Internal error.".to_string())
-            },
+        let stored: Value = serde_json::from_str(
+            &store::get_approval(&pool, cr_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .payload,
         )
+        .unwrap();
+        let p = pool.clone();
+        let cr_msg = run_complete_reminder(&pool, &stored, true, move |id| async move {
+            store::complete_reminder(&p, id, now_str)
+                .await
+                .map_err(|_| "Internal error.".to_string())
+        })
         .await
         .unwrap();
         assert!(cr_msg.contains("Completed reminder"), "{cr_msg}");
         // Completing an already-done reminder is refused.
         assert_eq!(
-            run_complete_reminder(&pool, &json!({ "id": rem_id }), true, |_| async {
-                panic!("already done")
+            run_complete_reminder(&pool, &stored, true, |_| async { panic!("already done") })
+                .await
+                .unwrap_err(),
+            tasks::REMINDER_NOT_FOUND_MSG
+        );
+        let p2 = pool.clone();
+        run_delete_reminder(&pool, &stored, true, move |id| async move {
+            store::delete_reminder(&p2, id)
+                .await
+                .map(|_| ())
+                .map_err(|_| "Internal error.".to_string())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            run_delete_reminder(&pool, &stored, true, |_| async {
+                panic!("already deleted")
             })
             .await
             .unwrap_err(),
             tasks::REMINDER_NOT_FOUND_MSG
         );
-        let _ = cr_id;
 
-        let p2 = pool.clone();
-        run_delete_reminder(
-            &pool,
-            &json!({ "id": rem_id }),
-            true,
-            move |id| async move {
-                store::delete_reminder(&p2, id)
-                    .await
-                    .map(|_| ())
-                    .map_err(|_| "Internal error.".to_string())
-            },
-        )
-        .await
-        .unwrap();
+        // A new reminder that gets the old id is not the one that was approved.
+        let reused = store::add_reminder(&pool, "Pay rent", "2099-01-01T00:00:00Z", now_str)
+            .await
+            .unwrap();
+        assert_eq!(reused, rem_id);
         assert_eq!(
-            run_delete_reminder(&pool, &json!({ "id": rem_id }), true, |_| async {
-                panic!("already deleted")
+            run_delete_reminder(&pool, &stored, true, |_| async {
+                panic!("must not delete another reminder")
             })
             .await
             .unwrap_err(),
