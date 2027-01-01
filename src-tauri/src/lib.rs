@@ -472,6 +472,8 @@ pub fn run() {
             commands::phone::list_phones,
             commands::phone::remove_phone,
             commands::phone::remove_all_phones,
+            commands::phone::get_tailscale_status,
+            commands::phone::set_tailscale_serve,
             commands::local_tasks::list_local_tree,
             commands::local_tasks::create_local_space,
             commands::local_tasks::rename_local_space,

@@ -16,6 +16,8 @@ const commands = vi.hoisted(() => ({
   listPhones: vi.fn(),
   removePhone: vi.fn(),
   removeAllPhones: vi.fn(),
+  getTailscaleStatus: vi.fn(),
+  setTailscaleServe: vi.fn(),
   errorText: String,
 }));
 
@@ -88,6 +90,13 @@ beforeEach(() => {
   clipboardWriteText.mockClear();
   isActiveMock.mockReturnValue(true);
   commands.getPhoneStatus.mockResolvedValue(baseStatus);
+  commands.getTailscaleStatus.mockResolvedValue({
+    installed: true,
+    signedIn: true,
+    name: "my-pc.tail1234.ts.net",
+    serving: "off",
+    approvalUrl: null,
+  });
   commands.setPhoneAccess.mockImplementation((enabled: boolean, host: string) =>
     Promise.resolve({
       ...baseStatus,
@@ -334,5 +343,19 @@ describe("PhonePanel", () => {
     await waitFor(() => {
       expect(commands.removeAllPhones).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("turns Tailscale serve on from the app", async () => {
+    commands.setTailscaleServe.mockResolvedValue({
+      installed: true,
+      signedIn: true,
+      name: "my-pc.tail1234.ts.net",
+      serving: "astryn",
+      approvalUrl: null,
+    });
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+    expect(await screen.findByRole("button", { name: "Turn off" })).toBeInTheDocument();
+    expect(commands.setTailscaleServe).toHaveBeenCalledWith(true);
   });
 });

@@ -7,3 +7,4 @@ pub mod push;
 pub mod routes;
 pub mod server;
 pub mod store;
+pub mod tailscale;

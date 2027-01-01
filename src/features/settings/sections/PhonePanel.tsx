@@ -18,6 +18,7 @@ import {
 } from "@/lib/commands";
 import { useModules } from "@/lib/modules";
 import { ConnectionReadout, SettingsPanel, SettingsZone, Switch } from "../SettingsPanel";
+import { TailscaleZone } from "./TailscaleZone";
 
 export const PHONE_QUERY_KEY = ["assistant", "phone"] as const;
 const PHONE_DEVICES_KEY = ["assistant", "phone", "devices"] as const;
@@ -393,19 +394,15 @@ export function PhonePanel() {
         }
       />
 
-      <SettingsZone
-        title="Tailscale Serve command"
-        hint="Run this once on your PC so your phone and other computers can connect over HTTPS. Never use tailscale funnel."
-      >
-        <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2">
-          <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[12px] text-foreground">
-            {command}
-          </code>
-          <Button type="button" variant="ghost" size="sm" onClick={() => void handleCopyCommand()}>
-            Copy
-          </Button>
-        </div>
-      </SettingsZone>
+      <TailscaleZone
+        command={command}
+        savedHost={status.host}
+        onUseName={(name) => {
+          setDraftHost(name);
+          setHostError(null);
+        }}
+        onCopy={() => void handleCopyCommand()}
+      />
 
       <SettingsZone
         title="Pair a phone or computer"

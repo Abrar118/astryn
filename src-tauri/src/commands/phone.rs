@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use super::{AppState, CmdError};
 use crate::assistant::engine as assistant_engine;
-use crate::phone::{events, guard, server, store};
+use crate::phone::{events, guard, server, store, tailscale};
 
 pub const PHONE_CHANGED_EVENT: &str = "phone-changed";
 const PAIRING_EXPIRES_IN_SECONDS: u64 = 300;
@@ -31,6 +31,23 @@ pub struct PhoneStatus {
 pub struct PairingCode {
     pub code: String,
     pub expires_in_seconds: u64,
+}
+
+#[tauri::command]
+pub async fn get_tailscale_status(
+    state: State<'_, AppState>,
+) -> Result<tailscale::Tailscale, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    tailscale::status().await.map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn set_tailscale_serve(
+    state: State<'_, AppState>,
+    on: bool,
+) -> Result<tailscale::Tailscale, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    tailscale::set_serve(on).await.map_err(CmdError::Assistant)
 }
 
 fn tailscale_command() -> String {
