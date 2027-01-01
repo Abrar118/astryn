@@ -1,6 +1,6 @@
 # Astryn
 
-[![Version](https://img.shields.io/badge/release-v5.0.1-E8794B?style=flat-square)](https://github.com/Abrar118/astryn/releases/latest)
+[![Version](https://img.shields.io/badge/release-v6.0.0-E8794B?style=flat-square)](https://github.com/Abrar118/astryn/releases/latest)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
 [![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -8,21 +8,22 @@
 
 **A local-first desktop command center for your work, built for planning instead of managing browser tabs.**
 
-Astryn started as a power client for Linear and has grown into a single fast desktop workspace for the surfaces a day actually touches: **Linear** issues and **local tasks** on one calendar, **GitHub** and **Bitbucket** pull requests, **Slack** and **Microsoft Teams** catch-up boards, a **documentation** browser, and **generated standup and weekly reports**. Every integration is an optional module, cached data stays readable offline, credentials live in the OS keychain, and the whole workspace tabs and splits into two independent panes.
+Astryn started as a power client for Linear and has grown into a single fast desktop workspace for the surfaces a day actually touches: **Linear** issues and **local tasks** on one calendar, **GitHub** and **Bitbucket** pull requests, a **local assistant** that reads your mail and chat and answers from them, **News**, a phone web app, a **documentation** browser, and **generated standup and weekly reports**. Every integration is an optional module, cached data stays readable offline, credentials live in the OS keychain, and the whole workspace tabs and splits into two independent panes.
 
 > Astryn is an independent project and is not affiliated with or endorsed by Linear, GitHub, Atlassian, Slack, Microsoft, or ClickUp.
 
-![The Astryn dashboard: a week-ahead load scale above a ranked queue of overdue tasks, pull requests and mentions](docs/screenshots/dashboard.png)
+![The Today page: counts, the assistant's brief, what needs you and your tickets](docs/screenshots/dashboard.png)
 
 ## Screenshots
 
+![The phone web app: Today, Work, the assistant chat and News](docs/screenshots/phone.png)
+
 | | |
 | --- | --- |
-| | ![Month calendar with tasks on their due dates and an unscheduled rail](docs/screenshots/calendar.png) **Calendar:** month and week views with an unscheduled rail |
-| ![Local tasks board with custom status columns](docs/screenshots/tasks-board.png) **Local tasks:** spaces, lists, custom workflows and five views | ![Issues list grouped by status](docs/screenshots/issues.png) **Issues:** Linear issues grouped and filtered your way |
-| ![A document and an issue open side by side in two panes](docs/screenshots/split.png) **Split view:** two independent panes, here a doc beside an issue | |
-| ![Pull request workspace with review queues and a contribution heatmap](docs/screenshots/pull-requests.png) **Pull requests:** review queues, CI and conflict status | ![Slack catch-up board listing mentions, direct messages, threads and channels](docs/screenshots/slack.png) **Chat catch-up:** unread mentions, messages and threads |
-| ![Reports screen showing a generated daily scrum](docs/screenshots/reports.png) **Reports:** daily scrum and weekly review drafts | ![The dashboard in the light Paper finish](docs/screenshots/dashboard-light.png) **Finishes:** two dark and two light |
+| ![The assistant panel answering beside the Today page](docs/screenshots/assistant.png) **Assistant:** answers from your own data with a local model | ![News stories with topic filters and a reading pane](docs/screenshots/news.png) **News:** tech and research first, with neutral summaries |
+| ![Tickets grouped by status](docs/screenshots/issues.png) **Tickets:** grouped and filtered your way | ![Month calendar with tasks on their due dates](docs/screenshots/calendar.png) **Calendar:** month and week views |
+| ![Pull request workspace with review queues and activity](docs/screenshots/pull-requests.png) **Pull requests:** review queues, CI and conflicts | ![The theme picker in Settings](docs/screenshots/themes.png) **Themes:** 29 light and dark themes |
+| ![The Today page in the Gruvbox Light theme](docs/screenshots/dashboard-light.png) **Light themes** | |
 
 Screenshots show fictional sample data.
 
@@ -30,8 +31,8 @@ Screenshots show fictional sample data.
 
 Download the installer from the [latest release](https://github.com/Abrar118/astryn/releases/latest).
 
-- **Windows (x64):** run `Astryn_5.0.1_x64-setup.exe`. It installs per-user and needs no admin rights. The installer is unsigned, so Windows SmartScreen may warn when you run it.
-- **macOS and Linux:** v5.0.1 has no prebuilt installer yet. [Build from source](#building-installers) on the target OS.
+- **Windows (x64):** run `Astryn_6.0.0_x64-setup.exe`. It installs per-user and needs no admin rights. The installer is unsigned, so Windows SmartScreen may warn when you run it.
+- **macOS and Linux:** v6.0.0 has no prebuilt installer yet. [Build from source](#building-installers) on the target OS.
 
 On first run, a picker lets you choose which modules and screens to turn on.
 
@@ -39,8 +40,8 @@ On first run, a picker lets you choose which modules and screens to turn on.
 
 ### Dashboard
 
-- **Landing view** that opens on launch with at-a-glance readouts, a ranked **attention queue** across your active sources, a due-date load scale, and an agenda for the week.
-- **Source status panel** — shows the state of each integration, and Linear, GitHub and Slack link straight to their Settings panes.
+- **Landing view** that opens on launch with at-a-glance readouts, one line of counts, the assistant's brief, a ranked **attention queue** across your active sources, your tickets, and an agenda for the week.
+- **Source problems** show in the header and link to their settings.
 - **Reads the cache only** — the Dashboard never starts provider syncs of its own; the app shell keeps the cache fresh.
 - **Needs-you queue** also covers GitLab merge requests, failed pipelines, Google Chat mentions and direct messages, and meetings about to start.
 - **New since you last looked** — items that arrived or changed since your last visit come first. Dismiss one with `x`; it comes back when it changes.
@@ -280,7 +281,7 @@ cargo fmt   --manifest-path src-tauri/Cargo.toml -- --check # Rust formatting
 
 ## Current scope
 
-Astryn targets a single-user workflow and currently delivers the dashboard, local tasks, calendar, issue workspace, detail editing, activity timeline, the GitHub and Bitbucket pull-request workspaces, the Slack and Teams catch-up boards, the documentation browser with per-task doc links, the daily and weekly report generators, the inbox, the command palette, and the two-pane split workspace. See [`requirements.md`](requirements.md) for the full plan.
+Astryn targets a single-user workflow and currently delivers the dashboard, local tasks, calendar, issue workspace, detail editing, activity timeline, the GitHub and Bitbucket pull-request workspaces, the local assistant, News, the phone web app, the documentation browser with per-task doc links, the daily and weekly report generators, the inbox, the command palette, and the two-pane split workspace. See [`requirements.md`](requirements.md) for the full plan.
 
 ## Privacy
 
