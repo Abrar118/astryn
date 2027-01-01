@@ -20,6 +20,20 @@ export const THEMES = [
   { id: "dracula", label: "Dracula", scheme: "dark" },
   { id: "one-dark", label: "One Dark", scheme: "dark" },
   { id: "nord", label: "Nord", scheme: "dark" },
+  { id: "gruvbox-dark", label: "Gruvbox Dark", scheme: "dark" },
+  { id: "gruvbox-light", label: "Gruvbox Light", scheme: "light" },
+  { id: "solarized-dark", label: "Solarized Dark", scheme: "dark" },
+  { id: "solarized-light", label: "Solarized Light", scheme: "light" },
+  { id: "rose-pine", label: "Rosé Pine", scheme: "dark" },
+  { id: "rose-pine-moon", label: "Rosé Pine Moon", scheme: "dark" },
+  { id: "rose-pine-dawn", label: "Rosé Pine Dawn", scheme: "light" },
+  { id: "kanagawa", label: "Kanagawa", scheme: "dark" },
+  { id: "everforest-dark", label: "Everforest Dark", scheme: "dark" },
+  { id: "everforest-light", label: "Everforest Light", scheme: "light" },
+  { id: "night-owl", label: "Night Owl", scheme: "dark" },
+  { id: "nightfox", label: "Nightfox", scheme: "dark" },
+  { id: "flexoki-dark", label: "Flexoki Dark", scheme: "dark" },
+  { id: "tokyo-night-day", label: "Tokyo Night Day", scheme: "light" },
 ] as const;
 
 export type ThemeId = (typeof THEMES)[number]["id"];
