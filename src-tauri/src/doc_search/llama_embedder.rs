@@ -344,13 +344,16 @@ mod tests {
         use std::io::{Read, Write};
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        // Answers once per connection, then closes it without announcing that.
+        // Answers once per connection and then goes quiet, keeping it open: a
+        // client that reuses the connection never gets a second answer.
         let server = std::thread::spawn(move || {
+            let mut open = Vec::new();
             for _ in 0..2 {
                 let (mut s, _) = listener.accept().unwrap();
                 let _ = s.read(&mut [0u8; 4096]);
                 s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
                     .unwrap();
+                open.push(s);
             }
         });
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -359,7 +362,11 @@ mod tests {
             .unwrap();
         let http = build_http_client().unwrap();
         for _ in 0..2 {
-            let send = http.post(&url).body("x").send();
+            let send = http
+                .post(&url)
+                .body("x")
+                .timeout(Duration::from_secs(3))
+                .send();
             rt.block_on(async { send.await.unwrap().text().await.unwrap() });
             std::thread::sleep(Duration::from_millis(100));
         }
