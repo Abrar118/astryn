@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { BriefText } from "@/lib/BriefText";
 import { errorText, runAssistantBrief } from "@/lib/commands";
 import { ASSISTANT_KEYS, otherModelName, useBrief } from "@/lib/assistantQueries";
 import { formatDhakaTime } from "./assistantItems";
@@ -65,8 +66,6 @@ export function BriefPanel() {
     }
   };
 
-  const paragraphs = brief ? brief.content.trim().split(/\n\s*\n+/).filter(Boolean) : [];
-
   return (
     <section aria-labelledby={headingId} className="dash-panel p-1">
       <div className="px-4 py-3">
@@ -127,19 +126,10 @@ export function BriefPanel() {
         )}
         {!collapsed && (
           <div id={bodyId} className="mt-2 max-w-[70ch]">
-            {paragraphs.length > 0 ? (
-              paragraphs.map((paragraph, index) => (
-                <p
-                  key={index}
-                  className={
-                    index === 0
-                      ? "whitespace-pre-line text-[14px] leading-[1.6] text-foreground"
-                      : "mt-2 whitespace-pre-line text-[14px] leading-[1.6] text-muted-foreground"
-                  }
-                >
-                  {paragraph}
-                </p>
-              ))
+            {brief?.content.trim() ? (
+              <div className="astryn-prose break-words">
+                <BriefText content={brief.content} />
+              </div>
             ) : (
               <p className="text-[13px] text-muted-foreground">No brief yet.</p>
             )}
