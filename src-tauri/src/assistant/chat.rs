@@ -51,10 +51,77 @@ pub trait ToolRunner {
     ) -> impl Future<Output = Result<Outcome, String>> + Send;
 }
 
+/// Words that mean the answer depends on the owner's data.
+const DATA_WORDS: &[&str] = &[
+    "mail",
+    "mails",
+    "email",
+    "emails",
+    "inbox",
+    "unread",
+    "message",
+    "messages",
+    "msg",
+    "dm",
+    "dms",
+    "chat",
+    "chats",
+    "sent",
+    "said",
+    "reply",
+    "replied",
+    "task",
+    "tasks",
+    "calendar",
+    "meeting",
+    "meetings",
+    "event",
+    "events",
+    "reminder",
+    "reminders",
+    "schedule",
+    "deadline",
+    "week",
+    "linear",
+    "jira",
+    "slack",
+    "teams",
+    "issue",
+    "issues",
+    "ticket",
+    "tickets",
+    "doc",
+    "docs",
+    "file",
+    "files",
+    "check",
+];
+
+/// A model asked about this may answer from memory, so a lookup is required.
+fn needs_lookup(text: &str) -> bool {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| DATA_WORDS.contains(&word))
+}
+
+/// `require` asks for a tool call before the first words of the answer; once a
+/// result is the latest message, the model is free to answer.
+fn request_body(messages: &[Value], tools: &[Value], require: bool) -> Value {
+    let mut body = json!({ "messages": messages });
+    if !tools.is_empty() {
+        body["tools"] = Value::Array(tools.to_vec());
+        if require && messages.last().is_some_and(|m| m["role"] == "user") {
+            body["tool_choice"] = json!("required");
+        }
+    }
+    body
+}
+
 struct RouterClient<'a> {
     router: &'a Router,
     model: &'a str,
     tools: &'a [Value],
+    require_lookup: bool,
 }
 
 impl ChatClient for RouterClient<'_> {
@@ -65,12 +132,8 @@ impl ChatClient for RouterClient<'_> {
         keep_going: &(dyn Fn() -> bool + Send + Sync),
         on_event: &mut (dyn FnMut(ChatEvent) + Send),
     ) -> impl Future<Output = Result<Reply, RouterError>> + Send {
-        let mut body = json!({
-            "messages": messages,
-        });
-        if with_tools && !self.tools.is_empty() {
-            body["tools"] = Value::Array(self.tools.to_vec());
-        }
+        let tools = if with_tools { self.tools } else { &[] };
+        let body = request_body(messages, tools, self.require_lookup);
         self.router
             .chat(self.model, body, CALL_LIMIT, keep_going, on_event)
     }
@@ -597,6 +660,7 @@ pub(crate) async fn send_with_state(
             router: &router,
             model: &model,
             tools: &tool_defs,
+            require_lookup: needs_lookup(&text),
         };
         let answer = run_loop(
             &client,
@@ -1535,6 +1599,23 @@ Prefers short replies.";
         assert_eq!(built[2]["role"], "tool");
         let shown = built[2]["content"].as_str().unwrap();
         assert_eq!(shown.matches("</tool_result").count(), 1, "{shown}");
+    }
+
+    #[test]
+    fn a_question_about_the_owners_data_requires_one_lookup_first() {
+        assert!(needs_lookup("What did Nur Zaman's DM say?"));
+        assert!(needs_lookup("any e-mail today"));
+        assert!(!needs_lookup("Which model are you? Keep it short."));
+        let tools = [json!({})];
+        let asked = [json!({"role": "user"})];
+        let looked = [json!({"role": "user"}), json!({"role": "tool"})];
+        assert_eq!(
+            request_body(&asked, &tools, true)["tool_choice"],
+            "required"
+        );
+        assert!(request_body(&looked, &tools, true)["tool_choice"].is_null());
+        assert!(request_body(&asked, &tools, false)["tool_choice"].is_null());
+        assert!(request_body(&asked, &[], true)["tool_choice"].is_null());
     }
 
     // The Windows main thread has 1 MB of stack and Tauri copies a command's
