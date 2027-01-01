@@ -152,6 +152,10 @@ Slack, Microsoft Teams, Google Chat, Gmail, and Linear notifications stay connec
 
 - **Device-code sign-in** through Microsoft Graph, using your own app registration's client ID. Not yet verified against a live tenant.
 
+### Langfuse traces (optional)
+
+Off by default. Turn on **Settings → Assistant → Langfuse** to send a trace of each chat answer, daily brief, mail triage and notices check to your Langfuse server. It sends the full prompts (chat history, memories, mail and messages), the model's thinking and answers, and every tool call's arguments and result, including Google Classroom and Linear inbox results that Astryn otherwise does not store. Recognised credentials (private keys, bearer tokens, common key prefixes, `password=`, `api_key=`, `token=`) are masked first, which is not a guarantee. The keys are kept in your operating system's secure storage.
+
 ### Documentation browser
 
 - **Three source types** that can be used together:

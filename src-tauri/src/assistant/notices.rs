@@ -13,6 +13,7 @@ use time::{Duration, OffsetDateTime};
 use super::engine;
 use super::items;
 use super::store;
+use super::trace;
 use super::triage;
 use crate::commands::AppState;
 use crate::db::{
@@ -515,9 +516,17 @@ pub async fn check_with_model(state: &AppState, now: OffsetDateTime) -> Vec<Noti
     let keep_ref: &(dyn Fn() -> bool + Send + Sync) = &keep_going;
 
     let run = engine::try_with_model(state, false, keep_ref, |router, model| async move {
-        triage::run_subset(&router, &model, &state.pool, items_ref, now_ref, keep_ref)
-            .await
-            .map_err(|e| e.to_string())
+        let work = async {
+            triage::run_subset(&router, &model, &state.pool, items_ref, now_ref, keep_ref)
+                .await
+                .map_err(|e| e.to_string())
+        };
+        // Started here, so a check that finds the model busy leaves no trace.
+        let task = "Check new mail and messages.".to_string();
+        trace::run("notices-check", None, task, work, |saved| {
+            format!("Sorted {saved} items.")
+        })
+        .await
     })
     .await;
 

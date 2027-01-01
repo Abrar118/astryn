@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::time::Instant;
 
+use super::trace;
 use crate::generators::llm::ThinkFilter;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -302,6 +303,39 @@ impl Router {
         keep_going: &(dyn Fn() -> bool + Send + Sync),
         on_event: &mut (dyn FnMut(ChatEvent) + Send),
     ) -> Result<Reply, RouterError> {
+        let mut counts = None;
+        let Some(call) = trace::generation(model, &body) else {
+            return self
+                .stream_chat(model, body, limit, keep_going, on_event, &mut counts)
+                .await;
+        };
+        let (mut text, mut thinking) = (String::new(), String::new());
+        let result = {
+            let mut tap = |event: ChatEvent| {
+                match &event {
+                    ChatEvent::Text { delta } => text.push_str(delta),
+                    ChatEvent::Thinking { delta } => thinking.push_str(delta),
+                    _ => {}
+                }
+                on_event(event);
+            };
+            self.stream_chat(model, body, limit, keep_going, &mut tap, &mut counts)
+                .await
+        };
+        call.finish(&result, &text, &thinking, counts);
+        result
+    }
+
+    /// `counts` gets the input and output tokens, when the server says.
+    async fn stream_chat(
+        &self,
+        model: &str,
+        body: Value,
+        limit: Duration,
+        keep_going: &(dyn Fn() -> bool + Send + Sync),
+        on_event: &mut (dyn FnMut(ChatEvent) + Send),
+        counts: &mut Option<(u64, u64)>,
+    ) -> Result<Reply, RouterError> {
         let Value::Object(mut map) = body else {
             return Err(RouterError::Bad);
         };
@@ -342,7 +376,6 @@ impl Router {
         let mut tool_calls: BTreeMap<usize, ToolCall> = BTreeMap::new();
         let mut total_args_bytes: usize = 0;
         let mut thinking_room = MAX_THINKING_BYTES;
-        let mut used = None;
 
         loop {
             let chunk_res = {
@@ -390,7 +423,7 @@ impl Router {
                 if v.get("error").is_some_and(|e| !e.is_null()) {
                     return Err(RouterError::Bad);
                 }
-                used = tokens_used(&v).or(used);
+                *counts = tokens_used(&v).or(*counts);
 
                 if let Some(thought) = v
                     .pointer("/choices/0/delta/reasoning_content")
@@ -494,7 +527,7 @@ impl Router {
         Ok(Reply {
             text,
             tool_calls: calls,
-            used,
+            used: counts.map(|(input, output)| input.saturating_add(output)),
         })
     }
 
@@ -609,18 +642,20 @@ fn parse_models(v: &Value) -> Result<Vec<ModelInfo>, RouterError> {
     Ok(out)
 }
 
-/// Tokens in the context after this call: llama.cpp `timings`, else OpenAI `usage`.
-fn tokens_used(v: &Value) -> Option<u64> {
+/// Input and output tokens: llama.cpp `timings`, else OpenAI `usage`.
+fn tokens_used(v: &Value) -> Option<(u64, u64)> {
     let count = |part: &str, key: &str| v.get(part)?.get(key)?.as_u64();
     let timings = || {
-        Some(
-            count("timings", "prompt_n")?
-                .saturating_add(count("timings", "cache_n").unwrap_or(0))
-                .saturating_add(count("timings", "predicted_n")?),
-        )
+        Some((
+            count("timings", "prompt_n")?.saturating_add(count("timings", "cache_n").unwrap_or(0)),
+            count("timings", "predicted_n")?,
+        ))
     };
     let usage = || {
-        Some(count("usage", "prompt_tokens")?.saturating_add(count("usage", "completion_tokens")?))
+        Some((
+            count("usage", "prompt_tokens")?,
+            count("usage", "completion_tokens")?,
+        ))
     };
     timings().or_else(usage)
 }

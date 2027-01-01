@@ -16,7 +16,7 @@ use crate::assistant::router::{ChatEvent, ModelState, RouterError};
 use crate::assistant::triage::RankedItem;
 use crate::assistant::{
     approvals, channels, chat, engine, items, knowledge, projects, schedule, server, sessions,
-    store, tools, triage,
+    store, tools, trace, triage,
 };
 use crate::db;
 use crate::doc_search::engine::Engine;
@@ -286,7 +286,7 @@ pub async fn triage_now(state: State<'_, AppState>, replace: bool) -> Result<usi
     let current_ref = &current;
     let now_str_ref = &now_str;
     let keep_ref: &(dyn Fn() -> bool + Send + Sync) = &keep_going;
-    engine::with_model(state_ref, replace, keep_ref, |router, model| async move {
+    let sorting = engine::with_model(state_ref, replace, keep_ref, |router, model| async move {
         triage::run(
             &router,
             &model,
@@ -297,9 +297,58 @@ pub async fn triage_now(state: State<'_, AppState>, replace: bool) -> Result<usi
         )
         .await
         .map_err(|e| e.to_string())
+    });
+    let task = "Sort mail and messages by priority.".to_string();
+    trace::run("mail-triage", None, task, sorting, |saved| {
+        format!("Sorted {saved} items.")
     })
     .await
     .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn get_langfuse_settings(state: State<'_, AppState>) -> Result<trace::Status, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    trace::status(&state.pool, &state.secret_store)
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn set_langfuse_settings(
+    state: State<'_, AppState>,
+    enabled: bool,
+    host: String,
+    public_key: String,
+    secret_key: String,
+) -> Result<trace::Status, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    trace::save(
+        &state.pool,
+        &state.secret_store,
+        enabled,
+        &host,
+        &public_key,
+        &secret_key,
+    )
+    .await
+    .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn send_langfuse_test_trace(state: State<'_, AppState>) -> Result<String, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    trace::send_test(&state.pool, &state.secret_store)
+        .await
+        .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn remove_langfuse_keys(state: State<'_, AppState>) -> Result<trace::Status, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    trace::remove_keys(&state.pool, &state.secret_store)
+        .await
+        .map_err(CmdError::Assistant)
 }
 
 #[tauri::command]

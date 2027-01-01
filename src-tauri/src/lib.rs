@@ -208,6 +208,10 @@ pub fn run() {
                 &doc_engine,
             ));
             app.manage(doc_engine);
+            let (trace_pool, trace_store) = (pool.clone(), store.clone());
+            tauri::async_runtime::spawn(async move {
+                assistant::trace::load(&trace_pool, &trace_store).await;
+            });
             app.manage(AppState {
                 pool,
                 modules: std::sync::RwLock::new(module_state),
@@ -419,6 +423,10 @@ pub fn run() {
             commands::assistant::get_assistant_brief,
             commands::assistant::list_attention,
             commands::assistant::triage_now,
+            commands::assistant::get_langfuse_settings,
+            commands::assistant::set_langfuse_settings,
+            commands::assistant::send_langfuse_test_trace,
+            commands::assistant::remove_langfuse_keys,
             commands::assistant::label_attention,
             commands::assistant::get_label_stats,
             commands::assistant::assistant_send,

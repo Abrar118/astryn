@@ -16,6 +16,7 @@ use super::router::{ChatEvent, Reply, Router, RouterError};
 use super::skills::{self, SkillInfo};
 use super::store::{self, MemoryRow, MessageRow};
 use super::tools::{self, Outcome};
+use super::trace;
 use crate::commands::AppState;
 use crate::google::calendar;
 
@@ -436,6 +437,7 @@ async fn run_rounds(
                 name: call.name.clone(),
                 args: args.clone(),
             });
+            let started = trace::now();
             let outcome = if tool_chars < MAX_TOOL_CHARS {
                 tools.call(&call.name, &call.arguments).await
             } else {
@@ -443,6 +445,7 @@ async fn run_rounds(
             };
             let ok = outcome.is_ok();
             let text = format_outcome(outcome);
+            trace::tool(&call.name, &call.arguments, started, &text, ok);
             let result = record.keep(&text, MAX_STEP_RESULT_CHARS);
             on_event(ChatEvent::ToolResult {
                 id: call.id.clone(),
@@ -507,7 +510,8 @@ pub(crate) async fn send_with_state(
     let keep_ref: &(dyn Fn() -> bool + Send + Sync) = &keep_going;
     let tool_defs = tools::definitions(state).await;
 
-    engine::with_model(state, replace, keep_ref, |router, model| async move {
+    let asked = text.clone();
+    let answering = engine::with_model(state, replace, keep_ref, |router, model| async move {
         if !keep_ref() {
             return Err(RouterError::Canceled.to_string());
         }
@@ -575,6 +579,10 @@ pub(crate) async fn send_with_state(
             context_used: activity.context_used,
             context_max: activity.context_max,
         })
+    });
+    let session = Some(format!("channel-{channel_id}"));
+    trace::run("chat-response", session, asked, answering, |row| {
+        row.content.clone()
     })
     .await
 }
