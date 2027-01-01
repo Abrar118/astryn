@@ -61,9 +61,10 @@ describe("Conversation", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders markup in model text strictly as plain text with whitespace preserved", async () => {
+  it("formats an answer, opens only web links and keeps HTML as text", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { ok: true }));
-    const raw = "<script>alert(1)</script> **bold** [link](https://example.com)\n  indented";
+    const raw =
+      "<script>alert(1)</script>\n\n**bold** [link](https://example.com) [bad](javascript:alert(1)) ![pic](https://e.com/x.png)";
     const messages: MessageRow[] = [
       { id: 1, role: "assistant", content: raw, createdAt: "2026-12-30T03:00:00Z" },
     ];
@@ -90,10 +91,11 @@ describe("Conversation", () => {
     );
 
     expect(container.querySelector("script")).toBeNull();
-    expect(container.querySelector("a")).toBeNull();
-    expect(container.querySelector("strong")).toBeNull();
-    const msgEl = container.querySelector(".msg.it");
-    expect(msgEl?.textContent).toContain(raw);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("strong")?.textContent).toBe("bold");
+    const links = [...container.querySelectorAll(".msg.it a")];
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://example.com"]);
+    expect(container.querySelector(".msg.it")?.textContent).toContain("<script>alert(1)</script>");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith("/api/channels/2/read", expect.anything());
     });

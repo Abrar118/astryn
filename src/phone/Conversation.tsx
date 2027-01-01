@@ -31,6 +31,7 @@ import {
   type ChannelView,
   type MessageRow,
 } from "./api";
+import { ChatText } from "./ChatText";
 import { MAIN_CHANNEL_ID, channelColorClass } from "./Channels";
 import { dhakaDayKey, formatDhakaDayLabel } from "./events";
 import { Icon, Sheet, StatusMark } from "./ui";
@@ -109,7 +110,7 @@ export const MessageList = memo(function MessageList({
               <div className="msg it">
                 <span className="sr">Astryn: </span>
                 <ActivitySteps steps={msg.activity ?? NO_STEPS} live={false} />
-                {msg.content}
+                <ChatText content={msg.content} />
                 {noLookup(msg) ? <span className="no-lookup">No lookup made</span> : null}
               </div>
             )}
@@ -131,7 +132,7 @@ export const StreamingMessage = memo(function StreamingMessage({
     <div className="msg it">
       <span className="sr">Astryn: </span>
       <ActivitySteps steps={steps} live />
-      <span>{text}</span>
+      <ChatText content={text} />
       <span className="cursor" aria-hidden="true" />
     </div>
   );
