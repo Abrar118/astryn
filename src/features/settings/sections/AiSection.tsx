@@ -216,12 +216,15 @@ export function AiSection() {
         title="Assistant"
         description="Your assistant runs on this computer with llama.cpp. It also writes up your reports."
       />
-      <ModelServerPanel />
-      <AssistantPanel />
-      <PhonePanel />
-      <ProjectsPanel />
-      <LangfusePanel />
-      {connectionPanel}
+      {/* As many columns as fit; each panel stays whole. */}
+      <div className="columns-[420px] gap-5 [&>*]:mb-5 [&>*]:break-inside-avoid">
+        <ModelServerPanel />
+        <AssistantPanel />
+        <PhonePanel />
+        <ProjectsPanel />
+        <LangfusePanel />
+        {connectionPanel}
+      </div>
     </>
   );
 }
