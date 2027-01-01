@@ -5,6 +5,7 @@ mod child_job;
 mod clickup;
 mod code_host;
 mod commands;
+mod crash;
 mod db;
 mod doc_search;
 mod generators;
@@ -36,6 +37,12 @@ use slack::{PersonalTokenProvider, SlackClient, SlackCredentialProvider};
 use teams::{GraphClient, KeychainTokenProvider, TeamsCredentialProvider};
 
 const KEYCHAIN_SERVICE: &str = "com.orion.astryn";
+
+/// Set by `scripts/launch-check.mjs`: run on this data folder and a separate
+/// keychain entry, beside any running copy.
+pub(crate) fn check_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("ASTRYN_CHECK_DIR").map(Into::into)
+}
 const LINEAR_KEY_ACCOUNT: &str = "linear_api_key";
 const GITHUB_TOKEN_ACCOUNT: &str = "github_token";
 const SLACK_TOKEN_ACCOUNT: &str = "slack_user_token";
@@ -102,7 +109,7 @@ pub fn run() {
     // Astryn can be running with no window, so opening it again must bring that
     // one back: a second copy would sync into the same database. Development
     // builds skip this to run beside an installed Astryn.
-    let builder = if cfg!(debug_assertions) {
+    let builder = if cfg!(debug_assertions) || check_dir().is_some() {
         builder
     } else {
         builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -130,10 +137,11 @@ pub fn run() {
             // on macOS), created by init_pool if missing. NOT ~/Documents: that folder is
             // TCC-protected on macOS, so a launchd/Finder-launched app is denied access and
             // SQLite fails with SQLITE_CANTOPEN. The DB is a re-syncable cache (no secrets).
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .expect("could not resolve app data dir");
+            let data_dir = check_dir().unwrap_or_else(|| {
+                app.path()
+                    .app_data_dir()
+                    .expect("could not resolve app data dir")
+            });
             let db_path = data_dir.join("astryn.db");
             let pool = tauri::async_runtime::block_on(db::init_pool(&db_path))
                 .expect("failed to initialize database (directory or migrations)");
@@ -152,7 +160,12 @@ pub fn run() {
                 tauri::async_runtime::block_on(modules::screens::load_disabled(&pool))
                     .expect("failed to load screen state");
 
-            let store: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new(KEYCHAIN_SERVICE));
+            let service = match check_dir() {
+                Some(_) => format!("{KEYCHAIN_SERVICE}.check"),
+                None => KEYCHAIN_SERVICE.to_string(),
+            };
+            let store: Arc<dyn SecretStore> = Arc::new(KeyringSecretStore::new(service));
+            tauri::async_runtime::block_on(crash::check(&pool));
             let credentials: Arc<dyn LinearCredentialProvider> =
                 Arc::new(PersonalKeyProvider::new(store.clone(), LINEAR_KEY_ACCOUNT));
             let linear = LinearClient::new().expect("failed to build Linear HTTP client");
@@ -308,6 +321,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            crash::take_crash_note,
             commands::set_linear_key,
             commands::clear_linear_key,
             commands::get_connection_status,

@@ -250,6 +250,14 @@ Astryn packages to native installers for each platform via Tauri.
 npm run tauri build
 ```
 
+After a Windows build, check that the app starts and can answer a chat message:
+
+```bash
+npm run check:launch
+```
+
+It opens the app for a few seconds on empty test data, with a fake model server.
+
 Output lands in `src-tauri/target/release/bundle/`. The bundle `targets` is set to `all`, so each OS produces its native formats:
 
 - **macOS** — `.app` and `.dmg`
