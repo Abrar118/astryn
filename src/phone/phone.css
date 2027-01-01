@@ -1354,6 +1354,13 @@ button.row:hover {
   overflow-wrap: anywhere;
 }
 
+.no-lookup {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--muted-fg);
+}
+
 .context-line {
   display: flex;
   align-items: center;

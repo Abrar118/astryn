@@ -296,7 +296,9 @@ pub fn messages_url(
         let mut q = url.query_pairs_mut();
         q.append_pair("pageSize", &page_size.to_string());
         q.append_pair("orderBy", "createTime desc");
-        q.append_pair("filter", filter);
+        if !filter.is_empty() {
+            q.append_pair("filter", filter);
+        }
         if let Some(t) = page_token {
             q.append_pair("pageToken", t);
         }

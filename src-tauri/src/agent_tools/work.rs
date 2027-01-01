@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager};
 
 use super::tools::{out, parse, R};
-use crate::commands::{self, AppState};
+use crate::commands::{self, google_chat, AppState};
 use crate::db::code_host::PrRow;
 use crate::db::{google as gdb, google_chat as gcdb, jira as jdb, slack as sdb, teams as tdb};
 use crate::linear::issues::ParsedNotification;
@@ -348,6 +348,7 @@ fn push_mention(
 pub async fn list_chats(state: &AppState, args: Value) -> R {
     let a = parse::<ListChatsArgs>(args)?;
     let unread_only = a.unread_only.unwrap_or(true);
+    let mut notes: Vec<&'static str> = Vec::new();
     let wanted: Vec<ModuleId> = match a.source {
         Some(ref s) => {
             let module = chat_source_module(s)?;
@@ -382,8 +383,39 @@ pub async fn list_chats(state: &AppState, args: Value) -> R {
                 let convs = gcdb::list_conversations(&state.pool)
                     .await
                     .map_err(db_err)?;
-                for c in &convs {
-                    push_conv(&mut conversations, "google-chat", c, unread_only);
+                let live = async {
+                    let (api, me) = google_chat::live_account(state).await?;
+                    google_chat::live_conversations(api.as_ref(), me.as_deref()).await
+                }
+                .await;
+                match live {
+                    Ok(live) => {
+                        for c in live {
+                            let unread = convs
+                                .iter()
+                                .find(|s| s.id == c.id)
+                                .map_or(0, |s| s.unread_count);
+                            // Read ones are listed unless only unread were asked for.
+                            if a.unread_only == Some(true) && unread == 0 {
+                                continue;
+                            }
+                            conversations.push(json!({
+                                "source": "google-chat",
+                                "id": c.id,
+                                "name": c.name,
+                                "kind": c.kind,
+                                "unreadCount": unread,
+                                "latestSnippet": c.snippet.map(|s| cut_chars(&s, MAX_CHAT_SNIPPET_CHARS)),
+                                "time": c.time,
+                            }));
+                        }
+                    }
+                    Err(_) => {
+                        notes.push("Google Chat could not be read now: only saved unread messages are listed.");
+                        for c in &convs {
+                            push_conv(&mut conversations, "google-chat", c, unread_only);
+                        }
+                    }
                 }
                 for m in gcdb::list_mentions(&state.pool).await.map_err(db_err)? {
                     let conv_name = convs
@@ -402,6 +434,7 @@ pub async fn list_chats(state: &AppState, args: Value) -> R {
                 }
             }
             ModuleId::Slack => {
+                notes.push("Slack lists only what was synced as unread.");
                 if sdb::load_slack_identity(&state.pool)
                     .await
                     .map_err(db_err)?
@@ -434,6 +467,7 @@ pub async fn list_chats(state: &AppState, args: Value) -> R {
                 }
             }
             ModuleId::Teams => {
+                notes.push("Teams lists only what was synced as unread.");
                 if tdb::load_identity(&state.pool)
                     .await
                     .map_err(db_err)?
@@ -479,6 +513,7 @@ pub async fn list_chats(state: &AppState, args: Value) -> R {
         "conversations": conversations,
         "mentions": mentions,
         "notConnected": not_connected,
+        "notes": notes,
     }))
 }
 
@@ -522,12 +557,23 @@ pub async fn get_chat(state: &AppState, args: Value) -> R {
     let db_err = |_| "Internal error.".to_string();
 
     let rows: Vec<(Option<String>, Option<String>, String, bool)> = match module {
-        ModuleId::GoogleChat => gcdb::list_space_messages(&state.pool, cid)
-            .await
-            .map_err(db_err)?
-            .into_iter()
-            .map(|m| (m.user_name, m.text, m.created_at, m.is_mention))
-            .collect(),
+        ModuleId::GoogleChat => {
+            let live = async {
+                let (api, me) = google_chat::live_account(state).await?;
+                google_chat::live_messages(api.as_ref(), cid, me.as_deref(), MAX_CHAT_MESSAGES)
+                    .await
+            }
+            .await;
+            match live {
+                Ok(rows) => rows,
+                Err(_) => gcdb::list_space_messages(&state.pool, cid)
+                    .await
+                    .map_err(db_err)?
+                    .into_iter()
+                    .map(|m| (m.user_name, m.text, m.created_at, m.is_mention))
+                    .collect(),
+            }
+        }
         ModuleId::Slack => sdb::list_all_conversation_messages(&state.pool, cid, include_tracker)
             .await
             .map_err(db_err)?

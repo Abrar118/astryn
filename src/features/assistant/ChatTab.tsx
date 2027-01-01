@@ -40,6 +40,7 @@ import {
   addChatEvents,
   contextLine,
   ContextRing,
+  noLookup,
   latestContext,
   type ChatEvent,
   type LiveActivity,
@@ -481,6 +482,9 @@ export function ChatTab({
               </span>
               <ActivitySteps steps={msg.activity ?? []} live={false} />
               <AssistantMarkdown content={msg.content} />
+              {noLookup(msg) && (
+                <span className="text-[11px] text-muted-foreground">No lookup made</span>
+              )}
             </div>
           );
         })}

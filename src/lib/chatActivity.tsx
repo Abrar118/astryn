@@ -81,6 +81,17 @@ export function contextLine(context: ContextUse | null): string | null {
   return `Context ${shortCount(used)} of ${shortCount(max)} · ${Math.round((used / max) * 100)}%`;
 }
 
+/** True for an answer written without reading anything. `contextUsed` marks
+ * answers saved since lookups were recorded; older ones can't be judged. */
+export function noLookup(message: {
+  role: string;
+  contextUsed?: number | null;
+  activity?: ActivityStep[] | null;
+}): boolean {
+  if (message.role !== "assistant" || message.contextUsed == null) return false;
+  return !(message.activity ?? []).some((step) => step.kind === "tool");
+}
+
 /** How full the context is, drawn as a ring. Nothing if the size is unknown. */
 export function ContextRing({ context }: { context: ContextUse | null }) {
   if (!context?.max) return null;

@@ -341,6 +341,8 @@ impl Router {
         };
         map.insert("model".to_string(), Value::String(model.to_string()));
         map.insert("stream".to_string(), Value::Bool(true));
+        // Lower than the server's default: answers here are about real data.
+        map.insert("temperature".to_string(), serde_json::json!(0.3));
         map.insert(
             "stream_options".to_string(),
             serde_json::json!({ "include_usage": true }),
