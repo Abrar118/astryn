@@ -33,6 +33,7 @@ const server = createServer((req, res) => {
 // Runs in the app's window, as the chat box does.
 const inWindow = (fakeUrl) => `(async () => {
   const { invoke, transformCallback } = window.__TAURI_INTERNALS__;
+  await invoke("set_enabled_modules", { ids: ["llm", "google-chat"] });
   await invoke("set_llm_config", { baseUrl: "${fakeUrl}", model: "check-model", apiKey: null });
   const settings = await invoke("get_assistant_settings");
   await invoke("set_assistant_settings", { settings: { ...settings, enabled: true } });
@@ -69,7 +70,9 @@ function evaluate(url, expression, app) {
           params: { expression, awaitPromise: true, returnByValue: true },
         }),
       );
-    socket.onerror = () => fail(new Error("lost the connection to the window"));
+    // A crash drops the connection first; wait so the exit code is reported.
+    socket.onerror = () =>
+      setTimeout(() => fail(new Error("lost the connection to the window")), 5000);
     socket.onmessage = (message) => {
       const { id, result, error } = JSON.parse(message.data);
       if (id !== 1) return;
