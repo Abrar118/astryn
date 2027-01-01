@@ -362,12 +362,10 @@ mod tests {
             .unwrap();
         let http = build_http_client().unwrap();
         for _ in 0..2 {
-            let send = http
-                .post(&url)
-                .body("x")
-                .timeout(Duration::from_secs(3))
-                .send();
-            rt.block_on(async { send.await.unwrap().text().await.unwrap() });
+            rt.block_on(async {
+                let send = http.post(&url).body("x").timeout(Duration::from_secs(3));
+                send.send().await.unwrap().text().await.unwrap()
+            });
             std::thread::sleep(Duration::from_millis(100));
         }
         server.join().unwrap();
