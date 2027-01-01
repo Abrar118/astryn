@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { attachKeyboardInset, computeKeyboardInset, useKeyboardInset } from "./keyboard";
 
 class FakeViewport extends EventTarget {
@@ -60,6 +60,22 @@ describe("keyboard inset", () => {
 
     unmount();
     expect(document.documentElement.style.getPropertyValue("--kb")).toBe("");
+  });
+
+  it("measures again after focus moves, when the viewport sent no event", () => {
+    vi.useFakeTimers();
+    const vv = new FakeViewport(844, 0);
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+    const detach = attachKeyboardInset();
+
+    window.dispatchEvent(new FocusEvent("focusin"));
+    vv.height = 464; // changed quietly, as the tick-mark bar does
+    vi.advanceTimersByTime(700);
+    expect(document.documentElement.style.getPropertyValue("--kb")).toBe("380px");
+
+    detach();
+    vi.useRealTimers();
   });
 
   it("measures from the bottom of a shell taller than innerHeight", () => {
