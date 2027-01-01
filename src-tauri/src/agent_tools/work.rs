@@ -390,6 +390,9 @@ pub async fn list_chats(state: &AppState, args: Value) -> R {
                 .await;
                 match live {
                     Ok(live) => {
+                        if live.len() == google_chat::LIVE_SPACES {
+                            notes.push("Only the most recently active Google Chat conversations are listed; older ones are not.");
+                        }
                         for c in live {
                             let unread = convs
                                 .iter()

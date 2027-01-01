@@ -279,9 +279,12 @@ pub fn thread_read_state_url(space_id: &str, thread_id: &str) -> String {
     format!("{API}/users/me/spaces/{space_id}/threads/{thread_id}/threadReadState")
 }
 
-/// My own membership, whose `member.name` is my `users/{id}`.
-pub fn my_membership_url(space_id: &str) -> String {
-    format!("{API}/spaces/{space_id}/members/me")
+/// My own membership, whose `member.name` is my `users/{id}`. Google takes the
+/// account's email as an alias; there is no `members/me`.
+pub fn my_membership_url(space_id: &str, email: &str) -> String {
+    let mut url = reqwest::Url::parse(&format!("{API}/spaces/{space_id}/members")).expect("valid");
+    url.path_segments_mut().expect("has a path").push(email);
+    url.into()
 }
 
 /// Messages of a space, newest first. `filter` is a Chat list filter.
