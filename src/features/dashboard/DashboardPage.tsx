@@ -685,7 +685,7 @@ function TicketCode({ host, pr }: LinkedPr) {
   const health = prHealth(pr);
   const pipeline = pr.bucket !== "merged" && pr.ciStatus && pr.ciStatus !== "none" ? PIPELINE[pr.ciStatus] : null;
   return (
-    <span className="dash-ticket-code flex items-center gap-1.5">
+    <span className="flex items-center gap-1.5">
       <IndicatorLamp tone={pipeline?.tone ?? health.tone} className={pipeline ? undefined : health.className} />
       <span className="font-mono">{host === "gitlab" ? "!" : "#"}{pr.number}</span>
       <span>{pipeline?.label ?? health.label}</span>
