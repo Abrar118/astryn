@@ -244,6 +244,7 @@ fn chat_source_module(source: &str) -> Result<ModuleId, String> {
 struct ListChatsArgs {
     source: Option<String>,
     unread_only: Option<bool>,
+    person: Option<String>,
 }
 
 pub(super) fn check_list_chats_args(args: Value) -> Result<(), String> {
@@ -347,7 +348,10 @@ fn push_mention(
 
 pub async fn list_chats(state: &AppState, args: Value) -> R {
     let a = parse::<ListChatsArgs>(args)?;
-    let unread_only = a.unread_only.unwrap_or(true);
+    let person = a.person.as_deref().map(str::trim).filter(|p| !p.is_empty());
+    // A search is for the conversation, read or not.
+    let unread_only = a.unread_only.unwrap_or(person.is_none());
+    let mut searched_live = false;
     let mut notes: Vec<&'static str> = Vec::new();
     let wanted: Vec<ModuleId> = match a.source {
         Some(ref s) => {
@@ -385,13 +389,18 @@ pub async fn list_chats(state: &AppState, args: Value) -> R {
                     .map_err(db_err)?;
                 let live = async {
                     let (api, me) = google_chat::live_account(state).await?;
-                    google_chat::live_conversations(api.as_ref(), me.as_deref()).await
+                    google_chat::live_conversations(api.as_ref(), me.as_deref(), person).await
                 }
                 .await;
                 match live {
                     Ok(live) => {
-                        if live.len() == google_chat::LIVE_SPACES {
-                            notes.push("Only the most recently active Google Chat conversations are listed; older ones are not.");
+                        searched_live = true;
+                        if person.is_some() {
+                            if live.is_empty() {
+                                notes.push("No Google Chat conversation with that name among the 100 most recently active.");
+                            }
+                        } else if live.len() == google_chat::LIVE_SPACES {
+                            notes.push("Only the most recently active Google Chat conversations are listed. Pass person to search further back.");
                         }
                         for c in live {
                             let unread = convs
@@ -504,6 +513,17 @@ pub async fn list_chats(state: &AppState, args: Value) -> R {
             }
             _ => {}
         }
+    }
+
+    if let Some(wanted) = person.map(str::to_lowercase) {
+        // Live Google Chat rows are already searched, by sender as well as name.
+        conversations.retain(|c| {
+            (searched_live && c["source"] == "google-chat")
+                || c["name"]
+                    .as_str()
+                    .is_some_and(|name| name.to_lowercase().contains(&wanted))
+        });
+        mentions.clear();
     }
 
     // Cap total rows across conversations and mentions at MAX_CHAT_ROWS (50).

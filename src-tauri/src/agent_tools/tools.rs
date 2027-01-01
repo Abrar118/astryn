@@ -318,7 +318,8 @@ pub const TOOLS: &[Tool] = &[
             object(
                 json!({
                     "source": { "type": "string", "enum": ["google-chat", "slack", "teams"] },
-                    "unreadOnly": { "type": "boolean", "description": "Default true." }
+                    "unreadOnly": { "type": "boolean", "description": "Default true, or false with person." },
+                    "person": { "type": "string", "description": "Only conversations with this person or channel name. Use it whenever the owner names someone." }
                 }),
                 &[],
             )

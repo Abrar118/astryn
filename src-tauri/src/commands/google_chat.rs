@@ -225,6 +225,8 @@ async fn space_unread<A: ChatApi>(
 }
 
 pub const LIVE_SPACES: usize = 25;
+/// A search for a person looks further back than the plain list.
+pub const SEARCH_SPACES: usize = 100;
 const LIVE_PEEK: usize = 15;
 
 pub struct LiveConversation {
@@ -266,10 +268,16 @@ async fn find_me<A: ChatApi>(api: &A, spaces: &[&str]) -> Result<Option<String>,
 pub async fn live_conversations<A: ChatApi>(
     api: &A,
     me: Option<&str>,
+    person: Option<&str>,
 ) -> Result<Vec<LiveConversation>, CmdError> {
     let mut spaces = chat::parse_spaces(&api.spaces().await.map_err(map_google_err)?);
     spaces.sort_by_key(|s| std::cmp::Reverse(s.last_active));
-    spaces.truncate(LIVE_SPACES);
+    let person = person.map(str::to_lowercase);
+    spaces.truncate(if person.is_some() {
+        SEARCH_SPACES
+    } else {
+        LIVE_SPACES
+    });
     // Not saved yet when no sync has run since signing in.
     let found = match me {
         Some(_) => None,
@@ -279,28 +287,42 @@ pub async fn live_conversations<A: ChatApi>(
         }
     };
     let me = me.or(found.as_deref());
-    stream::iter(spaces.into_iter().map(|space| async move {
-        let mut messages = match api.messages(&space.id, "", LIVE_PEEK).await {
-            Ok(items) => chat::parse_messages(&items),
-            Err(e) if skippable(&e) => Vec::new(),
-            Err(e) => return Err(map_google_err(e)),
-        };
-        messages.sort_by_key(|m| std::cmp::Reverse(m.created));
-        let others: Vec<&ParsedMessage> =
-            messages.iter().filter(|m| !chat::is_mine(m, me)).collect();
-        Ok(LiveConversation {
-            name: chat::conversation_name(&space, &others),
-            kind: space.kind.as_str(),
-            time: space.last_active.map(format_instant),
-            snippet: messages
-                .first()
-                .map(|m| format!("{}: {}", who(m, me), m.text)),
-            id: space.id,
-        })
-    }))
-    .buffered(PARALLEL_SPACES)
-    .try_collect()
-    .await
+    let person = person.as_deref();
+    let found: Vec<Option<LiveConversation>> =
+        stream::iter(spaces.into_iter().map(|space| async move {
+            let mut messages = match api.messages(&space.id, "", LIVE_PEEK).await {
+                Ok(items) => chat::parse_messages(&items),
+                Err(e) if skippable(&e) => Vec::new(),
+                Err(e) => return Err(map_google_err(e)),
+            };
+            messages.sort_by_key(|m| std::cmp::Reverse(m.created));
+            let others: Vec<&ParsedMessage> =
+                messages.iter().filter(|m| !chat::is_mine(m, me)).collect();
+            let name = chat::conversation_name(&space, &others);
+            if let Some(wanted) = person {
+                let has = |text: &str| text.to_lowercase().contains(wanted);
+                if !has(&name)
+                    && !others
+                        .iter()
+                        .any(|m| m.sender_name.as_deref().is_some_and(has))
+                {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(LiveConversation {
+                name,
+                kind: space.kind.as_str(),
+                time: space.last_active.map(format_instant),
+                snippet: messages
+                    .first()
+                    .map(|m| format!("{}: {}", who(m, me), m.text)),
+                id: space.id,
+            }))
+        }))
+        .buffered(PARALLEL_SPACES)
+        .try_collect()
+        .await?;
+    Ok(found.into_iter().flatten().collect())
 }
 
 /// `(who, text, time, mentions me)` for the newest messages, oldest first.
@@ -666,7 +688,9 @@ mod tests {
                 msg("D", "1", "2026-12-11T08:30:00Z", "users/2", "Nur", "hello"),
             ]),
         );
-        let list = live_conversations(&fake, Some("users/me")).await.unwrap();
+        let list = live_conversations(&fake, Some("users/me"), None)
+            .await
+            .unwrap();
         assert_eq!((list[0].name.as_str(), list[0].kind), ("Nur", "dm"));
         assert_eq!(list[0].snippet.as_deref(), Some("Me (the owner): reply"));
         let rows = live_messages(&fake, "D", Some("users/me"), 40)
@@ -689,8 +713,12 @@ mod tests {
                 msg("D", "1", "2026-12-11T08:30:00Z", "users/2", "Nur", "hello"),
             ]),
         );
-        let list = live_conversations(&fake, None).await.unwrap();
+        let list = live_conversations(&fake, None, Some("NUR")).await.unwrap();
         assert_eq!(list[0].name, "Nur");
+        assert!(live_conversations(&fake, None, Some("latin"))
+            .await
+            .unwrap()
+            .is_empty());
         assert_eq!(list[0].snippet.as_deref(), Some("Me (the owner): reply"));
         let rows = live_messages(&fake, "D", None, 40).await.unwrap();
         assert_eq!(rows[1].0.as_deref(), Some("Me (the owner)"));
