@@ -9,6 +9,7 @@ import {
   rejectAssistantAction,
   type AssistantApproval,
 } from "@/lib/commands";
+import { approvalKindLabel } from "@/lib/approvalLabels";
 import { pageChange } from "@/lib/lineDiff";
 
 const MAX_DECIDED_SHOWN = 20;
@@ -268,6 +269,7 @@ function ApprovalCard({
           <span className={status === "failed" ? "font-medium text-destructive" : "text-muted-foreground"}>
             {status}
           </span>
+          <span className="text-muted-foreground">· {approvalKindLabel(approval.kind)}</span>
           {createdLabel && (
             <span className="tabular-nums text-muted-foreground">
               {createdLabel}

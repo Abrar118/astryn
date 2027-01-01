@@ -252,6 +252,17 @@ pub async fn list_reminders(pool: &SqlitePool) -> Result<Vec<ReminderRow>, sqlx:
     .await
 }
 
+pub async fn get_reminder(pool: &SqlitePool, id: i64) -> Result<Option<ReminderRow>, sqlx::Error> {
+    sqlx::query_as::<_, ReminderRow>(
+        "SELECT id, text, due_at, notified_at, done_at, created_at
+         FROM assistant_reminders
+         WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
 pub async fn claim_due_reminders(
     pool: &SqlitePool,
     now: &str,

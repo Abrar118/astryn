@@ -329,4 +329,39 @@ describe("Approvals", () => {
     expect(dialog).toHaveTextContent("- Old step.");
     expect(dialog).toHaveTextContent("+ New step.");
   });
+
+  it("shows plain labels for task, comment, and reminder approval kinds", () => {
+    render(
+      <Approvals
+        approvals={[
+          makeApproval({
+            id: 41,
+            kind: "edit_task",
+            summary: "Edit Linear task ENG-1",
+            payload: JSON.stringify({ source: "linear", id: "i1", done: true }),
+          }),
+          makeApproval({
+            id: 42,
+            kind: "comment_on_linear_issue",
+            summary: "Comment on Linear ENG-1",
+            payload: JSON.stringify({ id: "i1", body: "Shipped." }),
+          }),
+          makeApproval({
+            id: 43,
+            kind: "delete_reminder",
+            summary: "Delete reminder #3",
+            payload: JSON.stringify({ id: 3 }),
+          }),
+        ]}
+        loading={false}
+        loadError={null}
+        onReload={vi.fn()}
+        onSignedOut={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Needs your OK · Edit task/)).toBeInTheDocument();
+    expect(screen.getByText(/Needs your OK · Comment on Linear/)).toBeInTheDocument();
+    expect(screen.getByText(/Needs your OK · Delete reminder/)).toBeInTheDocument();
+  });
 });

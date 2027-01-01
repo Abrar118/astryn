@@ -368,6 +368,20 @@ pub fn parse_labels(body: &str) -> Result<Vec<ParsedLabel>, LinearError> {
         .collect())
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct TeamOptionUser {
+    pub id: String,
+    pub name: String,
+    pub team_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TeamOptionLabel {
+    pub id: String,
+    pub name: Option<String>,
+    pub team_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedCycle {
@@ -385,6 +399,50 @@ pub struct WorkflowState {
     pub r#type: String,
     pub color: String,
     pub team_id: String,
+}
+
+pub fn parse_users_with_teams(body: &str) -> Result<Vec<TeamOptionUser>, LinearError> {
+    let data = extract_data(body)?;
+    let nodes = data
+        .get("users")
+        .and_then(|u| u.get("nodes"))
+        .and_then(|n| n.as_array())
+        .ok_or(LinearError::Malformed)?;
+    Ok(nodes
+        .iter()
+        .filter_map(|u| {
+            let team_ids = u
+                .get("teams")
+                .and_then(|t| t.get("nodes"))
+                .and_then(|n| n.as_array())
+                .map(|arr| arr.iter().filter_map(|t| s(t, "id")).collect())
+                .unwrap_or_default();
+            Some(TeamOptionUser {
+                id: s(u, "id")?,
+                name: s(u, "name").unwrap_or_default(),
+                team_ids,
+            })
+        })
+        .collect())
+}
+
+pub fn parse_labels_with_team(body: &str) -> Result<Vec<TeamOptionLabel>, LinearError> {
+    let data = extract_data(body)?;
+    let nodes = data
+        .get("issueLabels")
+        .and_then(|u| u.get("nodes"))
+        .and_then(|n| n.as_array())
+        .ok_or(LinearError::Malformed)?;
+    Ok(nodes
+        .iter()
+        .filter_map(|l| {
+            Some(TeamOptionLabel {
+                id: s(l, "id")?,
+                name: s(l, "name"),
+                team_id: nested(l, "team", "id"),
+            })
+        })
+        .collect())
 }
 
 pub fn parse_workflow_states(body: &str) -> Result<Vec<WorkflowState>, LinearError> {
@@ -1313,6 +1371,10 @@ const NOTIFICATIONS_QUERY: &str = "query { notifications(first: 50) {
       }
     } } }";
 const LABELS_QUERY: &str = "query { issueLabels(first: 250) { nodes { id name color } } }";
+const USERS_WITH_TEAMS_QUERY: &str =
+    "query { users(first: 250) { nodes { id name teams(first: 25) { nodes { id } } } } }";
+const LABELS_WITH_TEAM_QUERY: &str =
+    "query { issueLabels(first: 250) { nodes { id name team { id } } } }";
 const CYCLES_QUERY: &str = "query { cycles(first: 250) { nodes { id number name team { id } } } }";
 const WORKFLOW_STATES_QUERY: &str =
     "query { workflowStates(first: 250) { nodes { id name type color team { id } } } }";
@@ -1443,6 +1505,16 @@ impl LinearClient {
     pub async fn labels(&self, auth: &str) -> Result<Vec<ParsedLabel>, LinearError> {
         let body = serde_json::json!({ "query": LABELS_QUERY });
         parse_labels(&self.post(auth, body).await?)
+    }
+
+    pub async fn users_with_teams(&self, auth: &str) -> Result<Vec<TeamOptionUser>, LinearError> {
+        let body = serde_json::json!({ "query": USERS_WITH_TEAMS_QUERY });
+        parse_users_with_teams(&self.post(auth, body).await?)
+    }
+
+    pub async fn labels_with_team(&self, auth: &str) -> Result<Vec<TeamOptionLabel>, LinearError> {
+        let body = serde_json::json!({ "query": LABELS_WITH_TEAM_QUERY });
+        parse_labels_with_team(&self.post(auth, body).await?)
     }
 
     pub async fn notifications(&self, auth: &str) -> Result<NotificationsPage, LinearError> {
@@ -1706,6 +1778,27 @@ mod tests {
             p.relations[0].related_state_type.as_deref(),
             Some("started")
         );
+    }
+
+    #[test]
+    fn parse_users_with_teams_and_labels_with_team() {
+        let users_body = r#"{"data":{"users":{"nodes":[
+            {"id":"u1","name":"Ada","teams":{"nodes":[{"id":"t1"},{"id":"t2"}]}},
+            {"id":"u2","name":"Admin","teams":{"nodes":[]}}
+        ]}}}"#;
+        let users = parse_users_with_teams(users_body).unwrap();
+        assert_eq!(users.len(), 2);
+        assert_eq!(users[0].team_ids, vec!["t1", "t2"]);
+        assert!(users[1].team_ids.is_empty());
+
+        let labels_body = r#"{"data":{"issueLabels":{"nodes":[
+            {"id":"l1","name":"bug","team":{"id":"t1"}},
+            {"id":"l2","name":"shared","team":null}
+        ]}}}"#;
+        let labels = parse_labels_with_team(labels_body).unwrap();
+        assert_eq!(labels.len(), 2);
+        assert_eq!(labels[0].team_id.as_deref(), Some("t1"));
+        assert_eq!(labels[1].team_id, None);
     }
 
     #[test]

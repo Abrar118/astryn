@@ -265,4 +265,61 @@ describe("ApprovalsTab", () => {
     expect(within(card).queryByText("before")).toBeNull();
     expect(within(card).queryByText("content")).toBeNull();
   });
+
+  it("shows plain labels for task, comment, and reminder approval kinds", async () => {
+    const items: AssistantApproval[] = [
+      {
+        id: 11,
+        kind: "create_task",
+        payload: JSON.stringify({ source: "google-tasks", title: "Buy milk", listId: "gt_L1" }),
+        summary: 'Create Google Tasks task "Buy milk" in list Home',
+        status: "pending",
+        result: null,
+        createdAt: "2026-12-30T10:00:00Z",
+        decidedAt: null,
+        digest: "d-11",
+      },
+      {
+        id: 12,
+        kind: "delete_task_item",
+        payload: JSON.stringify({ source: "linear", id: "i1" }),
+        summary: 'Delete Linear task ENG-1: "Fix login". Linear keeps it in the trash for 30 days.',
+        status: "pending",
+        result: null,
+        createdAt: "2026-12-30T10:01:00Z",
+        decidedAt: null,
+        digest: "d-12",
+      },
+      {
+        id: 13,
+        kind: "comment_on_linear_issue",
+        payload: JSON.stringify({ id: "i1", body: "On it." }),
+        summary: 'Comment on Linear ENG-1: "Fix login": "On it." (6 chars)',
+        status: "pending",
+        result: null,
+        createdAt: "2026-12-30T10:02:00Z",
+        decidedAt: null,
+        digest: "d-13",
+      },
+      {
+        id: 14,
+        kind: "complete_reminder",
+        payload: JSON.stringify({ id: 5 }),
+        summary: 'Complete reminder #5: "Call Sam"',
+        status: "pending",
+        result: null,
+        createdAt: "2026-12-30T10:03:00Z",
+        decidedAt: null,
+        digest: "d-14",
+      },
+    ];
+    commands.listAssistantApprovals.mockResolvedValue(items);
+
+    renderApprovals();
+
+    expect(await screen.findByText("· Create task")).toBeInTheDocument();
+    expect(screen.getByText("· Delete task")).toBeInTheDocument();
+    expect(screen.getByText("· Comment on Linear")).toBeInTheDocument();
+    expect(screen.getByText("· Complete reminder")).toBeInTheDocument();
+  });
 });
