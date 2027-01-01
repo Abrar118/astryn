@@ -2,20 +2,24 @@
 //! attention labels, chat, memories, reminders, and approvals.
 
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use time::OffsetDateTime;
 
+use super::doc_search::sync_docs_gpu_engine;
 use super::reports::get_llm_config_logic;
 use super::{AppState, CmdError};
 use crate::assistant::router::{ModelState, RouterError};
 use crate::assistant::triage::RankedItem;
 use crate::assistant::{
-    approvals, channels, chat, engine, items, knowledge, projects, schedule, sessions, store,
-    tools, triage,
+    approvals, channels, chat, engine, items, knowledge, projects, schedule, server, sessions,
+    store, tools, triage,
 };
+use crate::db;
+use crate::doc_search::engine::Engine;
 use crate::google::calendar;
 
 pub(crate) const MAX_HISTORY_LIST: i64 = 100;
@@ -632,6 +636,225 @@ pub async fn list_assistant_sessions(
     sessions::list_sessions(&state.pool)
         .await
         .map_err(CmdError::Assistant)
+}
+
+#[tauri::command]
+pub async fn model_server_status(
+    state: State<'_, AppState>,
+) -> Result<server::ModelServerStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    Ok(state.model_server.status(&state).await)
+}
+
+#[tauri::command]
+pub async fn start_model_server(
+    state: State<'_, AppState>,
+) -> Result<server::ModelServerStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    let always = || true;
+    state
+        .model_server
+        .start(&state, &always)
+        .await
+        .map_err(CmdError::Assistant)?;
+    Ok(state.model_server.status(&state).await)
+}
+
+#[tauri::command]
+pub async fn stop_model_server(
+    state: State<'_, AppState>,
+) -> Result<server::ModelServerStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    state
+        .model_server
+        .stop(&state)
+        .await
+        .map_err(CmdError::Assistant)?;
+    Ok(state.model_server.status(&state).await)
+}
+
+#[tauri::command]
+pub async fn choose_llama_server(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    engine: State<'_, Arc<Engine>>,
+) -> Result<server::ModelServerStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    use tauri_plugin_dialog::DialogExt;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let dialog = app.dialog().file();
+        #[cfg(windows)]
+        let dialog = dialog.add_filter("llama-server", &["exe"]);
+        dialog.blocking_pick_file()
+    })
+    .await
+    .map_err(|_| CmdError::Internal)?;
+    let Some(picked) = picked else {
+        return Ok(state.model_server.status(&state).await);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|_| CmdError::Assistant("That file can't be read.".to_string()))?;
+    let check_path = path.clone();
+    tokio::task::spawn_blocking(move || server::validate_llama_server_path(&check_path))
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .map_err(CmdError::Assistant)?;
+    let text = path
+        .to_str()
+        .ok_or_else(|| CmdError::Assistant("That file path isn't valid UTF-8.".to_string()))?;
+    db::save_setting(&state.pool, server::LLAMA_SERVER_PATH_KEY, text)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    sync_docs_gpu_engine(&state.pool, &engine).await;
+    state.model_server.notify_changed();
+    Ok(state.model_server.status(&state).await)
+}
+
+#[tauri::command]
+pub async fn choose_models_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<server::ModelServerStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    use tauri_plugin_dialog::DialogExt;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .add_filter("Models list", &["ini"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|_| CmdError::Internal)?;
+    let Some(picked) = picked else {
+        return Ok(state.model_server.status(&state).await);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|_| CmdError::Assistant("That file can't be read.".to_string()))?;
+    let check_path = path.clone();
+    tokio::task::spawn_blocking(move || server::validate_models_file_path(&check_path))
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .map_err(CmdError::Assistant)?;
+    let text = path
+        .to_str()
+        .ok_or_else(|| CmdError::Assistant("That file path isn't valid UTF-8.".to_string()))?;
+    db::save_setting(&state.pool, server::LLAMA_MODELS_KEY, text)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    state.model_server.notify_changed();
+    Ok(state.model_server.status(&state).await)
+}
+
+#[tauri::command]
+pub async fn choose_models_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<server::ModelServerStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    use tauri_plugin_dialog::DialogExt;
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+            .await
+            .map_err(|_| CmdError::Internal)?;
+    let Some(picked) = picked else {
+        return Ok(state.model_server.status(&state).await);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|_| CmdError::Assistant("That folder can't be read.".to_string()))?;
+    let check_path = path.clone();
+    tokio::task::spawn_blocking(move || server::validate_models_folder_path(&check_path))
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .map_err(CmdError::Assistant)?;
+    let text = path
+        .to_str()
+        .ok_or_else(|| CmdError::Assistant("That folder path isn't valid UTF-8.".to_string()))?;
+    db::save_setting(&state.pool, server::LLAMA_MODELS_KEY, text)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    state.model_server.notify_changed();
+    Ok(state.model_server.status(&state).await)
+}
+
+#[tauri::command]
+pub async fn clear_llama_server(
+    state: State<'_, AppState>,
+    engine: State<'_, Arc<Engine>>,
+) -> Result<server::ModelServerStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    state
+        .model_server
+        .stop(&state)
+        .await
+        .map_err(CmdError::Assistant)?;
+    sqlx::query("DELETE FROM settings WHERE key IN (?1, ?2, ?3)")
+        .bind(server::LLAMA_SERVER_PATH_KEY)
+        .bind(server::LLAMA_MODELS_KEY)
+        .bind(server::LLAMA_AUTOSTART_KEY)
+        .execute(&state.pool)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    sync_docs_gpu_engine(&state.pool, &engine).await;
+    state.model_server.notify_changed();
+    Ok(state.model_server.status(&state).await)
+}
+
+#[tauri::command]
+pub async fn set_model_server_autostart(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<server::ModelServerStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    server::save_autostart(&state.pool, enabled)
+        .await
+        .map_err(CmdError::Assistant)?;
+    state.model_server.notify_changed();
+    Ok(state.model_server.status(&state).await)
+}
+
+#[tauri::command]
+pub async fn load_server_model(
+    state: State<'_, AppState>,
+    model: String,
+) -> Result<server::ModelServerStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    state
+        .model_server
+        .load_model(&state, &model)
+        .await
+        .map_err(CmdError::Assistant)?;
+    Ok(state.model_server.status(&state).await)
+}
+
+#[tauri::command]
+pub async fn unload_server_model(
+    state: State<'_, AppState>,
+    model: String,
+) -> Result<server::ModelServerStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    state
+        .model_server
+        .unload_model(&state, &model)
+        .await
+        .map_err(CmdError::Assistant)?;
+    Ok(state.model_server.status(&state).await)
+}
+
+#[tauri::command]
+pub async fn set_assistant_model(
+    state: State<'_, AppState>,
+    model: String,
+) -> Result<server::ModelServerStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    state
+        .model_server
+        .set_assistant_model(&state, &model)
+        .await
+        .map_err(CmdError::Assistant)?;
+    Ok(state.model_server.status(&state).await)
 }
 
 #[cfg(test)]

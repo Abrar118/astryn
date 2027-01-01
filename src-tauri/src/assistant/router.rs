@@ -139,6 +139,20 @@ impl Router {
         })
     }
 
+    /// Returns true when `GET /health` succeeds (requires no API key).
+    pub async fn health(&self) -> bool {
+        let Ok(url) = self.base.join("/health") else {
+            return false;
+        };
+        self.http
+            .get(url)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .ok()
+            .is_some_and(|r| r.status().is_success())
+    }
+
     pub async fn models(&self) -> Result<Vec<ModelInfo>, RouterError> {
         let resp = self
             .request(Method::GET, "/models")?
@@ -431,7 +445,7 @@ impl Router {
         Ok(req)
     }
 
-    async fn load(&self, id: &str) -> Result<(), RouterError> {
+    pub async fn load(&self, id: &str) -> Result<(), RouterError> {
         let resp = self
             .request(Method::POST, "/models/load")?
             .timeout(CALL_TIMEOUT)
@@ -490,7 +504,7 @@ fn check_status(status: StatusCode) -> Result<(), RouterError> {
     }
 }
 
-fn is_active(state: ModelState) -> bool {
+pub(crate) fn is_active(state: ModelState) -> bool {
     matches!(
         state,
         ModelState::Loading | ModelState::Loaded | ModelState::Sleeping

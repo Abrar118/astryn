@@ -117,6 +117,7 @@ dependencies = [
  "time",
  "tokenizers 0.22.2",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

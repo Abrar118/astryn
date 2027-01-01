@@ -2,12 +2,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { AssistantApproval } from "@/lib/commands";
+import type { AssistantApproval, ModelServerStatus } from "@/lib/commands";
 
 const isActiveMock = vi.hoisted(() => vi.fn<(id: string) => boolean>());
 const commands = vi.hoisted(() => ({
   MAIN_CHANNEL_ID: 1,
   assistantStatus: vi.fn(),
+  modelServerStatus: vi.fn(),
+  startModelServer: vi.fn(),
+  stopModelServer: vi.fn(),
+  loadServerModel: vi.fn(),
+  unloadServerModel: vi.fn(),
   assistantHistory: vi.fn(),
   assistantSend: vi.fn(),
   assistantCancel: vi.fn(),
@@ -45,7 +50,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("goey-toast", () => ({
   gooeyToast: { error: vi.fn(), success: vi.fn() },
 }));
-vi.mock("@/lib/modules", () => ({
+vi.mock("@/lib/modules", async (orig) => ({
+  ...(await orig<typeof import("@/lib/modules")>()),
   useModules: () => ({ isActive: isActiveMock }),
 }));
 vi.mock("@/lib/commands", () => commands);
@@ -102,6 +108,17 @@ function renderDrawer() {
   );
 }
 
+const BASE_SERVER: ModelServerStatus = {
+  programSet: true,
+  modelsSet: true,
+  modelsName: "models.ini",
+  state: "running",
+  error: null,
+  autostart: true,
+  models: [{ id: "Qwen", state: "loaded" }],
+  assistantModel: "Qwen",
+};
+
 beforeEach(() => {
   localStorage.clear();
   Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1400 });
@@ -114,6 +131,11 @@ beforeEach(() => {
     ourModelLoaded: true,
     otherModel: null,
   });
+  commands.modelServerStatus.mockResolvedValue(BASE_SERVER);
+  commands.startModelServer.mockResolvedValue({ ...BASE_SERVER, state: "running" });
+  commands.stopModelServer.mockResolvedValue({ ...BASE_SERVER, state: "off", models: [] });
+  commands.loadServerModel.mockResolvedValue({ ...BASE_SERVER, models: [{ id: "Qwen", state: "loaded" }] });
+  commands.unloadServerModel.mockResolvedValue({ ...BASE_SERVER, models: [{ id: "Qwen", state: "unloaded" }] });
   commands.assistantHistory.mockResolvedValue([]);
   commands.listAssistantChannels.mockResolvedValue([
     {
@@ -369,5 +391,46 @@ describe("AssistantDrawer", () => {
     fireEvent.pointerUp(handle, { pointerId: 1, clientX: 700 });
     expect(aside.className).toContain("transition-transform");
     expect(localStorage.getItem(ASSISTANT_WIDTH_KEY)).toBe("520");
+  });
+
+  it("shows header model status and opens a popover with Start, Stop, Load, and Unload", async () => {
+    renderDrawer();
+    fireEvent.click(screen.getByRole("button", { name: "Open drawer" }));
+
+    const trigger = await screen.findByRole("button", { name: "Qwen" });
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("button", { name: "Unload" }));
+    await waitFor(() => expect(commands.unloadServerModel).toHaveBeenCalledWith("Qwen"));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Model not loaded" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(commands.stopModelServer).toHaveBeenCalledTimes(1));
+
+    const offTrigger = await screen.findByRole("button", { name: "Server off" });
+    fireEvent.click(offTrigger);
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    await waitFor(() => expect(commands.startModelServer).toHaveBeenCalledTimes(1));
+
+    cleanup();
+    commands.modelServerStatus.mockResolvedValue({
+      ...BASE_SERVER,
+      state: "running",
+      models: [{ id: "Qwen", state: "unloaded" }],
+    });
+    renderDrawer();
+    fireEvent.click(screen.getByRole("button", { name: "Open drawer" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Model not loaded" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load" }));
+    await waitFor(() => expect(commands.loadServerModel).toHaveBeenCalledWith("Qwen"));
+
+    cleanup();
+    commands.modelServerStatus.mockResolvedValue({
+      ...BASE_SERVER,
+      state: "starting",
+      models: [],
+    });
+    renderDrawer();
+    fireEvent.click(screen.getByRole("button", { name: "Open drawer" }));
+    expect(await screen.findByRole("button", { name: "Starting…" })).toBeInTheDocument();
   });
 });

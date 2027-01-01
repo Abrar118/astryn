@@ -159,7 +159,7 @@ Slack, Microsoft Teams, Google Chat, Gmail, and Linear notifications stay connec
   - **Google Drive** — Google Docs, Slides (text only, no pictures), Markdown and text files in the folders or shared drives you pick, cached for offline reading.
 - **Source switcher** in the page header, remembered as the default for new tabs — and because a doc is a tab, two split panes can read two different sources side by side.
 - **Per-task "Docs & links"** — attach web links or documents from any source to a Linear issue or local task, with a title, note, and tags. Links are stored locally.
-- **Hybrid search** — combines keyword search with local BGE-base-en-v1.5 embeddings (`npm run fetch-model`, ~660 MB including the +219 MB `model-f16.gguf` copy). In **Settings → Documentation**, you can optionally pick `llama-server` from `llama.cpp` to run indexing on your graphics card in a temporary private process, falling back to the processor if it cannot start. Each source also has a sync button to refresh and re-index it in place.
+- **Hybrid search** — combines keyword search with local BGE-base-en-v1.5 embeddings (`npm run fetch-model`, ~660 MB including the +219 MB `model-f16.gguf` copy). Once you choose `llama-server` in **Settings → Assistant** (or from **Settings → Documentation**), a **Use the graphics card** switch lets indexing run in a temporary private process on your GPU, falling back to the processor if it cannot start. Each source also has a sync button to refresh and re-index it in place.
 
 ### Reports
 
@@ -224,7 +224,7 @@ Each integration is optional, and only needs its credentials if you turn it on. 
 - **Slack:** credentials auto-detected from a local Slack install where possible, or pasted manually
 - **Microsoft Teams:** your own Microsoft app registration's client ID, and optionally a tenant
 - **ClickUp:** an API token
-- **Assistant:** a local `llama.cpp` server on this computer, for the assistant and optional report write-ups
+- **Assistant:** a local `llama.cpp` server on this computer, for the assistant and optional report write-ups. Pick `llama-server` and your models list (`.ini`) or folder in **Settings → Assistant** to start, stop, and load or unload models without a terminal.
 
 ## Development
 

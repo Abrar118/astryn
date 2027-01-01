@@ -22,11 +22,11 @@ const SOURCE: DocsSource = {
 const reindex = vi.hoisted(() => vi.fn());
 const resyncSource = vi.hoisted(() => vi.fn());
 const chooseGpu = vi.hoisted(() => vi.fn());
-const clearGpu = vi.hoisted(() => vi.fn());
+const setGpu = vi.hoisted(() => vi.fn());
 const setSemantic = vi.hoisted(() => vi.fn());
 const semantic = vi.hoisted(() => ({ current: { enabled: true, modelPresent: true, model: "bge-base-en-v1.5" } }));
 const gpuStatus = vi.hoisted(() => ({
-  current: { serverSet: false, modelPresent: true, device: null, error: null } as DocsGpuStatus,
+  current: { serverSet: false, enabled: true, modelPresent: true, device: null, error: null } as DocsGpuStatus,
 }));
 const sources = vi.hoisted(() => ({ current: null as DocsSource[] | null }));
 vi.mock("@/lib/commands", async (orig) => ({
@@ -34,7 +34,7 @@ vi.mock("@/lib/commands", async (orig) => ({
   reindexDocs: reindex,
   resyncDocsSource: resyncSource,
   chooseGpuServer: chooseGpu,
-  clearGpuServer: clearGpu,
+  setDocsGpu: setGpu,
   setSemanticSearch: setSemantic,
 }));
 vi.mock("@/lib/queries", () => ({
@@ -56,10 +56,10 @@ afterEach(() => {
   reindex.mockReset();
   resyncSource.mockReset();
   chooseGpu.mockReset();
-  clearGpu.mockReset();
+  setGpu.mockReset();
   setSemantic.mockReset();
   semantic.current = { enabled: true, modelPresent: true, model: "bge-base-en-v1.5" };
-  gpuStatus.current = { serverSet: false, modelPresent: true, device: null, error: null };
+  gpuStatus.current = { serverSet: false, enabled: true, modelPresent: true, device: null, error: null };
   sources.current = null;
 });
 
@@ -119,24 +119,33 @@ describe("DocsSection search index", () => {
   });
 
   it("shows graphics card options, active device, and fallback error", async () => {
-    chooseGpu.mockResolvedValue({ serverSet: true, modelPresent: true, device: null, error: null });
+    chooseGpu.mockResolvedValue({ serverSet: true, enabled: true, modelPresent: true, device: null, error: null });
     renderSection();
     expect(screen.getByText(/Runs on the processor\. Choose llama-server/)).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Use the graphics card" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
     await waitFor(() => expect(chooseGpu).toHaveBeenCalled());
 
     cleanup();
-    gpuStatus.current = { serverSet: true, modelPresent: true, device: "gpu", error: null };
-    clearGpu.mockResolvedValue({ serverSet: false, modelPresent: true, device: null, error: null });
+    gpuStatus.current = { serverSet: true, enabled: true, modelPresent: true, device: "gpu", error: null };
+    setGpu.mockResolvedValue({ serverSet: true, enabled: false, modelPresent: true, device: null, error: null });
     renderSection();
     expect(screen.getByText(/Used for indexing/)).toBeTruthy();
     expect(screen.getByText(/Now: graphics card/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
-    await waitFor(() => expect(clearGpu).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Choose…" })).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Use the graphics card" }));
+    await waitFor(() => expect(setGpu).toHaveBeenCalledWith(false));
+
+    cleanup();
+    gpuStatus.current = { serverSet: true, enabled: false, modelPresent: true, device: "cpu", error: null };
+    renderSection();
+    expect(screen.getByText(/Off — runs on the processor\./)).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Use the graphics card" })).not.toBeChecked();
 
     cleanup();
     gpuStatus.current = {
       serverSet: true,
+      enabled: true,
       modelPresent: true,
       device: "cpu",
       error: "Could not start on the graphics card.",

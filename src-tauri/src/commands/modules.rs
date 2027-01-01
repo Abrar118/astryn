@@ -450,6 +450,7 @@ pub async fn remove_module_data(
     }
     if id == ModuleId::Llm && disabled {
         crate::assistant::engine::shut_down(&state).await;
+        state.model_server.stop_at_exit().await;
         state.phone.stop().await;
     }
     if id == ModuleId::News && disabled {

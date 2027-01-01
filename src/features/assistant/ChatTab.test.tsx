@@ -3,13 +3,17 @@ import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { AssistantChannel, AssistantMessage } from "@/lib/commands";
+import type { AssistantChannel, AssistantMessage, ModelServerStatus } from "@/lib/commands";
 
 const isActiveMock = vi.hoisted(() => vi.fn<(id: string) => boolean>());
 const openUrlMock = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)));
+const setActiveViewMock = vi.hoisted(() => vi.fn());
+const requestSettingsSectionMock = vi.hoisted(() => vi.fn());
 const commands = vi.hoisted(() => ({
   MAIN_CHANNEL_ID: 1,
   assistantStatus: vi.fn(),
+  modelServerStatus: vi.fn(),
+  startModelServer: vi.fn(),
   assistantHistory: vi.fn(),
   assistantSend: vi.fn(),
   assistantCancel: vi.fn(),
@@ -19,6 +23,13 @@ const commands = vi.hoisted(() => ({
   deleteAssistantChannel: vi.fn(),
   markAssistantChannelRead: vi.fn(),
   errorText: (err: unknown) => (typeof err === "string" ? err : err instanceof Error ? err.message : "Error"),
+}));
+
+vi.mock("@/lib/tabs", () => ({
+  useOptionalWorkspace: () => ({ setActiveView: setActiveViewMock }),
+}));
+vi.mock("@/features/settings/settingsSection", () => ({
+  requestSettingsSection: requestSettingsSectionMock,
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -78,6 +89,17 @@ function renderChat(visible = true) {
   return { ...result, qc, ref };
 }
 
+const BASE_SERVER: ModelServerStatus = {
+  programSet: false,
+  modelsSet: false,
+  modelsName: null,
+  state: "off",
+  error: null,
+  autostart: true,
+  models: [],
+  assistantModel: "Qwen",
+};
+
 beforeEach(() => {
   isActiveMock.mockReturnValue(true);
   commands.assistantStatus.mockResolvedValue({
@@ -87,6 +109,20 @@ beforeEach(() => {
     ourModel: "Qwen",
     ourModelLoaded: true,
     otherModel: null,
+  });
+  commands.modelServerStatus.mockResolvedValue({
+    ...BASE_SERVER,
+    programSet: true,
+    modelsSet: true,
+    modelsName: "models.ini",
+    state: "running",
+  });
+  commands.startModelServer.mockResolvedValue({
+    ...BASE_SERVER,
+    programSet: true,
+    modelsSet: true,
+    modelsName: "models.ini",
+    state: "running",
   });
   commands.listAssistantChannels.mockResolvedValue([MAIN_CHANNEL, WORK_CHANNEL]);
   commands.assistantHistory.mockResolvedValue([]);
@@ -209,7 +245,8 @@ describe("ChatTab", () => {
     });
   });
 
-  it("keeps the text in the box on failure and formats server down error", async () => {
+  it("keeps the text in the box on failure and offers to set up or start the server", async () => {
+    commands.modelServerStatus.mockResolvedValue(BASE_SERVER);
     commands.assistantSend.mockRejectedValueOnce("The model server isn't running.");
     renderChat();
     const textarea = (await screen.findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement;
@@ -217,11 +254,44 @@ describe("ChatTab", () => {
     fireEvent.change(textarea, { target: { value: "What is due?" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
-    expect(
-      await screen.findByText("The model server isn't running. Start it with: llm start"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("The model server isn't running.")).toBeInTheDocument();
     expect(textarea.value).toBe("What is due?");
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Set up the model server" }));
+    expect(requestSettingsSectionMock).toHaveBeenCalledWith("ai");
+    expect(setActiveViewMock).toHaveBeenCalledWith("settings");
+  });
+
+  it("starts the model server and sends the message again when set up", async () => {
+    commands.modelServerStatus.mockResolvedValue({
+      ...BASE_SERVER,
+      programSet: true,
+      modelsSet: true,
+      modelsName: "models.ini",
+      state: "off",
+    });
+    commands.assistantSend
+      .mockRejectedValueOnce("The model server isn't running.")
+      .mockResolvedValueOnce({
+        id: 11,
+        role: "assistant",
+        content: "Here you go.",
+        createdAt: "2026-12-30T10:05:00Z",
+      });
+
+    renderChat();
+    const textarea = (await screen.findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: "What is due?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    const startBtn = await screen.findByRole("button", { name: "Start the model server" });
+    fireEvent.click(startBtn);
+
+    await waitFor(() => {
+      expect(commands.startModelServer).toHaveBeenCalledTimes(1);
+      expect(commands.assistantSend).toHaveBeenCalledTimes(2);
+    });
+    expect(commands.assistantSend).toHaveBeenLastCalledWith(1, "What is due?", false, expect.anything());
   });
 
   it("asks before replacing another loaded model and sends replace=true only after clicking Replace", async () => {

@@ -6,10 +6,27 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { gooeyToast } from "goey-toast";
 import { X } from "lucide-react";
+import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
+import { Popover } from "@/components/Popover";
 import { Button } from "@/components/ui/button";
-import { useApprovals } from "@/lib/assistantQueries";
+import {
+  ASSISTANT_KEYS,
+  useApprovals,
+  useAssistantStatus,
+  useModelServerStatus,
+} from "@/lib/assistantQueries";
 import { useAssistantPanel } from "@/lib/assistantPanel";
+import {
+  errorText,
+  loadServerModel,
+  startModelServer,
+  stopModelServer,
+  unloadServerModel,
+  type ModelServerStatus,
+} from "@/lib/commands";
 import { cn } from "@/lib/utils";
 import { ApprovalsTab } from "./ApprovalsTab";
 import { ChatTab } from "./ChatTab";
@@ -66,6 +83,148 @@ function saveStoredWidth(width: number): void {
   } catch {
     /* ignore storage failures */
   }
+}
+
+function ModelStatusPopover() {
+  const qc = useQueryClient();
+  const { data: status } = useAssistantStatus();
+  const { data: serverStatus } = useModelServerStatus();
+  const [busy, setBusy] = useState(false);
+
+  const serverState =
+    serverStatus?.state ??
+    (status?.router === "ready"
+      ? "outside"
+      : status?.router === "down"
+        ? "off"
+        : undefined);
+  const serverSetUp = Boolean(serverStatus?.programSet && serverStatus?.modelsSet);
+  const assistantModel = serverStatus?.assistantModel ?? status?.ourModel ?? null;
+  const modelEntry = assistantModel
+    ? serverStatus?.models.find((m) => m.id === assistantModel)
+    : undefined;
+  const isModelLoading = modelEntry?.state === "loading";
+  const isModelLoaded =
+    modelEntry?.state === "loaded" ||
+    modelEntry?.state === "sleeping" ||
+    (!serverStatus && Boolean(status?.ourModelLoaded));
+
+  let lamp: Lamp = "off";
+  let label = "Server off";
+  if (serverState === "starting" || isModelLoading) {
+    lamp = "warning";
+    label = "Starting…";
+  } else if (serverState === "off" || !serverState) {
+    lamp = "off";
+    label = "Server off";
+  } else if (isModelLoaded) {
+    lamp = "success";
+    label = assistantModel ?? "Loaded";
+  } else {
+    lamp = "neutral";
+    label = "Model not loaded";
+  }
+
+  const runAction = async (
+    title: string,
+    fn: () => Promise<ModelServerStatus>,
+    close: () => void,
+  ) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const next = await fn();
+      qc.setQueryData(ASSISTANT_KEYS.modelServer, next);
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+      close();
+    } catch (err) {
+      gooeyToast.error(title, { description: errorText(err) });
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.modelServer });
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Popover
+      align="end"
+      buttonTitle="Model server status"
+      buttonClassName="dash-control flex min-w-0 max-w-44 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+      panelClassName="glass w-56 rounded-[12px] p-2.5 text-[12px] text-popover-foreground"
+      button={
+        <>
+          <IndicatorLamp tone={lamp} />
+          <span className="truncate">{label}</span>
+        </>
+      }
+    >
+      {(close) => (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2 px-0.5">
+            <IndicatorLamp tone={lamp} />
+            <span className="min-w-0 flex-1 truncate font-medium text-foreground">{label}</span>
+          </div>
+          {serverState === "outside" && (
+            <p className="px-0.5 text-[11.5px] text-muted-foreground">
+              Started outside Astryn
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {serverState === "off" && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={busy || !serverSetUp}
+                onClick={() => void runAction("Couldn't start the model server", startModelServer, close)}
+              >
+                Start
+              </Button>
+            )}
+            {serverState === "running" && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={busy}
+                onClick={() => void runAction("Couldn't stop the model server", stopModelServer, close)}
+              >
+                Stop
+              </Button>
+            )}
+            {(serverState === "running" || serverState === "outside") && assistantModel && (
+              isModelLoaded ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={busy}
+                  onClick={() =>
+                    void runAction("Couldn't unload model", () => unloadServerModel(assistantModel), close)
+                  }
+                >
+                  Unload
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={busy || isModelLoading}
+                  onClick={() =>
+                    void runAction("Couldn't load model", () => loadServerModel(assistantModel), close)
+                  }
+                >
+                  {isModelLoading ? "Loading…" : "Load"}
+                </Button>
+              )
+            )}
+          </div>
+        </div>
+      )}
+    </Popover>
+  );
 }
 
 export function AssistantDrawer() {
@@ -250,15 +409,18 @@ export function AssistantDrawer() {
       )}
       <header className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3 pb-2">
         <h2 className="text-[15px] font-semibold tracking-tight text-foreground">Assistant</h2>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Close assistant"
-          onClick={() => setOpen(false)}
-        >
-          <X className="size-4" aria-hidden />
-        </Button>
+        <div className="flex min-w-0 items-center gap-1">
+          <ModelStatusPopover />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close assistant"
+            onClick={() => setOpen(false)}
+          >
+            <X className="size-4" aria-hidden />
+          </Button>
+        </div>
       </header>
 
       <div className="shrink-0 px-3 pb-2">

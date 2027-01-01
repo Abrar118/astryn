@@ -15,6 +15,8 @@ import remarkGfm from "remark-gfm";
 import { ArrowUp, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useOptionalAssistantPanel } from "@/lib/assistantPanel";
+import { useOptionalWorkspace } from "@/lib/tabs";
+import { requestSettingsSection } from "@/features/settings/settingsSection";
 import { cn } from "@/lib/utils";
 import {
   ASSISTANT_KEYS,
@@ -22,6 +24,7 @@ import {
   useAssistantChannels,
   useAssistantHistory,
   useAssistantStatus,
+  useModelServerStatus,
 } from "@/lib/assistantQueries";
 import {
   MAIN_CHANNEL_ID,
@@ -29,13 +32,14 @@ import {
   assistantSend,
   errorText,
   markAssistantChannelRead,
+  startModelServer,
 } from "@/lib/commands";
 import { formatDhakaTime } from "@/features/dashboard/assistantItems";
 import { ChannelBar } from "./ChannelBar";
 
 const MAX_MESSAGE_CHARS = 8_000;
 const BOTTOM_THRESHOLD_PX = 24;
-const SERVER_DOWN_MSG = "The model server isn't running. Start it with: llm start";
+const SERVER_DOWN_MSG = "The model server isn't running.";
 
 function safeHttpUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -51,13 +55,19 @@ function assistantUrlTransform(url: string): string {
   return safeHttpUrl(url) ?? "";
 }
 
-function formatChatError(err: unknown): string {
+function isServerDownError(err: unknown): boolean {
   const msg = errorText(err);
-  if (msg === "The model server isn't running." || msg.includes("isn't running")) {
-    return SERVER_DOWN_MSG;
-  }
-  return msg;
+  return msg === SERVER_DOWN_MSG || msg.includes("isn't running");
 }
+
+function formatChatError(err: unknown): string {
+  return isServerDownError(err) ? SERVER_DOWN_MSG : errorText(err);
+}
+
+type ChatError = {
+  message: string;
+  serverDown: boolean;
+};
 
 function charCount(text: string): number {
   return [...text].length;
@@ -113,9 +123,12 @@ export function ChatTab({
 }) {
   const qc = useQueryClient();
   const panel = useOptionalAssistantPanel();
+  const workspace = useOptionalWorkspace();
   const seedVersion = panel?.seedVersion ?? 0;
   const takeSeed = panel?.takeSeed;
   const { data: status } = useAssistantStatus();
+  const { data: serverStatus } = useModelServerStatus();
+  const serverSetUp = Boolean(serverStatus?.programSet && serverStatus?.modelsSet);
   const { data: channelsData } = useAssistantChannels();
   const channels = channelsData ?? [];
 
@@ -126,7 +139,8 @@ export function ChatTab({
   const [runningChannelId, setRunningChannelId] = useState<number | null>(null);
   const [pendingUser, setPendingUser] = useState<string | null>(null);
   const [liveAnswer, setLiveAnswer] = useState("");
-  const [errors, setErrors] = useState<Record<number, string | undefined>>({});
+  const [errors, setErrors] = useState<Record<number, ChatError | undefined>>({});
+  const [startingServer, setStartingServer] = useState(false);
   const [otherModels, setOtherModels] = useState<Record<number, { name: string; text: string } | undefined>>({});
   const [announcement, setAnnouncement] = useState("");
 
@@ -142,8 +156,8 @@ export function ChatTab({
     setDrafts((prev) => ({ ...prev, [id]: value }));
   }, []);
 
-  const setErrorFor = useCallback((id: number, message: string | undefined) => {
-    setErrors((prev) => ({ ...prev, [id]: message }));
+  const setErrorFor = useCallback((id: number, error: ChatError | undefined) => {
+    setErrors((prev) => ({ ...prev, [id]: error }));
   }, []);
 
   const setOtherModelFor = useCallback(
@@ -275,7 +289,7 @@ export function ChatTab({
     if (runningRef.current) return;
     if (!trimmed) return;
     if (charCount(trimmed) > MAX_MESSAGE_CHARS) {
-      setErrorFor(targetChannelId, "Message must be 1 to 8,000 characters.");
+      setErrorFor(targetChannelId, { message: "Message must be 1 to 8,000 characters.", serverDown: false });
       return;
     }
 
@@ -321,7 +335,10 @@ export function ChatTab({
         if (other) {
           setOtherModelFor(targetChannelId, { name: other, text });
         } else {
-          setErrorFor(targetChannelId, formatChatError(err));
+          setErrorFor(targetChannelId, {
+            message: formatChatError(err),
+            serverDown: isServerDownError(err),
+          });
         }
       }
     } finally {
@@ -337,9 +354,41 @@ export function ChatTab({
       await assistantCancel();
     } catch (err) {
       if (mountedRef.current) {
-        setErrorFor(channelId, formatChatError(err));
+        setErrorFor(channelId, {
+          message: formatChatError(err),
+          serverDown: isServerDownError(err),
+        });
       }
     }
+  };
+
+  const handleStartServer = async (retryText: string | null) => {
+    if (startingServer) return;
+    setStartingServer(true);
+    setErrorFor(channelId, undefined);
+    try {
+      const next = await startModelServer();
+      qc.setQueryData(ASSISTANT_KEYS.modelServer, next);
+      await qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+      if (mountedRef.current && retryText && retryText.trim()) {
+        void send(channelId, retryText, false);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setErrorFor(channelId, { message: errorText(err), serverDown: false });
+      }
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.modelServer });
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+    } finally {
+      if (mountedRef.current) {
+        setStartingServer(false);
+      }
+    }
+  };
+
+  const handleOpenServerSettings = () => {
+    requestSettingsSection("ai");
+    workspace?.setActiveView("settings");
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -434,10 +483,32 @@ export function ChatTab({
 
       <div className="flex shrink-0 flex-col gap-2 px-3 pt-1 pb-2.5">
         {status?.router === "down" && !error && !otherModel && (
-          <p className="flex items-center gap-2 rounded-xl bg-card px-3 py-2 text-[12px] text-foreground dark:bg-muted">
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-card px-3 py-2 text-[12px] text-foreground dark:bg-muted">
             <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
-            <span>{SERVER_DOWN_MSG}</span>
-          </p>
+            <span className="min-w-0 flex-1">{SERVER_DOWN_MSG}</span>
+            {serverSetUp ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={startingServer || serverStatus?.state === "starting"}
+                onClick={() => void handleStartServer(null)}
+              >
+                {startingServer || serverStatus?.state === "starting"
+                  ? "Starting…"
+                  : "Start the model server"}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={handleOpenServerSettings}
+              >
+                Set up the model server
+              </Button>
+            )}
+          </div>
         )}
 
         {otherModel && (
@@ -475,16 +546,41 @@ export function ChatTab({
             className="flex flex-wrap items-center gap-2 rounded-xl bg-card px-3 py-2 text-[12px] text-foreground dark:bg-muted"
           >
             <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
-            <span className="min-w-0 flex-1 break-words text-destructive">{error}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={isAnyRunning || tooLong}
-              onClick={() => void send(channelId, draft, false)}
-            >
-              Try again
-            </Button>
+            <span className="min-w-0 flex-1 break-words text-destructive">{error.message}</span>
+            {error.serverDown ? (
+              serverSetUp ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={isAnyRunning || startingServer || serverStatus?.state === "starting"}
+                  onClick={() => void handleStartServer(draft)}
+                >
+                  {startingServer || serverStatus?.state === "starting"
+                    ? "Starting…"
+                    : "Start the model server"}
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={handleOpenServerSettings}
+                >
+                  Set up the model server
+                </Button>
+              )
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={isAnyRunning || tooLong}
+                onClick={() => void send(channelId, draft, false)}
+              >
+                Try again
+              </Button>
+            )}
           </div>
         )}
 
