@@ -347,6 +347,7 @@ pub struct AppState {
     /// stops as soon as a newer generation claims this slot.
     pub llm_generation: AtomicU64,
     pub assistant: crate::assistant::engine::AssistantState,
+    pub model_server: crate::assistant::server::ServerState,
     pub news: crate::news::refresh::NewsState,
     pub phone: crate::phone::server::PhoneServer,
     pub bitbucket: crate::bitbucket::BitbucketState,
@@ -1575,6 +1576,7 @@ pub(crate) async fn test_state(
         clickup_generation: AtomicU64::new(0),
         llm_generation: AtomicU64::new(0),
         assistant: crate::assistant::engine::AssistantState::default(),
+        model_server: crate::assistant::server::ServerState::default(),
         news: crate::news::refresh::NewsState::default(),
         phone: crate::phone::server::PhoneServer::default(),
         bitbucket: BitbucketState::new(

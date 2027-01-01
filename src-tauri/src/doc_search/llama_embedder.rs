@@ -4,15 +4,12 @@
 //! Astryn never talks to the user's llama.cpp router or any chat model here:
 //! it spawns its own loopback-only server with a fresh random API key, uses it
 //! while embeddings are needed, and kills and reaps it on drop (idle unload,
-//! path change, failure fallback, or app exit).
-//!
-//! Note: `windows-sys` / `windows` are not direct crate dependencies in
-//! `Cargo.toml`, so this module relies on `Drop` (kill + wait) and the app
-//! exit hook rather than a Windows Job Object.
+//! path change, failure fallback, or app exit). On Windows it runs inside a
+//! Job Object with `KILL_ON_JOB_CLOSE`; on Unix it runs in its own process group.
 
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -24,6 +21,7 @@ use tokenizers::Tokenizer;
 
 use super::embedder::{l2_normalize, load_tokenizer, Embedder};
 use crate::assistant::sessions::child_env;
+use crate::child_job::ChildJob;
 
 pub const GGUF_FILE: &str = "model-f16.gguf";
 pub const EMBEDDING_DIM: usize = 768;
@@ -39,21 +37,8 @@ const TRIAL_NORM_TOLERANCE: f32 = 0.05;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Owns the spawned `llama-server` child and ensures it is killed and reaped on
-/// any early return in `start()` as well as when `LlamaEmbedder` is dropped.
-struct ServerProcess {
-    child: Child,
-}
-
-impl Drop for ServerProcess {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 pub struct LlamaEmbedder {
-    process: ServerProcess,
+    process: ChildJob,
     rt: Mutex<tokio::runtime::Runtime>,
     http: Client,
     base_url: String,
@@ -212,12 +197,11 @@ impl LlamaEmbedder {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        let child = cmd
-            .spawn()
-            .map_err(|_| "could not start llama-server".to_string())?;
+        let process =
+            ChildJob::spawn(cmd).map_err(|_| "could not start llama-server".to_string())?;
 
         let mut embedder = Self {
-            process: ServerProcess { child },
+            process,
             rt: Mutex::new(rt),
             http,
             base_url: format!("http://127.0.0.1:{port}"),
@@ -235,7 +219,6 @@ impl LlamaEmbedder {
         loop {
             if let Some(status) = self
                 .process
-                .child
                 .try_wait()
                 .map_err(|_| "server status check failed".to_string())?
             {

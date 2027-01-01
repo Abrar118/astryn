@@ -2,13 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { AssistantSettings, AssistantStatus } from "@/lib/commands";
+import type { AssistantSettings, AssistantStatus, ModelServerStatus } from "@/lib/commands";
 
 const isActiveMock = vi.hoisted(() => vi.fn<(id: string) => boolean>());
 const toastError = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
 const commands = vi.hoisted(() => ({
   assistantStatus: vi.fn(),
+  modelServerStatus: vi.fn(),
+  startModelServer: vi.fn(),
   getAssistantSettings: vi.fn(),
   setAssistantSettings: vi.fn(),
   listAttention: vi.fn(),
@@ -68,9 +70,22 @@ function renderPanel() {
   );
 }
 
+const baseServerStatus: ModelServerStatus = {
+  programSet: false,
+  modelsSet: false,
+  modelsName: null,
+  state: "off",
+  error: null,
+  autostart: true,
+  models: [],
+  assistantModel: "qwen4-35b-a3b",
+};
+
 beforeEach(() => {
   isActiveMock.mockReturnValue(true);
   commands.assistantStatus.mockResolvedValue(baseStatus);
+  commands.modelServerStatus.mockResolvedValue(baseServerStatus);
+  commands.startModelServer.mockResolvedValue({ ...baseServerStatus, programSet: true, modelsSet: true, state: "running" });
   commands.getAssistantSettings.mockResolvedValue(baseSettings);
   commands.setAssistantSettings.mockImplementation((settings: AssistantSettings) =>
     Promise.resolve(settings),
@@ -131,7 +146,7 @@ describe("AssistantPanel", () => {
       "down",
       { ...baseStatus, router: "down", ourModelLoaded: false },
       "The model server isn't running",
-      "Start it with: llm start",
+      "Choose llama-server in Model server above",
     ],
     [
       "unauthorized",
@@ -176,6 +191,24 @@ describe("AssistantPanel", () => {
     if (!status.configured) {
       expect(toggle).toBeDisabled();
     }
+  });
+
+  it("shows a Start button when the model server is down and set up", async () => {
+    commands.assistantStatus.mockResolvedValue({ ...baseStatus, router: "down", ourModelLoaded: false });
+    commands.modelServerStatus.mockResolvedValue({
+      ...baseServerStatus,
+      programSet: true,
+      modelsSet: true,
+      modelsName: "models.ini",
+    });
+    renderPanel();
+
+    const startBtn = await screen.findByRole("button", { name: "Start" });
+    expect(screen.queryByText("Choose llama-server in Model server above")).toBeNull();
+    fireEvent.click(startBtn);
+    await waitFor(() => {
+      expect(commands.startModelServer).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("calls setAssistantSettings once with the other values unchanged when turned on", async () => {

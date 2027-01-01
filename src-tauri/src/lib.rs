@@ -1,6 +1,7 @@
 mod agent_tools;
 mod assistant;
 mod bitbucket;
+mod child_job;
 mod clickup;
 mod code_host;
 mod commands;
@@ -25,7 +26,7 @@ mod teams;
 mod tray;
 
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use commands::AppState;
 use github::{GitHubClient, GitHubCredentialProvider, PatProvider};
@@ -202,14 +203,10 @@ pub fn run() {
             let doc_engine = doc_search::engine::Engine::bge(
                 doc_search::engine::resolve_model_dir(app.path().resource_dir().ok()),
             );
-            if let Ok(Some(raw)) = tauri::async_runtime::block_on(db::load_setting(
+            tauri::async_runtime::block_on(commands::doc_search::sync_docs_gpu_engine(
                 &pool,
-                commands::doc_search::GPU_SERVER_KEY,
-            )) {
-                if let Ok(path) = commands::doc_search::parse_saved_gpu_server(&raw) {
-                    doc_engine.set_gpu_server(Some(path));
-                }
-            }
+                &doc_engine,
+            ));
             app.manage(doc_engine);
             app.manage(AppState {
                 pool,
@@ -248,6 +245,7 @@ pub fn run() {
                 clickup_generation: std::sync::atomic::AtomicU64::new(0),
                 llm_generation: std::sync::atomic::AtomicU64::new(0),
                 assistant: assistant::engine::AssistantState::default(),
+                model_server: assistant::server::ServerState::default(),
                 news: news::refresh::NewsState::default(),
                 phone: phone::server::PhoneServer::default(),
                 bitbucket,
@@ -258,6 +256,10 @@ pub fn run() {
 
             app.manage(tray::Tray::default());
             let state = app.state::<AppState>();
+            let changed = app.handle().clone();
+            state.model_server.set_on_change(move || {
+                let _ = changed.emit(assistant::server::MODEL_SERVER_CHANGED_EVENT, ());
+            });
             let keep_running = tauri::async_runtime::block_on(tray::load_keep_running(&state.pool))
                 .expect("failed to load the window setting");
             tray::apply(app.handle(), keep_running);
@@ -365,6 +367,7 @@ pub fn run() {
             commands::doc_search::reindex_docs,
             commands::doc_search::resync_docs_source,
             commands::doc_search::choose_gpu_server,
+            commands::doc_search::set_docs_gpu,
             commands::doc_search::clear_gpu_server,
             commands::doc_search::gpu_status,
             commands::doc_search::docs_index_status,
@@ -443,6 +446,17 @@ pub fn run() {
             commands::assistant::add_assistant_project,
             commands::assistant::remove_assistant_project,
             commands::assistant::list_assistant_sessions,
+            commands::assistant::model_server_status,
+            commands::assistant::start_model_server,
+            commands::assistant::stop_model_server,
+            commands::assistant::choose_llama_server,
+            commands::assistant::choose_models_file,
+            commands::assistant::choose_models_folder,
+            commands::assistant::clear_llama_server,
+            commands::assistant::set_model_server_autostart,
+            commands::assistant::load_server_model,
+            commands::assistant::unload_server_model,
+            commands::assistant::set_assistant_model,
             commands::phone::get_phone_status,
             commands::phone::set_phone_access,
             commands::phone::start_phone_pairing,
@@ -581,11 +595,14 @@ pub fn run() {
                     .inner()
                     .clone();
                 let _ = tauri::async_runtime::block_on(tokio::time::timeout(
-                    std::time::Duration::from_secs(5),
+                    std::time::Duration::from_secs(12),
                     async {
                         tokio::join!(
                             state.phone.stop(),
-                            assistant::engine::shut_down(&state),
+                            async {
+                                assistant::engine::shut_down(&state).await;
+                                state.model_server.stop_at_exit().await;
+                            },
                             async {
                                 let _ =
                                     tokio::task::spawn_blocking(move || doc_engine.unload()).await;

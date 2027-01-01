@@ -15,12 +15,14 @@ import {
   listAssistantReminders,
   listAssistantSessions,
   listAttention,
+  modelServerStatus,
 } from "./commands";
 import { useModules } from "./modules";
 
 export const ASSISTANT_KEYS = {
   all: ["assistant"] as const,
   status: ["assistant", "status"] as const,
+  modelServer: ["assistant", "model-server"] as const,
   settings: ["assistant", "settings"] as const,
   attention: ["assistant", "attention"] as const,
   brief: ["assistant", "brief"] as const,
@@ -52,6 +54,35 @@ export function useAssistantStatus() {
     queryKey: ASSISTANT_KEYS.status,
     queryFn: assistantStatus,
     enabled: on,
+  });
+}
+
+export function useModelServerStatus() {
+  const on = useModules().isActive("llm");
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!on) return;
+    const stop = listen("model-server-changed", () => {
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.modelServer });
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+      void qc.invalidateQueries({ queryKey: ["llm-config"] });
+      void qc.invalidateQueries({ queryKey: ["docs-gpu-status"] });
+    }).catch(() => undefined);
+    return () => {
+      void stop.then((unlisten) => unlisten?.());
+    };
+  }, [on, qc]);
+  return useQuery({
+    queryKey: ASSISTANT_KEYS.modelServer,
+    queryFn: modelServerStatus,
+    enabled: on,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!data) return false;
+      if (data.state === "starting") return 2_000;
+      if (data.models.some((m) => m.state === "loading")) return 2_000;
+      return false;
+    },
   });
 }
 
@@ -190,10 +221,17 @@ export function useAssistantEvents(): void {
     const stopSessions = listen("assistant-sessions-changed", () => {
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.sessions });
     }).catch(() => undefined);
+    const stopServer = listen("model-server-changed", () => {
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.modelServer });
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+      void qc.invalidateQueries({ queryKey: ["llm-config"] });
+      void qc.invalidateQueries({ queryKey: ["docs-gpu-status"] });
+    }).catch(() => undefined);
     return () => {
       void stopBrief.then((unlisten) => unlisten?.());
       void stopApprovals.then((unlisten) => unlisten?.());
       void stopSessions.then((unlisten) => unlisten?.());
+      void stopServer.then((unlisten) => unlisten?.());
     };
   }, [on, qc]);
 }

@@ -49,6 +49,7 @@ const cmd = vi.hoisted(() => ({
   clearSlackToken: vi.fn(),
   testSlackConnection: vi.fn(),
   getLlmConfig: vi.fn().mockResolvedValue(null),
+  modelServerStatus: vi.fn().mockResolvedValue({ programSet: false, modelsSet: false, modelsName: null, state: "off", error: null, autostart: true, models: [], assistantModel: null }),
   assistantStatus: vi.fn().mockResolvedValue({ enabled: false, configured: false, router: "off", ourModel: null, ourModelLoaded: false, otherModel: null }),
   getAssistantSettings: vi.fn().mockResolvedValue({ enabled: false, briefTimes: [], idleMinutes: 5, calendarWrite: false }),
   getLabelStats: vi.fn(),
@@ -294,7 +295,7 @@ describe("Settings Slack section", () => {
 });
 
 describe("Settings Assistant section", () => {
-  it("shows the Model on this computer form first when unconfigured, prefilled, and saves with a key cleared immediately", async () => {
+  it("shows the Advanced connection form open when unconfigured, prefilled, and saves with a key cleared immediately", async () => {
     renderAt("Assistant");
     const addressInput = (await screen.findByLabelText("Address")) as HTMLInputElement;
     const modelInput = screen.getByLabelText("Model") as HTMLInputElement;
@@ -305,12 +306,7 @@ describe("Settings Assistant section", () => {
     expect(keyInput.type).toBe("password");
     expect(screen.queryByLabelText("Provider")).toBeNull();
 
-    const modelPanel = screen.getByRole("region", { name: "Model on this computer" });
-    const assistantPanel = await screen.findByRole("region", { name: "Assistant" });
-    expect(
-      modelPanel.compareDocumentPosition(assistantPanel) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-
+    const modelPanel = screen.getByRole("region", { name: "Advanced" });
     fireEvent.change(keyInput, { target: { value: "sk-secret" } });
     fireEvent.click(within(modelPanel).getByRole("button", { name: /^save$/i }));
     await waitFor(() =>
@@ -328,7 +324,7 @@ describe("Settings Assistant section", () => {
     renderAt("Assistant");
     const addressInput = await screen.findByLabelText("Address");
     const modelInput = screen.getByLabelText("Model");
-    const modelPanel = screen.getByRole("region", { name: "Model on this computer" });
+    const modelPanel = screen.getByRole("region", { name: "Advanced" });
     fireEvent.change(addressInput, { target: { value: "http://127.0.0.1:8080" } });
     fireEvent.change(modelInput, { target: { value: "qwen4-35b-a3b" } });
     fireEvent.click(within(modelPanel).getByRole("button", { name: /^save$/i }));
@@ -341,7 +337,7 @@ describe("Settings Assistant section", () => {
     );
   });
 
-  it("shows Model on this computer last with the form hidden behind Change when configured", async () => {
+  it("shows Advanced connection last with the form hidden behind Change when configured", async () => {
     cmd.getLlmConfig.mockResolvedValue({
       baseUrl: "http://127.0.0.1:8080",
       model: "qwen4-35b-a3b",
@@ -350,7 +346,7 @@ describe("Settings Assistant section", () => {
     renderAt("Assistant");
 
     const assistantPanel = await screen.findByRole("region", { name: "Assistant" });
-    const modelPanel = await screen.findByRole("region", { name: "Model on this computer" });
+    const modelPanel = await screen.findByRole("region", { name: "Advanced" });
     expect(
       assistantPanel.compareDocumentPosition(modelPanel) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

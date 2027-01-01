@@ -15,6 +15,7 @@ import {
 import { ASSISTANT_KEYS } from "@/lib/assistantQueries";
 import { SectionHeader } from "../SectionHeader";
 import { AssistantPanel } from "./AssistantPanel";
+import { ModelServerPanel } from "./ModelServerPanel";
 import { PhonePanel } from "./PhonePanel";
 import { ProjectsPanel } from "./ProjectsPanel";
 
@@ -36,6 +37,7 @@ export function AiSection() {
   const invalidateLlm = () => {
     void qc.invalidateQueries({ queryKey: ["llm-config"] });
     void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+    void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.modelServer });
   };
 
   const resetForm = () => {
@@ -103,7 +105,7 @@ export function AiSection() {
   const connectionPanel = (
     <section aria-labelledby="model-panel-title" className="flex flex-col gap-2">
       <h2 id="model-panel-title" className="text-[13px] font-semibold tracking-tight text-foreground">
-        Model on this computer
+        Advanced
       </h2>
       <SettingsPanel>
         <ConnectionReadout
@@ -213,21 +215,11 @@ export function AiSection() {
         title="Assistant"
         description="Your assistant runs on this computer with llama.cpp. It also writes up your reports."
       />
-      {unconfigured ? (
-        <>
-          {connectionPanel}
-          <AssistantPanel />
-          <PhonePanel />
-          <ProjectsPanel />
-        </>
-      ) : (
-        <>
-          <AssistantPanel />
-          <PhonePanel />
-          <ProjectsPanel />
-          {connectionPanel}
-        </>
-      )}
+      <ModelServerPanel />
+      <AssistantPanel />
+      <PhonePanel />
+      <ProjectsPanel />
+      {connectionPanel}
     </>
   );
 }

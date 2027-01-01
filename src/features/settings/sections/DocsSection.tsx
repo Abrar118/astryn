@@ -11,16 +11,17 @@ import {
   addDocsSource,
   addLocalDocsSource,
   chooseGpuServer,
-  clearGpuServer,
   errorText,
   reindexDocs,
   removeDocsSource,
   renameDocsSource,
   resyncDocsSource,
+  setDocsGpu,
   setSemanticSearch,
   type DocsSource,
   type SourceIndexStatus,
 } from "@/lib/commands";
+import { ASSISTANT_KEYS } from "@/lib/assistantQueries";
 import {
   useDocsGpuStatus,
   useDocsIndexStatus,
@@ -285,17 +286,20 @@ export function DocsSection() {
 
   const chooseGpuMut = useMutation({
     mutationFn: () => chooseGpuServer(),
-    onSuccess: (next) => qc.setQueryData(["docs-gpu-status"], next),
+    onSuccess: (next) => {
+      qc.setQueryData(["docs-gpu-status"], next);
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.modelServer });
+    },
     onError: (err) => gooeyToast.error("Could not choose llama-server", { description: errorText(err) }),
   });
 
-  const clearGpuMut = useMutation({
-    mutationFn: () => clearGpuServer(),
+  const setGpuMut = useMutation({
+    mutationFn: (enabled: boolean) => setDocsGpu(enabled),
     onSuccess: (next) => qc.setQueryData(["docs-gpu-status"], next),
-    onError: (err) => gooeyToast.error("Could not turn off graphics card indexing", { description: errorText(err) }),
+    onError: (err) => gooeyToast.error("Could not change graphics card setting", { description: errorText(err) }),
   });
 
-  const gpuBusy = chooseGpuMut.isPending || clearGpuMut.isPending;
+  const gpuBusy = chooseGpuMut.isPending || setGpuMut.isPending;
 
   const busy =
     syncMut.isPending ||
@@ -413,9 +417,11 @@ export function DocsSection() {
                   <p className="text-[12px] text-muted-foreground">
                     {!gpuStatus.serverSet
                       ? "Runs on the processor. Choose llama-server from llama.cpp to index much faster on your graphics card."
-                      : gpuStatus.error
-                        ? "Used for indexing. Could not start on the graphics card, so the processor is used."
-                        : "Used for indexing"}
+                      : !gpuStatus.enabled
+                        ? "Off — runs on the processor."
+                        : gpuStatus.error
+                          ? "Used for indexing. Could not start on the graphics card, so the processor is used."
+                          : "Used for indexing"}
                     {gpuStatus.device && (
                       <>
                         {" · "}
@@ -424,15 +430,24 @@ export function DocsSection() {
                     )}
                   </p>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={gpuBusy}
-                  onClick={() => (gpuStatus.serverSet ? clearGpuMut.mutate() : chooseGpuMut.mutate())}
-                >
-                  {gpuStatus.serverSet ? "Turn off" : "Choose…"}
-                </Button>
+                {gpuStatus.serverSet ? (
+                  <Switch
+                    label="Use the graphics card"
+                    checked={gpuStatus.enabled}
+                    disabled={gpuBusy}
+                    onChange={(on) => setGpuMut.mutate(on)}
+                  />
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={gpuBusy}
+                    onClick={() => chooseGpuMut.mutate()}
+                  >
+                    Choose…
+                  </Button>
+                )}
               </div>
             )}
           </SettingsPanel>

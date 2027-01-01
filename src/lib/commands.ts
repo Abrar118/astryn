@@ -822,6 +822,7 @@ export type DocsGpuDevice = "gpu" | "cpu";
 
 export type DocsGpuStatus = {
   serverSet: boolean;
+  enabled: boolean;
   modelPresent: boolean;
   device: DocsGpuDevice | null;
   error: string | null;
@@ -829,6 +830,9 @@ export type DocsGpuStatus = {
 
 /** Open the native file picker in Rust to choose `llama-server` for GPU indexing. */
 export const chooseGpuServer = (): Promise<DocsGpuStatus> => invoke("choose_gpu_server");
+
+export const setDocsGpu = (enabled: boolean): Promise<DocsGpuStatus> =>
+  invoke("set_docs_gpu", { enabled });
 
 export const clearGpuServer = (): Promise<DocsGpuStatus> => invoke("clear_gpu_server");
 
@@ -1577,6 +1581,42 @@ export type AssistantStatus = {
   ourModelLoaded: boolean;
   otherModel: string | null;
 };
+
+export type ModelServerRunState = "off" | "starting" | "running" | "outside";
+
+export type ServerModelState = "unloaded" | "loading" | "loaded" | "sleeping" | "failed";
+
+export type ServerModel = {
+  id: string;
+  state: ServerModelState;
+};
+
+export type ModelServerStatus = {
+  programSet: boolean;
+  modelsSet: boolean;
+  modelsName: string | null;
+  state: ModelServerRunState;
+  error: string | null;
+  autostart: boolean;
+  models: ServerModel[];
+  assistantModel: string | null;
+};
+
+export const modelServerStatus = (): Promise<ModelServerStatus> => invoke("model_server_status");
+export const startModelServer = (): Promise<ModelServerStatus> => invoke("start_model_server");
+export const stopModelServer = (): Promise<ModelServerStatus> => invoke("stop_model_server");
+export const chooseLlamaServer = (): Promise<ModelServerStatus> => invoke("choose_llama_server");
+export const chooseModelsFile = (): Promise<ModelServerStatus> => invoke("choose_models_file");
+export const chooseModelsFolder = (): Promise<ModelServerStatus> => invoke("choose_models_folder");
+export const clearLlamaServer = (): Promise<ModelServerStatus> => invoke("clear_llama_server");
+export const setModelServerAutostart = (enabled: boolean): Promise<ModelServerStatus> =>
+  invoke("set_model_server_autostart", { enabled });
+export const loadServerModel = (model: string): Promise<ModelServerStatus> =>
+  invoke("load_server_model", { model });
+export const unloadServerModel = (model: string): Promise<ModelServerStatus> =>
+  invoke("unload_server_model", { model });
+export const setAssistantModel = (model: string): Promise<ModelServerStatus> =>
+  invoke("set_assistant_model", { model });
 
 export type AssistantSettings = {
   enabled: boolean;

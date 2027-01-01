@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
-use super::router::{LoadTiming, ModelState, Router};
+use super::router::{LoadTiming, ModelState, Router, RouterError};
 use crate::commands::reports::get_llm_config_logic;
 use crate::commands::{AppState, LLM_API_KEY_ACCOUNT};
 use crate::db;
@@ -28,7 +28,7 @@ pub(crate) const BUSY_MSG: &str = "Busy.";
 
 #[derive(Default)]
 pub struct AssistantState {
-    busy: tokio::sync::Mutex<()>,
+    pub(super) busy: tokio::sync::Mutex<()>,
     loaded: std::sync::Mutex<Option<Loaded>>,
     /// Bumped when the assistant is turned off: stops everything.
     pub generation: AtomicU64,
@@ -265,11 +265,20 @@ async fn wait_unloaded(router: &Router, model: &str, timing: LoadTiming) {
     }
 }
 
-fn clear_loaded_if(assistant: &AssistantState, model: &str) {
+pub(crate) fn clear_owned_if(assistant: &AssistantState, model: &str) {
     let mut slot = assistant.loaded.lock().unwrap_or_else(|e| e.into_inner());
     if slot.as_ref().is_some_and(|l| l.model == model) {
         *slot = None;
     }
+}
+
+/// Unload the model Astryn owns when the caller already holds `assistant.busy`.
+pub(crate) async fn unload_owned_unlocked(state: &AppState) {
+    let Some((router, model, _)) = owned(&state.assistant) else {
+        return;
+    };
+    let _ = router.unload(&model).await;
+    clear_owned_if(&state.assistant, &model);
 }
 
 pub(crate) async fn with_model_timed<T, F, Fut>(
@@ -288,18 +297,49 @@ where
     if !keep_going() {
         return Err("Stopped.".to_string());
     }
+    run_loaded(state, router, model, replace, timing, keep_going, work).await
+}
+
+/// Load the model (starting the server if it is down) and run `work`. The caller
+/// holds `assistant.busy`.
+async fn run_loaded<T, F, Fut>(
+    state: &AppState,
+    mut router: Router,
+    model: String,
+    replace: bool,
+    timing: LoadTiming,
+    keep_going: &(dyn Fn() -> bool + Send + Sync),
+    work: F,
+) -> Result<T, String>
+where
+    F: FnOnce(Router, String) -> Fut,
+    Fut: Future<Output = Result<T, String>>,
+{
     // The owner picked another model: the one Astryn loaded before makes room.
     let previous = owned(&state.assistant).filter(|(_, m, _)| *m != model);
     if let Some((old_router, old_model, _)) = previous {
         if old_router.unload(&old_model).await.is_ok() {
-            clear_loaded_if(&state.assistant, &old_model);
+            clear_owned_if(&state.assistant, &old_model);
             wait_unloaded(&old_router, &old_model, timing).await;
         }
     }
-    let loaded_by_us = router
+    let mut loaded = router
         .ensure_loaded(&model, replace, timing, keep_going)
-        .await
-        .map_err(|e| e.to_string())?;
+        .await;
+    if matches!(loaded, Err(RouterError::Down)) {
+        if state
+            .model_server
+            .ensure_running_for_engine(state, &router, keep_going)
+            .await?
+        {
+            // Starting the server may have generated and stored a new API key.
+            router = router_from_config(state).await?.0;
+        }
+        loaded = router
+            .ensure_loaded(&model, replace, timing, keep_going)
+            .await;
+    }
+    let loaded_by_us = loaded.map_err(|e| e.to_string())?;
     record_loaded(
         &state.assistant,
         &router,
@@ -344,27 +384,7 @@ where
     if !keep_going() {
         return Err("Stopped.".to_string());
     }
-    let previous = owned(&state.assistant).filter(|(_, m, _)| *m != model);
-    if let Some((old_router, old_model, _)) = previous {
-        if old_router.unload(&old_model).await.is_ok() {
-            clear_loaded_if(&state.assistant, &old_model);
-            wait_unloaded(&old_router, &old_model, timing).await;
-        }
-    }
-    let loaded_by_us = router
-        .ensure_loaded(&model, replace, timing, keep_going)
-        .await
-        .map_err(|e| e.to_string())?;
-    record_loaded(
-        &state.assistant,
-        &router,
-        &model,
-        loaded_by_us,
-        Instant::now(),
-    );
-    let result = work(router, model.clone()).await;
-    touch_loaded(&state.assistant, &model, Instant::now());
-    result
+    run_loaded(state, router, model, replace, timing, keep_going, work).await
 }
 
 pub async fn try_with_model<T, F, Fut>(
@@ -400,12 +420,12 @@ pub async fn unload_if_idle(state: &AppState, now: Instant) {
     match list.iter().find(|m| m.id == model).map(|m| m.state) {
         Some(ModelState::Loaded | ModelState::Sleeping) => {
             if router.unload(&model).await.is_ok() {
-                clear_loaded_if(&state.assistant, &model);
+                clear_owned_if(&state.assistant, &model);
             }
         }
         Some(ModelState::Loading) => {}
         Some(ModelState::Unloaded | ModelState::Failed) | None => {
-            clear_loaded_if(&state.assistant, &model);
+            clear_owned_if(&state.assistant, &model);
         }
     }
 }
@@ -413,11 +433,7 @@ pub async fn unload_if_idle(state: &AppState, now: Instant) {
 pub async fn shut_down(state: &AppState) {
     state.assistant.generation.fetch_add(1, Ordering::SeqCst);
     let _guard = state.assistant.busy.lock().await;
-    let Some((router, model, _)) = owned(&state.assistant) else {
-        return;
-    };
-    let _ = router.unload(&model).await;
-    clear_loaded_if(&state.assistant, &model);
+    unload_owned_unlocked(state).await;
 }
 
 #[cfg(test)]

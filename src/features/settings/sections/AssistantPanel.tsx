@@ -12,6 +12,7 @@ import {
   useKnowledgeStatus,
   useLabelStats,
   useMemories,
+  useModelServerStatus,
 } from "@/lib/assistantQueries";
 import {
   assistantClearHistory,
@@ -20,6 +21,7 @@ import {
   deleteAssistantMemory,
   errorText,
   setAssistantSettings,
+  startModelServer,
   type AssistantStatus,
 } from "@/lib/commands";
 import { useModules } from "@/lib/modules";
@@ -31,7 +33,10 @@ const MAX_IDLE_MINUTES = 120;
 const CLEAR_CONFIRM_MS = 4000;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-function assistantReadout(status: AssistantStatus): { lamp: Lamp; text: string; detail?: string } {
+function assistantReadout(
+  status: AssistantStatus,
+  serverSetUp: boolean,
+): { lamp: Lamp; text: string; detail?: string } {
   if (!status.configured) {
     return {
       lamp: "off",
@@ -48,7 +53,7 @@ function assistantReadout(status: AssistantStatus): { lamp: Lamp; text: string; 
     return {
       lamp: "warning",
       text: "The model server isn't running",
-      detail: "Start it with: llm start",
+      detail: serverSetUp ? undefined : "Choose llama-server in Model server above",
     };
   }
   if (status.router === "unauthorized") {
@@ -88,6 +93,7 @@ export function AssistantPanel() {
   const qc = useQueryClient();
   const llmOn = useModules().isActive("llm");
   const { data: status } = useAssistantStatus();
+  const { data: serverStatus } = useModelServerStatus();
   const { data: settings } = useAssistantSettings();
   const { data: labelStats } = useLabelStats();
   const { data: knowledge } = useKnowledgeStatus();
@@ -114,7 +120,24 @@ export function AssistantPanel() {
   const briefTimes = draftTimes ?? settings.briefTimes;
   const idleText = draftIdle ?? String(settings.idleMinutes);
   const checkMinutes = draftCheckMinutes ?? settings.checkMinutes;
-  const readout = assistantReadout(status);
+  const serverSetUp = Boolean(serverStatus?.programSet && serverStatus?.modelsSet);
+  const readout = assistantReadout(status, serverSetUp);
+
+  const handleStartServer = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const next = await startModelServer();
+      qc.setQueryData(ASSISTANT_KEYS.modelServer, next);
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+    } catch (err) {
+      gooeyToast.error("Couldn't start the model server", { description: errorText(err) });
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.modelServer });
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const toggleEnabled = async (on: boolean) => {
     if (busy) return;
@@ -314,7 +337,22 @@ export function AssistantPanel() {
 
   return (
     <SettingsPanel label="Assistant">
-      <ConnectionReadout {...readout} />
+      <ConnectionReadout
+        {...readout}
+        actions={
+          status.enabled && status.router === "down" && serverSetUp ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy || serverStatus?.state === "starting"}
+              onClick={() => void handleStartServer()}
+            >
+              {serverStatus?.state === "starting" ? "Starting…" : "Start"}
+            </Button>
+          ) : undefined
+        }
+      />
       <SettingsZone
         title="Turn on the assistant"
         hint="Uses the model on this computer. It loads at your brief times and when you message it, and unloads when idle. Nothing is sent to another computer."

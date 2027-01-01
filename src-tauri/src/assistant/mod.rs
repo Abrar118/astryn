@@ -12,6 +12,7 @@ pub mod projects;
 pub mod pull_request;
 pub mod router;
 pub mod schedule;
+pub mod server;
 pub mod sessions;
 pub mod skills;
 pub mod store;

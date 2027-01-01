@@ -164,3 +164,7 @@ export function useWorkspace(): Ctx {
   if (!ctx) throw new Error("useWorkspace must be used within WorkspaceProvider");
   return ctx;
 }
+
+export function useOptionalWorkspace(): Ctx | null {
+  return useContext(WorkspaceCtx);
+}
