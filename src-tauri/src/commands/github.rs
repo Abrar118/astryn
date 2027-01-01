@@ -987,7 +987,7 @@ mod tests {
             |_| async { Err(GitHubError::Auth) },
         )
         .await;
-        assert!(matches!(res, Err(CmdError::GitHubApi)));
+        assert!(matches!(res, Err(CmdError::GitHubAuth)));
         assert_eq!(
             store.get(GITHUB_TOKEN_ACCOUNT).unwrap().as_deref(),
             Some("old-tok")
@@ -1039,7 +1039,12 @@ pub struct BucketSyncResult {
 fn scope_failure_reason(err: &GitHubError) -> &'static str {
     match err {
         GitHubError::Network => "couldn't reach GitHub",
-        GitHubError::Auth => "token rejected — check its scopes and SSO authorization",
+        GitHubError::Auth => {
+            "GitHub no longer accepts the saved sign-in — connect again in Settings → GitHub"
+        }
+        GitHubError::Forbidden => {
+            "GitHub refused access — check the organization's app access or SSO settings"
+        }
         GitHubError::RateLimited(_) => "rate limited",
         GitHubError::Malformed => "unexpected response from GitHub",
         GitHubError::Server => "GitHub server error",

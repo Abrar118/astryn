@@ -150,6 +150,10 @@ pub enum CmdError {
     DuplicateDocLink,
     #[error("GitHub rejected the request.")]
     GitHubApi,
+    #[error("GitHub no longer accepts the saved sign-in — connect again in Settings → GitHub")]
+    GitHubAuth,
+    #[error("GitHub refused access — check the organization's app access or SSO settings")]
+    GitHubForbidden,
     #[error("GitHub sign-in was declined.")]
     GitHubDeclined,
     #[error("The GitHub code expired. Connect again.")]
@@ -266,7 +270,9 @@ impl From<GitHubError> for CmdError {
         match e {
             GitHubError::Network | GitHubError::Server => CmdError::Network,
             GitHubError::RateLimited(_) => CmdError::RateLimited,
-            GitHubError::Auth | GitHubError::Api(_) | GitHubError::Malformed => CmdError::GitHubApi,
+            GitHubError::Auth => CmdError::GitHubAuth,
+            GitHubError::Forbidden => CmdError::GitHubForbidden,
+            GitHubError::Api(_) | GitHubError::Malformed => CmdError::GitHubApi,
         }
     }
 }

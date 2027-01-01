@@ -18,6 +18,8 @@ pub enum GitHubError {
     Network,
     #[error("authentication failed")]
     Auth,
+    #[error("access refused")]
+    Forbidden,
     #[error("rate limited")]
     RateLimited(Option<i64>),
     #[error("malformed response")]
@@ -29,13 +31,19 @@ pub enum GitHubError {
 }
 
 /// Classify a non-empty GraphQL `errors` array. GitHub primary rate limits arrive
-/// as HTTP 200 with `type: "RATE_LIMITED"`.
+/// as HTTP 200 with `type: "RATE_LIMITED"`, and organization access refusals
+/// with `type: "FORBIDDEN"`.
 pub fn classify_graphql_errors(errors: &[Value]) -> GitHubError {
-    let throttled = errors
-        .iter()
-        .any(|e| e.get("type").and_then(|t| t.as_str()) == Some("RATE_LIMITED"));
-    if throttled {
+    let has_type = |kind: &str| {
+        errors
+            .iter()
+            .any(|e| e.get("type").and_then(|t| t.as_str()) == Some(kind))
+    };
+    if has_type("RATE_LIMITED") {
         return GitHubError::RateLimited(None);
+    }
+    if has_type("FORBIDDEN") {
+        return GitHubError::Forbidden;
     }
     let joined = errors
         .iter()
@@ -60,14 +68,21 @@ pub fn extract_data(body: &str) -> Result<Value, GitHubError> {
     v.get("data").cloned().ok_or(GitHubError::Malformed)
 }
 
-/// Map transport statuses to errors. 403 is a *secondary* rate limit when the
-/// caller detected throttling headers, otherwise an auth/API failure. The hint
-/// is filled by the caller (`graphql`) from headers.
-pub fn interpret_status(status: u16, throttled: bool) -> Option<GitHubError> {
+/// Map transport statuses to errors. 403 is a rate limit when the caller saw
+/// throttling headers or the body says so (secondary limits can come without
+/// headers), otherwise access was refused. The body is only inspected, never
+/// kept. The hint is filled by the caller (`graphql`) from headers.
+pub fn interpret_status(status: u16, throttled: bool, body: &str) -> Option<GitHubError> {
     match status {
         401 => Some(GitHubError::Auth),
-        403 if throttled => Some(GitHubError::RateLimited(None)),
-        403 => Some(GitHubError::Auth),
+        403 => {
+            let body = body.to_ascii_lowercase();
+            if throttled || body.contains("rate limit") || body.contains("abuse detection") {
+                Some(GitHubError::RateLimited(None))
+            } else {
+                Some(GitHubError::Forbidden)
+            }
+        }
         429 => Some(GitHubError::RateLimited(None)),
         500..=599 => Some(GitHubError::Server),
         _ => None,
@@ -160,10 +175,10 @@ impl GitHubClient {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let hint = rate_limit_hint(num("retry-after"), num("x-ratelimit-reset"), now);
-        let remaining = num("x-ratelimit-remaining");
-        let throttled = hint.is_some() || remaining == Some(0);
+        // Not `hint`: GitHub sends x-ratelimit-reset on every response.
+        let throttled = num("retry-after").is_some() || num("x-ratelimit-remaining") == Some(0);
         let text = resp.text().await.map_err(|_| GitHubError::Network)?;
-        if let Some(e) = interpret_status(status, throttled) {
+        if let Some(e) = interpret_status(status, throttled, &text) {
             return Err(match e {
                 GitHubError::RateLimited(_) => GitHubError::RateLimited(hint),
                 other => other,
@@ -204,9 +219,9 @@ impl GitHubClient {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let hint = rate_limit_hint(num("retry-after"), num("x-ratelimit-reset"), now);
-        let throttled = hint.is_some() || num("x-ratelimit-remaining") == Some(0);
+        let throttled = num("retry-after").is_some() || num("x-ratelimit-remaining") == Some(0);
         let text = resp.text().await.map_err(|_| GitHubError::Network)?;
-        if let Some(e) = interpret_status(status, throttled) {
+        if let Some(e) = interpret_status(status, throttled, &text) {
             return Err(match e {
                 GitHubError::RateLimited(_) => GitHubError::RateLimited(hint),
                 other => other,
@@ -247,6 +262,15 @@ mod tests {
     }
 
     #[test]
+    fn graphql_forbidden_is_classified() {
+        let errs = vec![serde_json::json!({"type": "FORBIDDEN", "message": "restricted"})];
+        assert!(matches!(
+            classify_graphql_errors(&errs),
+            GitHubError::Forbidden
+        ));
+    }
+
+    #[test]
     fn graphql_other_errors_join_messages() {
         let errs = vec![serde_json::json!({"message": "bad field"})];
         match classify_graphql_errors(&errs) {
@@ -271,7 +295,7 @@ mod tests {
     #[test]
     fn status_401_is_auth() {
         assert!(matches!(
-            interpret_status(401, false),
+            interpret_status(401, false, ""),
             Some(GitHubError::Auth)
         ));
     }
@@ -279,22 +303,35 @@ mod tests {
     #[test]
     fn status_403_throttled_is_rate_limited() {
         assert!(matches!(
-            interpret_status(403, true),
+            interpret_status(403, true, ""),
             Some(GitHubError::RateLimited(_))
         ));
     }
 
     #[test]
-    fn status_403_unthrottled_is_auth() {
+    fn status_403_unthrottled_is_forbidden() {
         assert!(matches!(
-            interpret_status(403, false),
-            Some(GitHubError::Auth)
+            interpret_status(403, false, r#"{"message":"Resource not accessible"}"#),
+            Some(GitHubError::Forbidden)
         ));
     }
 
     #[test]
+    fn status_403_rate_limit_body_without_headers_is_rate_limited() {
+        for body in [
+            "You have exceeded a secondary Rate Limit.",
+            "You have triggered an abuse detection mechanism.",
+        ] {
+            assert!(matches!(
+                interpret_status(403, false, body),
+                Some(GitHubError::RateLimited(None))
+            ));
+        }
+    }
+
+    #[test]
     fn status_200_is_none() {
-        assert!(interpret_status(200, false).is_none());
+        assert!(interpret_status(200, false, "").is_none());
     }
 
     #[test]
@@ -329,7 +366,7 @@ mod tests {
     #[test]
     fn status_429_is_rate_limited() {
         assert!(matches!(
-            interpret_status(429, false),
+            interpret_status(429, false, ""),
             Some(GitHubError::RateLimited(_))
         ));
     }
