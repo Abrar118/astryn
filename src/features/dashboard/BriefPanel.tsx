@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { BriefText } from "@/lib/BriefText";
@@ -35,6 +35,13 @@ export function BriefPanel() {
   const [otherModel, setOtherModel] = useState<string | null>(null);
 
   const brief = briefQuery.data ?? null;
+  const [full, setFull] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  const textRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (el && !full) setClipped(el.scrollHeight > el.clientHeight);
+  }, [brief?.content, collapsed, full]);
   const timeLabel = brief ? formatDhakaTime(brief.createdAt) : "";
 
   const toggleCollapsed = () => {
@@ -68,7 +75,7 @@ export function BriefPanel() {
 
   return (
     <section aria-labelledby={headingId} className="dash-panel p-1">
-      <div className="px-4 py-3">
+      <div className="px-4 py-2">
         <header className="flex min-w-0 items-center justify-between gap-3">
           <div className="flex min-w-0 items-baseline gap-2.5">
             <h2 id={headingId} className="text-[15px] font-semibold tracking-tight text-foreground">
@@ -125,11 +132,23 @@ export function BriefPanel() {
           </p>
         )}
         {!collapsed && (
-          <div id={bodyId} className="mt-2 max-w-[70ch]">
+          <div id={bodyId} className="mt-1 max-w-[80ch] text-[13px]">
             {brief?.content.trim() ? (
-              <div className="astryn-prose break-words">
-                <BriefText content={brief.content} />
-              </div>
+              <>
+                <div ref={textRef} className={full ? "astryn-prose break-words" : "astryn-prose max-h-24 overflow-hidden break-words"}>
+                  <BriefText content={brief.content} />
+                </div>
+                {clipped && (
+                  <button
+                    type="button"
+                    aria-expanded={full}
+                    onClick={() => setFull((v) => !v)}
+                    className="dash-control mt-1 rounded-md text-[12px] font-medium text-foreground underline-offset-4 hover:underline"
+                  >
+                    {full ? "Show less" : "Show more"}
+                  </button>
+                )}
+              </>
             ) : (
               <p className="text-[13px] text-muted-foreground">No brief yet.</p>
             )}

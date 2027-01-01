@@ -110,7 +110,7 @@ export function Settings() {
         <div
           className={cn(
             "mx-auto flex flex-col gap-5 px-7 pt-8 pb-10",
-            section === "modules" ? "max-w-[1440px]" : "max-w-[720px]",
+            section === "modules" || section === "ai" ? "max-w-[1440px]" : "max-w-[720px]",
           )}
         >
           <Suspense fallback={<SectionFallback />}>

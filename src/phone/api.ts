@@ -240,6 +240,25 @@ export function getState(): Promise<PhoneState> {
   return request<PhoneState>("GET", "/api/state");
 }
 
+export interface WorkRow {
+  title: string;
+  note: string;
+  url: string;
+  late: boolean;
+}
+
+export interface Work {
+  review?: WorkRow[];
+  mine?: WorkRow[];
+  tickets?: WorkRow[];
+  tasks?: WorkRow[];
+  errors?: string[];
+}
+
+export function getWork(): Promise<Work> {
+  return request<Work>("GET", "/api/work");
+}
+
 export function getBrief(): Promise<BriefRow | null> {
   return request<BriefRow | null>("GET", "/api/brief");
 }

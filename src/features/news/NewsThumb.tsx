@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Atom,
   Bot,
   Briefcase,
   Clapperboard,
@@ -35,6 +36,8 @@ export function NewsTopicIcon({
       return <Bot aria-hidden className={className} />;
     case "hardware":
       return <Cpu aria-hidden className={className} />;
+    case "quantum":
+      return <Atom aria-hidden className={className} />;
     case "research":
       return <FlaskConical aria-hidden className={className} />;
     case "sports":

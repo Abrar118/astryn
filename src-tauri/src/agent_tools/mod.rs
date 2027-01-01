@@ -7,4 +7,4 @@ mod mail;
 mod news;
 pub(crate) mod tools;
 mod window;
-mod work;
+pub(crate) mod work;

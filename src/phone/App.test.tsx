@@ -308,7 +308,7 @@ describe("phone App", () => {
     fireEvent.change(mainBox, { target: { value: "Draft for Main" } });
 
     fireEvent.click(screen.getByRole("button", { name: "Back to channels" }));
-    fireEvent.click(await screen.findByRole("button", { name: /Work/ }));
+    fireEvent.click((await screen.findAllByRole("button", { name: /Work/ }))[0]);
     const workBox = await screen.findByLabelText("Message in Work");
     fireEvent.change(workBox, { target: { value: "Draft for Work" } });
 
@@ -519,7 +519,7 @@ describe("phone App", () => {
     fireEvent.click(screen.getByRole("button", { name: /Chat/ }));
     fireEvent.click(await screen.findByRole("button", { name: /Main/ }));
     fireEvent.click(screen.getByRole("button", { name: "Back to channels" }));
-    fireEvent.click(await screen.findByRole("button", { name: /Work/ }));
+    fireEvent.click((await screen.findAllByRole("button", { name: /Work/ }))[0]);
 
     await act(async () => {
       resolveWork(
@@ -773,7 +773,7 @@ describe("wide layout", () => {
 
     fireEvent.keyDown(document, { key: "ArrowDown", altKey: true });
     expect(await screen.findByRole("main", { name: "Work" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Work/ })).toHaveAttribute("aria-current", "true");
+    expect(screen.getAllByRole("button", { name: /Work/ })[0]).toHaveAttribute("aria-current", "true");
 
     mm.setStandalone(true);
     fireEvent.keyDown(document, { key: "1", metaKey: true });
@@ -786,7 +786,7 @@ describe("wide layout", () => {
 
     render(<App />);
     await screen.findByLabelText("Message in Main");
-    fireEvent.click(screen.getByRole("button", { name: /Work/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Work/ })[0]);
     const workBox = await screen.findByLabelText("Message in Work");
     fireEvent.change(workBox, { target: { value: "Keep across resize" } });
 
@@ -809,7 +809,7 @@ describe("wide layout", () => {
 
     render(<App />);
     await screen.findByLabelText("Message in Main");
-    fireEvent.click(screen.getByRole("button", { name: /Work/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: /Work/ })[0]);
     await screen.findByLabelText("Message in Work");
 
     fireEvent.click(screen.getByRole("button", { name: "Reminders and settings" }));

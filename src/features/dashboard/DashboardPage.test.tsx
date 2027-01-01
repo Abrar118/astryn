@@ -433,7 +433,7 @@ describe("DashboardPage module gating", () => {
     const labels = () => within(screen.getByRole("list", { name: "Counts" }))
       .getAllByRole("button").map((b) => b.getAttribute("aria-label")?.split(":")[0]);
     const { unmount } = render(<DashboardPage />);
-    expect(labels()).toEqual(["Reviews", "Inbox", "Mentions"]);
+    expect(labels()).toEqual(["Overdue", "Reviews", "Inbox", "Mentions"]);
     unmount();
     moduleOn.current = (id) => id === "github";
     render(<DashboardPage />);
@@ -536,11 +536,10 @@ describe("DashboardPage", () => {
     expect(setActiveView).toHaveBeenCalledWith("settings");
   });
 
-  it("draws the week as a dial with one stop per day", () => {
+  it("shows counts on one line and leaves out zeros", () => {
     render(<DashboardPage />);
-    const dial = screen.getByRole("group", { name: "Due in the next 7 days" });
-    expect(within(dial).getAllByRole("button")).toHaveLength(7);
-    expect(within(dial).getByRole("button", { name: /^Today, / })).toBeTruthy();
+    const counts = screen.getByRole("list", { name: "Counts" });
+    expect(within(counts).queryByRole("button", { name: /: 0\./ })).toBeNull();
   });
 
   it("recalculates Dhaka date metrics after midnight while mounted", () => {
@@ -553,7 +552,7 @@ describe("DashboardPage", () => {
     };
 
     render(<DashboardPage />);
-    expect(within(readout("Overdue")!).getByText("0")).toBeTruthy();
+    expect(readout("Overdue")).toBeNull();
 
     act(() => {
       vi.advanceTimersByTime(60_000);
@@ -596,7 +595,7 @@ describe("DashboardPage", () => {
 
     render(<DashboardPage />);
     expect(screen.getByRole("button", {
-      name: /Linear Cached: Connection not verified/i,
+      name: /Linear: Cached/i,
     })).toBeTruthy();
   });
 
@@ -772,7 +771,7 @@ describe("DashboardPage", () => {
       isError: true,
     };
     render(<DashboardPage />);
-    expect(screen.getByRole("button", { name: /GitHub Unavailable/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /GitHub: Unavailable/i })).toBeTruthy();
   });
 });
 

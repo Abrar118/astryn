@@ -18,6 +18,7 @@ import {
 import { applyDescriptionConfig } from "@/features/drawer/milkdownEditor";
 import { descriptionCodeBlockView } from "@/features/drawer/milkdownCodeBlock";
 import { headingAt, lineOffset, pickHeading } from "./docFocus";
+import { LinkHover } from "./LinkHover";
 
 /** Open http(s) links in the system browser; ignore in-doc relative anchors. */
 function openExternal(href: string) {
@@ -132,12 +133,14 @@ export function DocViewer({
     [markdown],
   );
   return (
-    <EditorErrorBoundary key={markdown} fallback={fallback}>
-      <article ref={article} className="astryn-prose docs-reader">
-        <MilkdownProvider key={markdown}>
-          <DocMilkdown markdown={markdown} />
-        </MilkdownProvider>
-      </article>
-    </EditorErrorBoundary>
+    <LinkHover>
+      <EditorErrorBoundary key={markdown} fallback={fallback}>
+        <article ref={article} className="astryn-prose docs-reader">
+          <MilkdownProvider key={markdown}>
+            <DocMilkdown markdown={markdown} />
+          </MilkdownProvider>
+        </article>
+      </EditorErrorBoundary>
+    </LinkHover>
   );
 }

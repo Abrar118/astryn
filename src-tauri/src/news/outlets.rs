@@ -18,13 +18,14 @@ pub enum Topic {
     Ai,
     Llm,
     Hardware,
+    Quantum,
     Research,
     Sports,
     Entertainment,
 }
 
 impl Topic {
-    pub const ALL: [Topic; 10] = [
+    pub const ALL: [Topic; 11] = [
         Topic::Bangladesh,
         Topic::World,
         Topic::Technology,
@@ -32,6 +33,7 @@ impl Topic {
         Topic::Ai,
         Topic::Llm,
         Topic::Hardware,
+        Topic::Quantum,
         Topic::Research,
         Topic::Sports,
         Topic::Entertainment,
@@ -46,6 +48,7 @@ impl Topic {
             Topic::Ai => "ai",
             Topic::Llm => "llm",
             Topic::Hardware => "hardware",
+            Topic::Quantum => "quantum",
             Topic::Research => "research",
             Topic::Sports => "sports",
             Topic::Entertainment => "entertainment",
@@ -61,6 +64,7 @@ impl Topic {
             "ai" => Some(Topic::Ai),
             "llm" => Some(Topic::Llm),
             "hardware" => Some(Topic::Hardware),
+            "quantum" => Some(Topic::Quantum),
             "research" => Some(Topic::Research),
             "sports" => Some(Topic::Sports),
             "entertainment" => Some(Topic::Entertainment),
@@ -339,6 +343,90 @@ pub const OUTLETS: &[Outlet] = &[
         note: "Linux and hardware site",
         via_google: false,
     },
+    Outlet {
+        id: "tech-review",
+        name: "MIT Technology Review",
+        lean: None,
+        note: "University-owned tech magazine",
+        via_google: false,
+    },
+    Outlet {
+        id: "the-decoder",
+        name: "The Decoder",
+        lean: None,
+        note: "AI news site",
+        via_google: false,
+    },
+    Outlet {
+        id: "quantum-insider",
+        name: "The Quantum Insider",
+        lean: None,
+        note: "Quantum computing news site",
+        via_google: false,
+    },
+    Outlet {
+        id: "physorg",
+        name: "Phys.org",
+        lean: None,
+        note: "Science news site",
+        via_google: false,
+    },
+    Outlet {
+        id: "science-daily",
+        name: "ScienceDaily",
+        lean: None,
+        note: "Research press releases",
+        via_google: false,
+    },
+    Outlet {
+        id: "quanta",
+        name: "Quanta Magazine",
+        lean: None,
+        note: "Science magazine",
+        via_google: false,
+    },
+    Outlet {
+        id: "nature",
+        name: "Nature",
+        lean: None,
+        note: "Scientific journal",
+        via_google: false,
+    },
+    Outlet {
+        id: "science-news",
+        name: "Science News",
+        lean: None,
+        note: "Science magazine",
+        via_google: false,
+    },
+    Outlet {
+        id: "ieee-spectrum",
+        name: "IEEE Spectrum",
+        lean: None,
+        note: "Engineering society magazine",
+        via_google: false,
+    },
+    Outlet {
+        id: "cnbc-tech",
+        name: "CNBC Tech",
+        lean: None,
+        note: "US business news, tech section",
+        via_google: false,
+    },
+    Outlet {
+        id: "semi-engineering",
+        name: "Semiconductor Engineering",
+        lean: None,
+        note: "Chip industry site",
+        via_google: false,
+    },
+    Outlet {
+        id: "ee-times",
+        name: "EE Times",
+        lean: None,
+        note: "Electronics industry site",
+        via_google: false,
+    },
 ];
 
 pub const FEEDS: &[Feed] = &[
@@ -570,6 +658,76 @@ pub const FEEDS: &[Feed] = &[
         outlet: "phoronix",
         topic: Topic::Hardware,
         url: "https://www.phoronix.com/rss.php",
+    },
+    Feed {
+        outlet: "tech-review",
+        topic: Topic::Ai,
+        url: "https://www.technologyreview.com/feed/",
+    },
+    Feed {
+        outlet: "the-decoder",
+        topic: Topic::Ai,
+        url: "https://the-decoder.com/feed/",
+    },
+    Feed {
+        outlet: "quantum-insider",
+        topic: Topic::Quantum,
+        url: "https://thequantuminsider.com/feed/",
+    },
+    Feed {
+        outlet: "physorg",
+        topic: Topic::Quantum,
+        url: "https://phys.org/rss-feed/physics-news/quantum-physics/",
+    },
+    Feed {
+        outlet: "science-daily",
+        topic: Topic::Quantum,
+        url: "https://www.sciencedaily.com/rss/computers_math/quantum_computers.xml",
+    },
+    Feed {
+        outlet: "quanta",
+        topic: Topic::Research,
+        url: "https://www.quantamagazine.org/feed/",
+    },
+    Feed {
+        outlet: "nature",
+        topic: Topic::Research,
+        url: "https://www.nature.com/nature.rss",
+    },
+    Feed {
+        outlet: "science-news",
+        topic: Topic::Research,
+        url: "https://www.sciencenews.org/feed",
+    },
+    Feed {
+        outlet: "ieee-spectrum",
+        topic: Topic::Technology,
+        url: "https://spectrum.ieee.org/feeds/feed.rss",
+    },
+    Feed {
+        outlet: "cnbc-tech",
+        topic: Topic::Technology,
+        url: "https://www.cnbc.com/id/19854910/device/rss/rss.html",
+    },
+    Feed {
+        outlet: "semi-engineering",
+        topic: Topic::Hardware,
+        url: "https://semiengineering.com/feed/",
+    },
+    Feed {
+        outlet: "ee-times",
+        topic: Topic::Hardware,
+        url: "https://www.eetimes.com/feed/",
+    },
+    Feed {
+        outlet: "science-daily",
+        topic: Topic::Ai,
+        url: "https://www.sciencedaily.com/rss/computers_math/artificial_intelligence.xml",
+    },
+    Feed {
+        outlet: "mit-news",
+        topic: Topic::Research,
+        url: "https://news.mit.edu/rss/research",
     },
 ];
 

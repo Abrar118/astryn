@@ -61,7 +61,7 @@ On first run, a picker lets you choose which modules and screens to turn on.
 
 ### Phone and other computers
 
-Reach your local assistant's brief, chat, approvals, and reminders from your iPhone, Mac, or Linux PC over your private Tailscale network (requires the Assistant module and the assistant to be turned on). Your PC must be on and awake with Astryn running.
+Reach your local assistant's brief, chat, approvals, and reminders, plus a read-only Work page, from your iPhone, Mac, or Linux PC over your private Tailscale network (requires the Assistant module and the assistant to be turned on). Your PC must be on and awake with Astryn running.
 
 **On your PC:**
 

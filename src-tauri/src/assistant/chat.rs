@@ -655,6 +655,7 @@ pub(crate) async fn send_with_state(
     let tool_defs = tools::definitions(state).await;
 
     let asked = text.clone();
+    let _chatting = state.assistant.chatting();
     let answering = engine::with_model(state, replace, keep_ref, |router, model| async move {
         if !keep_ref() {
             return Err(RouterError::Canceled.to_string());

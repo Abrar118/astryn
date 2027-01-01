@@ -880,6 +880,11 @@ button.row:hover {
   margin-top: 26px;
 }
 
+a.row {
+  color: inherit;
+  text-decoration: none;
+}
+
 .placeholder-note {
   padding: 0 6px;
   color: var(--muted-fg);
@@ -894,7 +899,7 @@ button.row:hover {
 .brief p {
   line-height: 1.55;
   text-wrap: pretty;
-  font-size: 16.5px;
+  font-size: 15px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -909,7 +914,7 @@ button.row:hover {
   margin: 10px 0;
   padding-left: 22px;
   color: var(--muted-fg);
-  font-size: 16.5px;
+  font-size: 15px;
   line-height: 1.55;
 }
 
@@ -1009,6 +1014,11 @@ button.row:hover {
   white-space: nowrap;
 }
 
+.tabbar.six {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.tabbar.six button,
 .tabbar.five button {
   font-size: 10.5px;
   letter-spacing: -0.015em;
