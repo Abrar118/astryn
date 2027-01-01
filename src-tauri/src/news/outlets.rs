@@ -15,14 +15,26 @@ pub enum Topic {
     World,
     Technology,
     Business,
+    Ai,
+    Llm,
+    Hardware,
+    Research,
+    Sports,
+    Entertainment,
 }
 
 impl Topic {
-    pub const ALL: [Topic; 4] = [
+    pub const ALL: [Topic; 10] = [
         Topic::Bangladesh,
         Topic::World,
         Topic::Technology,
         Topic::Business,
+        Topic::Ai,
+        Topic::Llm,
+        Topic::Hardware,
+        Topic::Research,
+        Topic::Sports,
+        Topic::Entertainment,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -31,6 +43,12 @@ impl Topic {
             Topic::World => "world",
             Topic::Technology => "technology",
             Topic::Business => "business",
+            Topic::Ai => "ai",
+            Topic::Llm => "llm",
+            Topic::Hardware => "hardware",
+            Topic::Research => "research",
+            Topic::Sports => "sports",
+            Topic::Entertainment => "entertainment",
         }
     }
 
@@ -40,6 +58,12 @@ impl Topic {
             "world" => Some(Topic::World),
             "technology" => Some(Topic::Technology),
             "business" => Some(Topic::Business),
+            "ai" => Some(Topic::Ai),
+            "llm" => Some(Topic::Llm),
+            "hardware" => Some(Topic::Hardware),
+            "research" => Some(Topic::Research),
+            "sports" => Some(Topic::Sports),
+            "entertainment" => Some(Topic::Entertainment),
             _ => None,
         }
     }
@@ -245,6 +269,76 @@ pub const OUTLETS: &[Outlet] = &[
         note: "US markets site",
         via_google: false,
     },
+    Outlet {
+        id: "ars-ai",
+        name: "Ars Technica AI",
+        lean: None,
+        note: "Tech site, AI section",
+        via_google: false,
+    },
+    Outlet {
+        id: "register-ai",
+        name: "The Register AI",
+        lean: None,
+        note: "Tech site, AI section",
+        via_google: false,
+    },
+    Outlet {
+        id: "openai",
+        name: "OpenAI",
+        lean: None,
+        note: "The company's own announcements",
+        via_google: false,
+    },
+    Outlet {
+        id: "huggingface",
+        name: "Hugging Face",
+        lean: None,
+        note: "Model hub's own blog",
+        via_google: false,
+    },
+    Outlet {
+        id: "willison",
+        name: "Simon Willison",
+        lean: None,
+        note: "Developer's blog on LLMs and agents",
+        via_google: false,
+    },
+    Outlet {
+        id: "google-research",
+        name: "Google Research",
+        lean: None,
+        note: "The company's own research blog",
+        via_google: false,
+    },
+    Outlet {
+        id: "mit-news",
+        name: "MIT News",
+        lean: None,
+        note: "University news on AI research",
+        via_google: false,
+    },
+    Outlet {
+        id: "toms-hardware",
+        name: "Tom's Hardware",
+        lean: None,
+        note: "Hardware site",
+        via_google: false,
+    },
+    Outlet {
+        id: "techpowerup",
+        name: "TechPowerUp",
+        lean: None,
+        note: "Hardware site",
+        via_google: false,
+    },
+    Outlet {
+        id: "phoronix",
+        name: "Phoronix",
+        lean: None,
+        note: "Linux and hardware site",
+        via_google: false,
+    },
 ];
 
 pub const FEEDS: &[Feed] = &[
@@ -427,6 +521,56 @@ pub const FEEDS: &[Feed] = &[
         topic: Topic::Business,
         url: "https://www.tbsnews.net/economy/rss.xml",
     },
+    Feed {
+        outlet: "ars-ai",
+        topic: Topic::Ai,
+        url: "https://arstechnica.com/ai/feed/",
+    },
+    Feed {
+        outlet: "register-ai",
+        topic: Topic::Ai,
+        url: "https://www.theregister.com/software/ai_ml/headlines.atom",
+    },
+    Feed {
+        outlet: "openai",
+        topic: Topic::Ai,
+        url: "https://openai.com/news/rss.xml",
+    },
+    Feed {
+        outlet: "huggingface",
+        topic: Topic::Llm,
+        url: "https://huggingface.co/blog/feed.xml",
+    },
+    Feed {
+        outlet: "willison",
+        topic: Topic::Llm,
+        url: "https://simonwillison.net/atom/everything/",
+    },
+    Feed {
+        outlet: "google-research",
+        topic: Topic::Research,
+        url: "https://research.google/blog/rss/",
+    },
+    Feed {
+        outlet: "mit-news",
+        topic: Topic::Research,
+        url: "https://news.mit.edu/topic/mitartificial-intelligence2-rss.xml",
+    },
+    Feed {
+        outlet: "toms-hardware",
+        topic: Topic::Hardware,
+        url: "https://www.tomshardware.com/feeds/all",
+    },
+    Feed {
+        outlet: "techpowerup",
+        topic: Topic::Hardware,
+        url: "https://www.techpowerup.com/rss/news",
+    },
+    Feed {
+        outlet: "phoronix",
+        topic: Topic::Hardware,
+        url: "https://www.phoronix.com/rss.php",
+    },
 ];
 
 pub fn outlet(id: &str) -> Option<&'static Outlet> {
@@ -466,7 +610,7 @@ mod tests {
                 format!("\"{}\"", t.as_str())
             );
         }
-        assert_eq!(Topic::parse("sports"), None);
+        assert_eq!(Topic::parse("cooking"), None);
         assert_eq!(serde_json::to_string(&Lean::Left).unwrap(), "\"left\"");
         assert_eq!(serde_json::to_string(&Lean::Centre).unwrap(), "\"centre\"");
         assert_eq!(serde_json::to_string(&Lean::Right).unwrap(), "\"right\"");

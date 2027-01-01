@@ -422,7 +422,7 @@ pub const TOOLS: &[Tool] = &[
         schema: || {
             object(
                 json!({
-                    "topic": { "type": "string", "enum": ["bangladesh", "world", "technology", "business"] },
+                    "topic": { "type": "string", "enum": ["bangladesh", "world", "business", "technology", "ai", "llm", "hardware", "research", "sports", "entertainment"] },
                     "query": { "type": "string" },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 20 }
                 }),

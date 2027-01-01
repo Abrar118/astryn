@@ -7,6 +7,7 @@ import {
 } from "react";
 import {
   NEWS_TOPIC_LABELS,
+  NEWS_TOPICS,
   newestSafeArticleUrl,
   outletsText,
   storySnippet,
@@ -28,10 +29,7 @@ export type NewsFilter = "all" | NewsTopic | "saved";
 
 const FILTER_CHIPS: ReadonlyArray<{ id: NewsFilter; label: string }> = [
   { id: "all", label: "All" },
-  { id: "bangladesh", label: "Bangladesh" },
-  { id: "world", label: "World" },
-  { id: "technology", label: "Technology" },
-  { id: "business", label: "Business" },
+  ...NEWS_TOPICS.map((id) => ({ id, label: NEWS_TOPIC_LABELS[id] })),
   { id: "saved", label: "Saved" },
 ];
 
@@ -47,7 +45,19 @@ function topicIcon(topic: NewsTopic): IconName {
     case "world":
       return "world";
     case "technology":
+      return "screen";
+    case "ai":
+      return "spark";
+    case "llm":
+      return "bot";
+    case "hardware":
       return "cpu";
+    case "research":
+      return "flask";
+    case "sports":
+      return "trophy";
+    case "entertainment":
+      return "film";
     case "business":
       return "briefcase";
   }
@@ -546,14 +556,14 @@ export function News({
       {loading ? (
         <div className="news-scroller" aria-label="Loading news" role="status">
           <div className="news-card">
-            <div className="news-card-inner">
+            <div className="news-media no-img">
               <div className="news-skel-media" />
-              <div className="news-panel glass">
-                <div className="news-skel-line tiny" />
-                <div className="news-skel-line title" />
-                <div className="news-skel-line short" />
-                <div className="news-skel-line" />
-              </div>
+            </div>
+            <div className="news-panel">
+              <div className="news-skel-line tiny" />
+              <div className="news-skel-line title" />
+              <div className="news-skel-line short" />
+              <div className="news-skel-line" />
             </div>
           </div>
           <span className="sr">Loading news…</span>
@@ -630,90 +640,106 @@ export function News({
                 className={canShowImage ? "news-card" : "news-card no-img"}
                 aria-label={story.title}
               >
-                <div className="news-card-inner">
-                  <div className={canShowImage ? "news-media" : "news-media no-img"}>
-                    {canShowImage && nearActive && story.imageArticle !== null ? (
-                      <img
-                        src={`/api/news/image/${story.imageArticle}`}
-                        loading="lazy"
-                        decoding="async"
-                        alt=""
-                        className="news-media-img"
-                        onError={() => handleImageError(story.imageArticle!)}
-                      />
-                    ) : !canShowImage ? (
-                      <>
-                        <Icon name={topicIcon(story.topic)} />
-                        <span>{label}</span>
-                      </>
-                    ) : null}
+                {canShowImage && nearActive ? (
+                  // The same picture, blurred, fills the screen behind it.
+                  <img
+                    src={`/api/news/image/${story.imageArticle}`}
+                    alt=""
+                    aria-hidden="true"
+                    className="news-backdrop"
+                  />
+                ) : null}
+
+                <div className={canShowImage ? "news-media" : "news-media no-img"}>
+                  {canShowImage && nearActive && story.imageArticle !== null ? (
+                    <img
+                      src={`/api/news/image/${story.imageArticle}`}
+                      loading="lazy"
+                      decoding="async"
+                      alt=""
+                      className="news-media-img"
+                      onError={() => handleImageError(story.imageArticle!)}
+                    />
+                  ) : !canShowImage ? (
+                    <>
+                      <Icon name={topicIcon(story.topic)} />
+                      <span>{label}</span>
+                    </>
+                  ) : null}
+                </div>
+
+                <div className="news-panel">
+                  <div className="news-meta">
+                    <span className="news-topic">
+                      <Icon name={topicIcon(story.topic)} />
+                      {label}
+                    </span>
+                    <time>{timeAgo(story.publishedMs)}</time>
                   </div>
 
-                  <div className={canShowImage ? "news-panel glass" : "news-panel no-overlap"}>
-                    <div className="news-meta">
-                      <span className="news-topic">
-                        <Icon name={topicIcon(story.topic)} />
-                        {label}
+                  <h2 className="news-title">{story.title}</h2>
+
+                  {snippet ? <p className="news-snippet">{snippet}</p> : null}
+
+                  {outletsLabel ? (
+                    <button
+                      type="button"
+                      className="news-outlets-btn"
+                      onClick={() => setSheetStoryId(story.id)}
+                    >
+                      {outletsLabel}
+                    </button>
+                  ) : null}
+                </div>
+
+                <div className="news-rail" role="group" aria-label="Story actions">
+                  <button
+                    type="button"
+                    className="news-action primary"
+                    onClick={() => setSheetStoryId(story.id)}
+                  >
+                    <span className="news-action-dot">
+                      <Icon name="note" />
+                    </span>
+                    <span>Summary</span>
+                  </button>
+
+                  {speechAvailable ? (
+                    <button
+                      type="button"
+                      className="news-action"
+                      aria-pressed={isSpeaking}
+                      onClick={() => handleListen(story)}
+                    >
+                      <span className="news-action-dot">
+                        <Icon name={isSpeaking ? "stop" : "volume"} />
                       </span>
-                      <time>{timeAgo(story.publishedMs)}</time>
-                    </div>
+                      <span>{isSpeaking ? "Stop" : "Listen"}</span>
+                    </button>
+                  ) : null}
 
-                    <h2 className="news-title">{story.title}</h2>
+                  <button
+                    type="button"
+                    className="news-action"
+                    aria-pressed={story.saved}
+                    onClick={() => void handleToggleSave(story)}
+                  >
+                    <span className="news-action-dot">
+                      <Icon name={story.saved ? "bookmarkFilled" : "bookmark"} />
+                    </span>
+                    <span>{story.saved ? "Saved" : "Save"}</span>
+                  </button>
 
-                    {snippet ? <p className="news-snippet">{snippet}</p> : null}
-
-                    {outletsLabel ? (
-                      <button
-                        type="button"
-                        className="news-outlets-btn"
-                        onClick={() => setSheetStoryId(story.id)}
-                      >
-                        {outletsLabel}
-                      </button>
-                    ) : null}
-
-                    <div className="news-actions">
-                      <button
-                        type="button"
-                        className="news-action primary"
-                        onClick={() => setSheetStoryId(story.id)}
-                      >
-                        <Icon name="note" />
-                        <span>Summary</span>
-                      </button>
-
-                      {speechAvailable ? (
-                        <button
-                          type="button"
-                          className="news-action"
-                          aria-pressed={isSpeaking}
-                          onClick={() => handleListen(story)}
-                        >
-                          <Icon name={isSpeaking ? "stop" : "volume"} />
-                          <span>{isSpeaking ? "Stop" : "Listen"}</span>
-                        </button>
-                      ) : null}
-
-                      <button
-                        type="button"
-                        className="news-action"
-                        aria-pressed={story.saved}
-                        onClick={() => void handleToggleSave(story)}
-                      >
-                        <Icon name={story.saved ? "bookmarkFilled" : "bookmark"} />
-                        <span>{story.saved ? "Saved" : "Save"}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="news-action"
-                        onClick={() => void handleShare(story)}
-                      >
-                        <Icon name="share" />
-                        <span>Share</span>
-                      </button>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    className="news-action"
+                    onClick={() => void handleShare(story)}
+                  >
+                    <span className="news-action-dot">
+                      <Icon name="share" />
+                    </span>
+                    <span>Share</span>
+                  </button>
                 </div>
               </article>
             );

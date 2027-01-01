@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Briefcase, Cpu, Flag, Globe } from "lucide-react";
+import {
+  Bot,
+  Briefcase,
+  Clapperboard,
+  Cpu,
+  Flag,
+  FlaskConical,
+  Globe,
+  Monitor,
+  Sparkles,
+  Trophy,
+} from "lucide-react";
 import { useNewsImage } from "@/lib/newsQueries";
 import type { NewsTopic } from "@/lib/newsTypes";
 import { cn } from "@/lib/utils";
@@ -17,7 +28,19 @@ export function NewsTopicIcon({
     case "world":
       return <Globe aria-hidden className={className} />;
     case "technology":
+      return <Monitor aria-hidden className={className} />;
+    case "ai":
+      return <Sparkles aria-hidden className={className} />;
+    case "llm":
+      return <Bot aria-hidden className={className} />;
+    case "hardware":
       return <Cpu aria-hidden className={className} />;
+    case "research":
+      return <FlaskConical aria-hidden className={className} />;
+    case "sports":
+      return <Trophy aria-hidden className={className} />;
+    case "entertainment":
+      return <Clapperboard aria-hidden className={className} />;
     case "business":
       return <Briefcase aria-hidden className={className} />;
   }

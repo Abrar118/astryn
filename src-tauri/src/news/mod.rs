@@ -1,3 +1,4 @@
+pub mod classify;
 pub mod feed;
 pub mod group;
 pub mod image;

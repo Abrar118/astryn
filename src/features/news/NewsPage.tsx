@@ -23,6 +23,7 @@ import {
   type NewsTopic,
   type StoryView,
 } from "@/lib/newsTypes";
+import { NEWS_TOPICS, NEWS_TOPIC_LABELS } from "@/lib/newsTypes";
 import { cn } from "@/lib/utils";
 import { NewsReader } from "./NewsReader";
 import { NewsThumb } from "./NewsThumb";
@@ -31,10 +32,7 @@ type FilterId = "all" | NewsTopic | "saved";
 
 const CHIPS: ReadonlyArray<{ id: FilterId; label: string }> = [
   { id: "all", label: "All" },
-  { id: "bangladesh", label: "Bangladesh" },
-  { id: "world", label: "World" },
-  { id: "technology", label: "Technology" },
-  { id: "business", label: "Business" },
+  ...NEWS_TOPICS.map((id) => ({ id, label: NEWS_TOPIC_LABELS[id] })),
   { id: "saved", label: "Saved" },
 ];
 

@@ -26,6 +26,12 @@ export type IconName =
   | "cpu"
   | "briefcase"
   | "flag"
+  | "screen"
+  | "spark"
+  | "bot"
+  | "flask"
+  | "trophy"
+  | "film"
   | "external";
 
 export type StatusKind = "urgent" | "normal" | "wait" | "off" | "ok";
@@ -133,6 +139,18 @@ function renderIconPath(name: IconName): ReactNode {
       );
     case "flag":
       return <path d="M5 21V4m0 1h12l-2.5 4.5L17 14H5" />;
+    case "screen":
+      return <path d="M4 5h16v11H4zM9 20h6M12 16v4" />;
+    case "spark":
+      return <path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 4v3M20.5 5.5h-3" />;
+    case "bot":
+      return <path d="M6 9h12v10H6zM12 9V5M10 5h4M9.5 13v1M14.5 13v1M3 13v3M21 13v3" />;
+    case "flask":
+      return <path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M7.5 15h9" />;
+    case "trophy":
+      return <path d="M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 14v4M8 21h8M10 18h4v3h-4z" />;
+    case "film":
+      return <path d="M4 9h16v11H4zM4 9l-.5-4 15-2 .5 4zM8 4.5 11 8M13.5 4l3 3.500" />;
     case "external":
       return <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />;
   }
@@ -232,6 +250,9 @@ export interface SheetProps {
   layerIndex?: 0 | 1 | 2;
 }
 
+/** How far a sheet is pulled before letting go closes it. */
+const SHEET_DISMISS_PX = 80;
+
 export function Sheet({
   open,
   onClose,
@@ -246,6 +267,31 @@ export function Sheet({
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const dragFrom = useRef<number | null>(null);
+
+  const pull = (y: number) => {
+    const dialog = dialogRef.current;
+    if (dragFrom.current === null || !dialog) {
+      return;
+    }
+    dialog.style.transition = "none";
+    dialog.style.transform = `translateY(${Math.max(0, y - dragFrom.current)}px)`;
+  };
+
+  const release = (y: number | null) => {
+    const from = dragFrom.current;
+    dragFrom.current = null;
+    const dialog = dialogRef.current;
+    if (from === null || !dialog) {
+      return;
+    }
+    if (y !== null && y - from >= SHEET_DISMISS_PX) {
+      onCloseRef.current();
+      return;
+    }
+    dialog.style.transition = "";
+    dialog.style.transform = "";
+  };
 
   useEffect(() => {
     if (!open) {
@@ -332,11 +378,23 @@ export function Sheet({
         aria-labelledby={titleId}
         tabIndex={-1}
       >
-        <div className="sheet-head">
-          <h2 id={titleId}>{title}</h2>
-          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
-            <Icon name="close" />
-          </button>
+        {/* Pulling this down closes the sheet. */}
+        <div
+          className="sheet-drag"
+          onTouchStart={(e) => {
+            dragFrom.current = e.touches[0].clientY;
+          }}
+          onTouchMove={(e) => pull(e.touches[0].clientY)}
+          onTouchEnd={(e) => release(e.changedTouches[0].clientY)}
+          onTouchCancel={() => release(null)}
+        >
+          <div className="sheet-grip" aria-hidden="true" />
+          <div className="sheet-head">
+            <h2 id={titleId}>{title}</h2>
+            <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+              <Icon name="close" />
+            </button>
+          </div>
         </div>
         <div className={bodyClassName ? `sheet-body ${bodyClassName}` : "sheet-body"}>
           {children}

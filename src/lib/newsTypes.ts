@@ -2,20 +2,43 @@
 
 export type NewsLean = "left" | "centre" | "right";
 
-export type NewsTopic = "bangladesh" | "world" | "technology" | "business";
+export type NewsTopic =
+  | "bangladesh"
+  | "world"
+  | "ai"
+  | "llm"
+  | "hardware"
+  | "research"
+  | "technology"
+  | "business"
+  | "sports"
+  | "entertainment";
 
+/** In the order the filter chips show them. */
 export const NEWS_TOPICS: readonly NewsTopic[] = [
   "bangladesh",
   "world",
+  "ai",
+  "llm",
+  "hardware",
+  "research",
   "technology",
   "business",
+  "sports",
+  "entertainment",
 ];
 
 export const NEWS_TOPIC_LABELS: Record<NewsTopic, string> = {
   bangladesh: "Bangladesh",
   world: "World",
+  ai: "AI",
+  llm: "Local LLMs",
+  hardware: "Hardware",
+  research: "Research",
   technology: "Technology",
   business: "Business",
+  sports: "Sports",
+  entertainment: "Entertainment",
 };
 
 export interface NewsOutletView {
