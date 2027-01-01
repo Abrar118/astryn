@@ -92,7 +92,13 @@ impl ChatApi for GoogleAccountHandle {
     }
 
     async fn my_membership(&self, space: &str) -> Result<Value, GoogleError> {
-        self.get_json(&chat::my_membership_url(space)).await
+        let email = gdb::accounts_for_service(&self.pool, ModuleId::GoogleChat)
+            .await
+            .ok()
+            .and_then(|all| all.into_iter().find(|a| a.id == self.account_id))
+            .and_then(|a| a.email)
+            .ok_or(GoogleError::Forbidden)?;
+        self.get_json(&chat::my_membership_url(space, &email)).await
     }
 }
 
@@ -218,7 +224,7 @@ async fn space_unread<A: ChatApi>(
     }))
 }
 
-const LIVE_SPACES: usize = 25;
+pub const LIVE_SPACES: usize = 25;
 const LIVE_PEEK: usize = 15;
 
 pub struct LiveConversation {
@@ -241,6 +247,22 @@ fn who(m: &ParsedMessage, me: Option<&str>) -> String {
 
 /// The newest conversations as Chat has them now, direct messages included,
 /// read or not. The sync cache only holds unread ones. Nothing is stored.
+/// My `users/{id}`, asked of the first few spaces until one answers.
+async fn find_me<A: ChatApi>(api: &A, spaces: &[&str]) -> Result<Option<String>, CmdError> {
+    for space in spaces.iter().take(3) {
+        match api.my_membership(space).await {
+            Ok(v) => {
+                if let Some(id) = chat::my_user_id(&v) {
+                    return Ok(Some(id));
+                }
+            }
+            Err(e) if skippable(&e) => {}
+            Err(e) => return Err(map_google_err(e)),
+        }
+    }
+    Ok(None)
+}
+
 pub async fn live_conversations<A: ChatApi>(
     api: &A,
     me: Option<&str>,
@@ -248,6 +270,15 @@ pub async fn live_conversations<A: ChatApi>(
     let mut spaces = chat::parse_spaces(&api.spaces().await.map_err(map_google_err)?);
     spaces.sort_by_key(|s| std::cmp::Reverse(s.last_active));
     spaces.truncate(LIVE_SPACES);
+    // Not saved yet when no sync has run since signing in.
+    let found = match me {
+        Some(_) => None,
+        None => {
+            let ids: Vec<&str> = spaces.iter().map(|s| s.id.as_str()).collect();
+            find_me(api, &ids).await?
+        }
+    };
+    let me = me.or(found.as_deref());
     stream::iter(spaces.into_iter().map(|space| async move {
         let mut messages = match api.messages(&space.id, "", LIVE_PEEK).await {
             Ok(items) => chat::parse_messages(&items),
@@ -282,6 +313,11 @@ pub async fn live_messages<A: ChatApi>(
     if !chat::valid_id(space_id) {
         return Err(CmdError::Internal);
     }
+    let found = match me {
+        Some(_) => None,
+        None => find_me(api, &[space_id]).await?,
+    };
+    let me = me.or(found.as_deref());
     let items = api
         .messages(space_id, "", max)
         .await
@@ -359,18 +395,8 @@ pub async fn sync_logic<A: ChatApi>(
         .await
         .map_err(db_err)?;
     if me.is_none() {
-        for s in spaces.iter().take(3) {
-            match api.my_membership(&s.id).await {
-                Ok(v) => {
-                    if let Some(id) = chat::my_user_id(&v) {
-                        me = Some(id);
-                        break;
-                    }
-                }
-                Err(e) if skippable(&e) => {}
-                Err(e) => return Err(map_google_err(e)),
-            }
-        }
+        let ids: Vec<&str> = spaces.iter().map(|s| s.id.as_str()).collect();
+        me = find_me(api, &ids).await?;
     }
 
     // Each space needs its read marker, then maybe its messages, so several
@@ -649,6 +675,29 @@ mod tests {
         assert_eq!(rows[0].1.as_deref(), Some("hello"));
         assert_eq!(rows[1].0.as_deref(), Some("Me (the owner)"));
         assert!(live_messages(&fake, "D/../x", None, 40).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn live_reading_finds_out_which_messages_are_mine() {
+        let mut fake = scenario();
+        fake.me = Some(json!({"member":{"name":"users/me"}}));
+        fake.spaces = vec![json!({"name":"spaces/D","spaceType":"DIRECT_MESSAGE"})];
+        fake.messages.insert(
+            "D".to_string(),
+            Ok(vec![
+                msg("D", "2", "2026-12-11T08:31:00Z", "users/me", "Me", "reply"),
+                msg("D", "1", "2026-12-11T08:30:00Z", "users/2", "Nur", "hello"),
+            ]),
+        );
+        let list = live_conversations(&fake, None).await.unwrap();
+        assert_eq!(list[0].name, "Nur");
+        assert_eq!(list[0].snippet.as_deref(), Some("Me (the owner): reply"));
+        let rows = live_messages(&fake, "D", None, 40).await.unwrap();
+        assert_eq!(rows[1].0.as_deref(), Some("Me (the owner)"));
+        assert_eq!(
+            chat::my_membership_url("D", "a/b@x.com"),
+            "https://chat.googleapis.com/v1/spaces/D/members/a%2Fb@x.com"
+        );
     }
 
     fn scenario() -> Fake {
