@@ -72,9 +72,11 @@ export type DashboardMetrics = {
 
 export type AttentionItem = {
   key: string;
-  source: "task" | "github" | "gitlab" | "bitbucket" | "slack" | "inbox" | "chat" | "meeting" | "mail";
-  target: "issue" | "prs" | "gitlab-mrs" | "bitbucket-prs" | "inbox" | "chat" | "calendar";
+  source: "task" | "github" | "gitlab" | "bitbucket" | "slack" | "teams" | "inbox" | "chat" | "meeting" | "mail";
+  target: "issue" | "prs" | "gitlab-mrs" | "bitbucket-prs" | "chat" | "calendar" | "mail";
   entityId: string | null;
+  accountId?: string;
+  messageTs?: string;
   context: string;
   title: string;
   detail: string;
@@ -279,8 +281,9 @@ export function attentionItems(raw: DashboardInput, limit = Infinity): Attention
     items.push({
       key: `slack:${mention.conversationId}:${mention.ts}`,
       source: "slack",
-      target: "inbox",
+      target: "chat",
       entityId: mention.conversationId,
+      messageTs: mention.ts,
       context: mention.userName ?? "Slack",
       title: mention.text?.trim() || "You were mentioned",
       detail: "Mention",
@@ -295,7 +298,7 @@ export function attentionItems(raw: DashboardInput, limit = Infinity): Attention
     items.push({
       key: `inbox:${notification.id}`,
       source: "inbox",
-      target: "inbox",
+      target: "issue",
       entityId: notification.issueId,
       context: notification.issueIdentifier,
       title: notification.issueTitle,

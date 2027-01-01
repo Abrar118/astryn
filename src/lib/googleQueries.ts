@@ -21,7 +21,7 @@ import {
   type IssueFilters,
   type ModuleId,
 } from "./commands";
-import { CHAT_EVERY_MS, liveSync, PLANNER_EVERY_MS, syncFailed, syncOk } from "./liveSync";
+import { CHAT_EVERY_MS, liveSync, MINUTE, PLANNER_EVERY_MS, syncFailed, syncOk } from "./liveSync";
 import { GOOGLE_MODULES, useModules } from "./modules";
 
 /** Google hooks, keyed `google-*` and gated on active Google modules. */
@@ -235,20 +235,27 @@ export function useGmailSync(enabled: boolean) {
     queryKey: ["gmail-sync"],
     enabled: enabled && on,
     refetchInterval: (query) => gmailRefetchInterval(query.state.data),
-    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: true,
+    staleTime: MINUTE,
+    refetchOnWindowFocus: true,
     retry: false,
     queryFn: async () => {
       const r = await syncGmail();
       await qc.invalidateQueries({ queryKey: ["gmail-inbox"] });
       const failed = r.accounts.filter((a) => !a.ok && a.error !== "rate_limited");
       if (failed.length > 0) {
-        gooeyToast.error("Couldn't refresh Gmail", { description: formatAccountFailures(failed) });
+        syncFailed("gmail", "Couldn't refresh Gmail", formatAccountFailures(failed));
+      } else {
+        syncOk("gmail");
       }
       return r;
     },
   });
   useEffect(() => {
-    if (sync.error) gooeyToast.error("Couldn't refresh Gmail", { description: errorText(sync.error) });
+    if (!sync.error) return;
+    const msg = errorText(sync.error);
+    if (/rate.?limit/i.test(msg)) return;
+    syncFailed("gmail", "Couldn't refresh Gmail", msg);
   }, [sync.error]);
   return sync;
 }

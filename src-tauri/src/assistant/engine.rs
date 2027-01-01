@@ -18,10 +18,13 @@ const ENABLED_KEY: &str = "assistant_enabled";
 const BRIEF_TIMES_KEY: &str = "assistant_brief_times";
 const IDLE_MINUTES_KEY: &str = "assistant_idle_minutes";
 const CALENDAR_WRITE_KEY: &str = "assistant_calendar_write";
+const CHECK_MINUTES_KEY: &str = "assistant_check_minutes";
 const MAX_BRIEF_TIMES: usize = 4;
 const MIN_IDLE_MINUTES: u32 = 1;
 const MAX_IDLE_MINUTES: u32 = 120;
+const VALID_CHECK_MINUTES: [u32; 4] = [0, 15, 30, 60];
 const OFF_MSG: &str = "The assistant is off.";
+pub(crate) const BUSY_MSG: &str = "Busy.";
 
 #[derive(Default)]
 pub struct AssistantState {
@@ -48,6 +51,9 @@ pub struct Settings {
     pub idle_minutes: u32,
     #[serde(default)]
     pub calendar_write: bool,
+    /// Interval in minutes for checking new mail/chat with the model (0, 15, 30, or 60).
+    #[serde(default)]
+    pub check_minutes: u32,
 }
 
 impl Default for Settings {
@@ -57,6 +63,7 @@ impl Default for Settings {
             brief_times: Vec::new(),
             idle_minutes: 5,
             calendar_write: false,
+            check_minutes: 0,
         }
     }
 }
@@ -131,17 +138,28 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<Settings, String> {
         .map_err(|_| "Internal error.".to_string())?
         .is_some_and(|v| matches!(v.trim(), "true" | "1"));
 
+    let check_minutes = db::load_setting(pool, CHECK_MINUTES_KEY)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|n| VALID_CHECK_MINUTES.contains(n))
+        .unwrap_or(defaults.check_minutes);
+
     Ok(Settings {
         enabled,
         brief_times,
         idle_minutes,
         calendar_write,
+        check_minutes,
     })
 }
 
 pub async fn save_settings(pool: &SqlitePool, settings: &Settings) -> Result<(), String> {
     if !(MIN_IDLE_MINUTES..=MAX_IDLE_MINUTES).contains(&settings.idle_minutes) {
         return Err("Idle time must be between 1 and 120 minutes.".to_string());
+    }
+    if !VALID_CHECK_MINUTES.contains(&settings.check_minutes) {
+        return Err("Check interval must be 0, 15, 30, or 60 minutes.".to_string());
     }
     let brief_times = normalize_brief_times(&settings.brief_times)?;
     let brief_json =
@@ -153,12 +171,14 @@ pub async fn save_settings(pool: &SqlitePool, settings: &Settings) -> Result<(),
     } else {
         "false"
     };
+    let check_minutes = settings.check_minutes.to_string();
 
     for (key, value) in [
         (ENABLED_KEY, enabled),
         (BRIEF_TIMES_KEY, brief_json.as_str()),
         (IDLE_MINUTES_KEY, idle.as_str()),
         (CALENDAR_WRITE_KEY, calendar_write),
+        (CHECK_MINUTES_KEY, check_minutes.as_str()),
     ] {
         db::save_setting(pool, key, value)
             .await
@@ -303,6 +323,61 @@ where
     Fut: Future<Output = Result<T, String>>,
 {
     with_model_timed(state, replace, LoadTiming::default(), keep_going, work).await
+}
+
+/// Like `with_model`, but never waits if the assistant is already busy.
+pub(crate) async fn try_with_model_timed<T, F, Fut>(
+    state: &AppState,
+    replace: bool,
+    timing: LoadTiming,
+    keep_going: &(dyn Fn() -> bool + Send + Sync),
+    work: F,
+) -> Result<T, String>
+where
+    F: FnOnce(Router, String) -> Fut,
+    Fut: Future<Output = Result<T, String>>,
+{
+    let (router, model) = connect(state).await?;
+    let Ok(_guard) = state.assistant.busy.try_lock() else {
+        return Err(BUSY_MSG.to_string());
+    };
+    if !keep_going() {
+        return Err("Stopped.".to_string());
+    }
+    let previous = owned(&state.assistant).filter(|(_, m, _)| *m != model);
+    if let Some((old_router, old_model, _)) = previous {
+        if old_router.unload(&old_model).await.is_ok() {
+            clear_loaded_if(&state.assistant, &old_model);
+            wait_unloaded(&old_router, &old_model, timing).await;
+        }
+    }
+    let loaded_by_us = router
+        .ensure_loaded(&model, replace, timing, keep_going)
+        .await
+        .map_err(|e| e.to_string())?;
+    record_loaded(
+        &state.assistant,
+        &router,
+        &model,
+        loaded_by_us,
+        Instant::now(),
+    );
+    let result = work(router, model.clone()).await;
+    touch_loaded(&state.assistant, &model, Instant::now());
+    result
+}
+
+pub async fn try_with_model<T, F, Fut>(
+    state: &AppState,
+    replace: bool,
+    keep_going: &(dyn Fn() -> bool + Send + Sync),
+    work: F,
+) -> Result<T, String>
+where
+    F: FnOnce(Router, String) -> Fut,
+    Fut: Future<Output = Result<T, String>>,
+{
+    try_with_model_timed(state, replace, LoadTiming::default(), keep_going, work).await
 }
 
 pub async fn unload_if_idle(state: &AppState, now: Instant) {
@@ -497,6 +572,7 @@ mod tests {
             ],
             idle_minutes: 15,
             calendar_write: true,
+            check_minutes: 30,
         };
         save_settings(&state.pool, &saved).await.unwrap();
         assert_eq!(
@@ -510,8 +586,37 @@ mod tests {
                 ],
                 idle_minutes: 15,
                 calendar_write: true,
+                check_minutes: 30,
             }
         );
+
+        // Allowed check intervals.
+        for mins in [0, 15, 30, 60] {
+            save_settings(
+                &state.pool,
+                &Settings {
+                    check_minutes: mins,
+                    ..Settings::default()
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                load_settings(&state.pool).await.unwrap().check_minutes,
+                mins
+            );
+        }
+        for bad_mins in [1, 10, 45, 120] {
+            assert!(save_settings(
+                &state.pool,
+                &Settings {
+                    check_minutes: bad_mins,
+                    ..Settings::default()
+                },
+            )
+            .await
+            .is_err());
+        }
 
         // Empty list and boundary idle values are allowed.
         for idle in [1, 120] {
@@ -522,6 +627,7 @@ mod tests {
                     brief_times: Vec::new(),
                     idle_minutes: idle,
                     calendar_write: false,
+                    check_minutes: 0,
                 },
             )
             .await
@@ -538,6 +644,7 @@ mod tests {
                     brief_times: vec![bad.to_string()],
                     idle_minutes: 5,
                     calendar_write: false,
+                    check_minutes: 0,
                 },
             )
             .await;
@@ -558,6 +665,7 @@ mod tests {
                 ],
                 idle_minutes: 5,
                 calendar_write: false,
+                check_minutes: 0,
             },
         )
         .await
@@ -571,6 +679,7 @@ mod tests {
                     brief_times: vec!["09:00".to_string()],
                     idle_minutes: bad_idle,
                     calendar_write: false,
+                    check_minutes: 0,
                 },
             )
             .await

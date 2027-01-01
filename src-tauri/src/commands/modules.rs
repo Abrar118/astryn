@@ -346,9 +346,12 @@ pub async fn list_modules(state: State<'_, AppState>) -> Result<ModulesView, Cmd
 #[tauri::command]
 pub async fn set_disabled_screens(
     state: State<'_, AppState>,
-    screens: Vec<ScreenSwitch>,
+    screens: Vec<serde_json::Value>,
 ) -> Result<ModulesView, CmdError> {
-    set_disabled_screens_logic(&state.pool, &state.screens, screens).await?;
+    let parsed: Vec<ScreenSwitch> = screens::parse_disabled_values(screens)
+        .into_iter()
+        .collect();
+    set_disabled_screens_logic(&state.pool, &state.screens, parsed).await?;
     modules_view(&state)
 }
 
@@ -513,7 +516,7 @@ mod tests {
         let lock = RwLock::new(BTreeSet::new());
         let sw = ScreenSwitch {
             module: ModuleId::Linear,
-            screen: ScreenId::Inbox,
+            screen: ScreenId::Issues,
         };
         set_disabled_screens_logic(&pool, &lock, vec![sw, sw])
             .await
@@ -527,35 +530,27 @@ mod tests {
     fn require_screen_rejects_only_disabled_pair() {
         let off = BTreeSet::from([ScreenSwitch {
             module: ModuleId::Linear,
-            screen: ScreenId::Inbox,
+            screen: ScreenId::Issues,
         }]);
         assert!(matches!(
-            require_screen_in(&off, ModuleId::Linear, ScreenId::Inbox),
+            require_screen_in(&off, ModuleId::Linear, ScreenId::Issues),
             Err(CmdError::ModuleDisabled)
         ));
-        assert!(require_screen_in(&off, ModuleId::Slack, ScreenId::Inbox).is_ok());
-        assert!(require_screen_in(&off, ModuleId::Linear, ScreenId::Issues).is_ok());
+        assert!(require_screen_in(&off, ModuleId::Jira, ScreenId::Issues).is_ok());
     }
 
     #[test]
     fn view_serializes_disabled_screens_as_pairs() {
         let mut view = list_modules_logic(&state(&[]));
-        view.disabled_screens = vec![
-            ScreenSwitch {
-                module: ModuleId::Linear,
-                screen: ScreenId::Issues,
-            },
-            ScreenSwitch {
-                module: ModuleId::Slack,
-                screen: ScreenId::Inbox,
-            },
-        ];
+        view.disabled_screens = vec![ScreenSwitch {
+            module: ModuleId::Linear,
+            screen: ScreenId::Issues,
+        }];
         let json = serde_json::to_value(&view).unwrap();
         assert_eq!(
             json["disabledScreens"],
             serde_json::json!([
-                { "module": "linear", "screen": "list" },
-                { "module": "slack", "screen": "inbox" }
+                { "module": "linear", "screen": "list" }
             ])
         );
     }

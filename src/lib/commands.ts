@@ -1334,7 +1334,7 @@ export type ModuleInfo = {
 };
 
 /** Screens that can be switched off on top of their module; ids are view ids. */
-export type ScreenId = "list" | "inbox";
+export type ScreenId = "list";
 
 /** One screen switch scoped to the integration that provides it. */
 export type ScreenSwitch = { module: ModuleId; screen: ScreenId };
@@ -1583,6 +1583,7 @@ export type AssistantSettings = {
   briefTimes: string[];
   idleMinutes: number;
   calendarWrite: boolean;
+  checkMinutes: number;
 };
 
 export type AssistantBrief = {

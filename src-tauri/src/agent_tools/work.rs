@@ -1,7 +1,7 @@
 //! Read-only tools over the work caches: Jira tickets, merge requests with
-//! their pipelines, and Google Chat mentions. They answer with a picked set of
-//! fields, so a list stays short and a new cache column is never exposed by
-//! accident.
+//! their pipelines, chats (Google Chat, Slack, Teams), and Linear inbox
+//! notifications. They answer with a picked set of fields, so a list stays
+//! short and a new cache column is never exposed by accident.
 
 use std::collections::HashSet;
 
@@ -12,11 +12,17 @@ use tauri::{AppHandle, Manager};
 use super::tools::{out, parse, R};
 use crate::commands::{self, AppState};
 use crate::db::code_host::PrRow;
-use crate::db::jira as jdb;
-use crate::modules::ModuleId;
+use crate::db::{google as gdb, google_chat as gcdb, jira as jdb, slack as sdb, teams as tdb};
+use crate::linear::issues::ParsedNotification;
+use crate::modules::{Capability, ModuleId};
 
 /// Rows per list, newest first.
 const MAX_ROWS: usize = 100;
+const MAX_CHAT_ROWS: usize = 50;
+const MAX_CHAT_SNIPPET_CHARS: usize = 300;
+const MAX_CHAT_MESSAGES: usize = 40;
+const MAX_CHAT_MESSAGE_CHARS: usize = 1_000;
+const MAX_LINEAR_NOTIFICATIONS: usize = 50;
 
 /// The named fields of a serialized row, without the empty ones.
 fn pick(row: &impl Serialize, fields: &[&str]) -> Map<String, Value> {
@@ -217,27 +223,366 @@ pub async fn get_merge_request(app: &AppHandle, args: Value) -> R {
     }
 }
 
-pub async fn list_chat_mentions(app: &AppHandle) -> R {
-    let chat = commands::google_chat::get_google_chat_catchup(app.state())
-        .await
-        .map_err(|e| e.to_string())?;
-    let mentions: Vec<Value> = chat
-        .mentions
-        .iter()
-        .take(MAX_ROWS)
-        .map(|m| {
-            let mut row = pick(m, &["userName", "text", "createdAt"]);
-            let space = chat
-                .conversations
-                .iter()
-                .find(|c| c.id == m.conversation_id);
-            if let Some(name) = space.and_then(|c| c.name.as_deref()) {
-                row.insert("space".into(), json!(name));
+fn cut_chars(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => s[..i].to_string(),
+        None => s.to_string(),
+    }
+}
+
+fn chat_source_module(source: &str) -> Result<ModuleId, String> {
+    match source {
+        "google-chat" => Ok(ModuleId::GoogleChat),
+        "slack" => Ok(ModuleId::Slack),
+        "teams" => Ok(ModuleId::Teams),
+        other => Err(format!("Unknown chat source \"{other}\".")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListChatsArgs {
+    source: Option<String>,
+    unread_only: Option<bool>,
+}
+
+pub(super) fn check_list_chats_args(args: Value) -> Result<(), String> {
+    let a = parse::<ListChatsArgs>(args)?;
+    if let Some(ref s) = a.source {
+        chat_source_module(s)?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GetChatArgs {
+    source: String,
+    conversation_id: String,
+}
+
+pub(super) fn check_get_chat_args(args: Value) -> Result<(), String> {
+    let a = parse::<GetChatArgs>(args)?;
+    chat_source_module(&a.source)?;
+    if a.conversation_id.trim().is_empty() {
+        return Err("conversationId is required.".to_string());
+    }
+    Ok(())
+}
+
+fn push_conv(out: &mut Vec<Value>, source: &str, c: &tdb::ChatConversationRow, unread_only: bool) {
+    if unread_only && c.unread_count == 0 && !c.has_mention && c.unread_threads == 0 {
+        return;
+    }
+    let mut row = Map::new();
+    row.insert("source".into(), json!(source));
+    row.insert("id".into(), json!(c.id));
+    if let Some(name) = &c.name {
+        row.insert("name".into(), json!(name));
+    }
+    row.insert("kind".into(), json!(c.kind));
+    row.insert("unreadCount".into(), json!(c.unread_count));
+    if let Some(snippet) = &c.latest_snippet {
+        row.insert(
+            "latestSnippet".into(),
+            json!(cut_chars(snippet, MAX_CHAT_SNIPPET_CHARS)),
+        );
+    }
+    if let Some(ts) = &c.latest_ts {
+        row.insert("time".into(), json!(ts));
+    }
+    out.push(Value::Object(row));
+}
+
+fn push_slack_conv(out: &mut Vec<Value>, c: &sdb::ConversationRow, unread_only: bool) {
+    if unread_only && c.unread_count == 0 && !c.has_mention && c.unread_threads == 0 {
+        return;
+    }
+    let mut row = Map::new();
+    row.insert("source".into(), json!("slack"));
+    row.insert("id".into(), json!(c.id));
+    if let Some(name) = &c.name {
+        row.insert("name".into(), json!(name));
+    }
+    row.insert("kind".into(), json!(c.kind));
+    row.insert("unreadCount".into(), json!(c.unread_count));
+    if let Some(snippet) = &c.latest_snippet {
+        row.insert(
+            "latestSnippet".into(),
+            json!(cut_chars(snippet, MAX_CHAT_SNIPPET_CHARS)),
+        );
+    }
+    if let Some(ts) = &c.latest_ts {
+        row.insert("time".into(), json!(ts));
+    }
+    out.push(Value::Object(row));
+}
+
+fn push_mention(
+    out: &mut Vec<Value>,
+    source: &str,
+    conv_name: Option<&str>,
+    conv_id: &str,
+    who: Option<&str>,
+    text: Option<&str>,
+    time: &str,
+) {
+    let mut row = Map::new();
+    row.insert("source".into(), json!(source));
+    row.insert("conversation".into(), json!(conv_name.unwrap_or(conv_id)));
+    if let Some(who) = who {
+        row.insert("who".into(), json!(who));
+    }
+    if let Some(text) = text {
+        row.insert(
+            "text".into(),
+            json!(cut_chars(text, MAX_CHAT_SNIPPET_CHARS)),
+        );
+    }
+    if !time.is_empty() {
+        row.insert("time".into(), json!(time));
+    }
+    out.push(Value::Object(row));
+}
+
+pub async fn list_chats(state: &AppState, args: Value) -> R {
+    let a = parse::<ListChatsArgs>(args)?;
+    let unread_only = a.unread_only.unwrap_or(true);
+    let wanted: Vec<ModuleId> = match a.source {
+        Some(ref s) => {
+            let module = chat_source_module(s)?;
+            if !state.module_active(module) {
+                return Err(format!("Chat source \"{s}\" is turned off."));
+            }
+            vec![module]
+        }
+        None => [ModuleId::GoogleChat, ModuleId::Slack, ModuleId::Teams]
+            .into_iter()
+            .filter(|m| state.module_active(*m))
+            .collect(),
+    };
+
+    let include_tracker = state.capability(Capability::Tracker);
+    let db_err = |_| "Internal error.".to_string();
+    let mut not_connected: Vec<&'static str> = Vec::new();
+    let mut conversations: Vec<Value> = Vec::new();
+    let mut mentions: Vec<Value> = Vec::new();
+
+    for module in wanted {
+        match module {
+            ModuleId::GoogleChat => {
+                if gdb::accounts_for_service(&state.pool, ModuleId::GoogleChat)
+                    .await
+                    .map_err(db_err)?
+                    .is_empty()
+                {
+                    not_connected.push("google-chat");
+                    continue;
+                }
+                let convs = gcdb::list_conversations(&state.pool)
+                    .await
+                    .map_err(db_err)?;
+                for c in &convs {
+                    push_conv(&mut conversations, "google-chat", c, unread_only);
+                }
+                for m in gcdb::list_mentions(&state.pool).await.map_err(db_err)? {
+                    let conv_name = convs
+                        .iter()
+                        .find(|c| c.id == m.conversation_id)
+                        .and_then(|c| c.name.as_deref());
+                    push_mention(
+                        &mut mentions,
+                        "google-chat",
+                        conv_name,
+                        &m.conversation_id,
+                        m.user_name.as_deref(),
+                        m.text.as_deref(),
+                        &m.created_at,
+                    );
+                }
+            }
+            ModuleId::Slack => {
+                if sdb::load_slack_identity(&state.pool)
+                    .await
+                    .map_err(db_err)?
+                    .is_none()
+                {
+                    not_connected.push("slack");
+                    continue;
+                }
+                let convs = sdb::list_conversations(&state.pool).await.map_err(db_err)?;
+                for c in &convs {
+                    push_slack_conv(&mut conversations, c, unread_only);
+                }
+                for m in sdb::list_mentions(&state.pool, include_tracker)
+                    .await
+                    .map_err(db_err)?
+                {
+                    let conv_name = convs
+                        .iter()
+                        .find(|c| c.id == m.conversation_id)
+                        .and_then(|c| c.name.as_deref());
+                    push_mention(
+                        &mut mentions,
+                        "slack",
+                        conv_name,
+                        &m.conversation_id,
+                        m.user_name.as_deref(),
+                        m.text.as_deref(),
+                        &m.created_at,
+                    );
+                }
+            }
+            ModuleId::Teams => {
+                if tdb::load_identity(&state.pool)
+                    .await
+                    .map_err(db_err)?
+                    .is_none()
+                {
+                    not_connected.push("teams");
+                    continue;
+                }
+                let convs = tdb::list_conversations(&state.pool).await.map_err(db_err)?;
+                for c in &convs {
+                    push_conv(&mut conversations, "teams", c, unread_only);
+                }
+                for m in tdb::list_mentions(&state.pool, include_tracker)
+                    .await
+                    .map_err(db_err)?
+                {
+                    let conv_name = convs
+                        .iter()
+                        .find(|c| c.id == m.conversation_id)
+                        .and_then(|c| c.name.as_deref());
+                    push_mention(
+                        &mut mentions,
+                        "teams",
+                        conv_name,
+                        &m.conversation_id,
+                        m.user_name.as_deref(),
+                        m.text.as_deref(),
+                        &m.created_at,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Cap total rows across conversations and mentions at MAX_CHAT_ROWS (50).
+    let mut remaining = MAX_CHAT_ROWS;
+    mentions.truncate(remaining);
+    remaining = remaining.saturating_sub(mentions.len());
+    conversations.truncate(remaining);
+
+    Ok(json!({
+        "conversations": conversations,
+        "mentions": mentions,
+        "notConnected": not_connected,
+    }))
+}
+
+fn format_chat_messages(
+    messages: Vec<(Option<String>, Option<String>, String, bool)>,
+) -> Vec<Value> {
+    let start = messages.len().saturating_sub(MAX_CHAT_MESSAGES);
+    messages
+        .into_iter()
+        .skip(start)
+        .map(|(who, text, created_at, is_mention)| {
+            let mut row = Map::new();
+            if let Some(w) = who {
+                row.insert("who".into(), json!(w));
+            }
+            if let Some(t) = text {
+                row.insert("text".into(), json!(cut_chars(&t, MAX_CHAT_MESSAGE_CHARS)));
+            }
+            if !created_at.is_empty() {
+                row.insert("time".into(), json!(created_at));
+            }
+            if is_mention {
+                row.insert("isMention".into(), json!(true));
             }
             Value::Object(row)
         })
-        .collect();
-    Ok(json!(mentions))
+        .collect()
+}
+
+pub async fn get_chat(state: &AppState, args: Value) -> R {
+    let a = parse::<GetChatArgs>(args)?;
+    let module = chat_source_module(&a.source)?;
+    if !state.module_active(module) {
+        return Err(format!("Chat source \"{}\" is turned off.", a.source));
+    }
+    let cid = a.conversation_id.trim();
+    if cid.is_empty() {
+        return Err("conversationId is required.".to_string());
+    }
+    let include_tracker = state.capability(Capability::Tracker);
+    let db_err = |_| "Internal error.".to_string();
+
+    let rows: Vec<(Option<String>, Option<String>, String, bool)> = match module {
+        ModuleId::GoogleChat => gcdb::list_space_messages(&state.pool, cid)
+            .await
+            .map_err(db_err)?
+            .into_iter()
+            .map(|m| (m.user_name, m.text, m.created_at, m.is_mention))
+            .collect(),
+        ModuleId::Slack => sdb::list_all_conversation_messages(&state.pool, cid, include_tracker)
+            .await
+            .map_err(db_err)?
+            .into_iter()
+            .map(|m| (m.user_name, m.text, m.created_at, m.is_mention))
+            .collect(),
+        ModuleId::Teams => tdb::list_chat_messages(&state.pool, cid, include_tracker)
+            .await
+            .map_err(db_err)?
+            .into_iter()
+            .map(|m| (m.user_name, m.text, m.created_at, m.is_mention))
+            .collect(),
+        _ => return Err(format!("Unknown chat source \"{}\".", a.source)),
+    };
+    if rows.is_empty() {
+        return Err("Conversation not found in cache.".to_string());
+    }
+    Ok(json!({
+        "source": a.source,
+        "conversationId": cid,
+        "messages": format_chat_messages(rows),
+    }))
+}
+
+pub async fn list_linear_inbox(state: &AppState) -> R {
+    if !state.module_active(ModuleId::Linear) {
+        return Err("Linear is turned off.".to_string());
+    }
+    // Read live and never stored, so it always belongs to the connected workspace.
+    let auth = crate::commands::authed(state)
+        .await
+        .map_err(|e| e.to_string())?;
+    let page = state
+        .linear
+        .notifications(&auth)
+        .await
+        .map_err(|e| crate::commands::CmdError::from(e).to_string())?;
+    Ok(linear_inbox_rows(&page.notifications))
+}
+
+fn linear_inbox_rows(notifications: &[ParsedNotification]) -> Value {
+    notifications
+        .iter()
+        .take(MAX_LINEAR_NOTIFICATIONS)
+        .map(|n| {
+            json!({
+                "kind": n.kind,
+                "actor": n.actor_name,
+                "issueIdentifier": n.issue_identifier,
+                "issueTitle": n.issue_title,
+                "time": n.created_at,
+                "read": n.read,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -282,5 +627,137 @@ mod tests {
             Some("jr_1")
         );
         assert_eq!(jdb::id_for_key(&pool, "PROJ-2").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn list_chats_respects_modules_reports_not_connected_and_caps_rows_and_text() {
+        let (_d, state) =
+            crate::commands::test_state(&[ModuleId::GoogleChat, ModuleId::Slack]).await;
+        // Google Chat is on but not connected; Slack is connected.
+        sdb::save_slack_identity(&state.pool, "U1", "T1", "https://acme.slack.com/", None)
+            .await
+            .unwrap();
+        let long_text = "x".repeat(400);
+        let convs: Vec<sdb::ConversationInsert> = (0..35)
+            .map(|i| sdb::ConversationInsert {
+                id: format!("C{i}"),
+                kind: "dm".into(),
+                name: Some(format!("User {i}")),
+                partner_user_id: None,
+                unread_count: if i < 30 { 1 } else { 0 },
+                has_mention: false,
+                unread_threads: 0,
+                last_read_ts: None,
+                latest_ts: Some(format!("{i}.0")),
+                latest_snippet: Some(long_text.clone()),
+            })
+            .collect();
+        let msgs: Vec<sdb::MessageInsert> = (0..25)
+            .map(|i| sdb::MessageInsert {
+                conversation_id: "C0".into(),
+                ts: format!("100.{i:02}"),
+                thread_ts: None,
+                user_id: Some("U2".into()),
+                user_name: Some("Bob".into()),
+                user_avatar: None,
+                text: Some(long_text.clone()),
+                is_mention: true,
+                is_unread: true,
+                linear_identifier: None,
+                created_at: format!("2026-12-01T00:00:{i:02}Z"),
+                raw_json: None,
+            })
+            .collect();
+        sdb::replace_catchup(&state.pool, &convs, &msgs, &[], "now")
+            .await
+            .unwrap();
+
+        let got = list_chats(&state, json!({})).await.unwrap();
+        assert_eq!(got["notConnected"], json!(["google-chat"]));
+        let m_len = got["mentions"].as_array().unwrap().len();
+        let c_len = got["conversations"].as_array().unwrap().len();
+        assert_eq!(m_len + c_len, 50);
+        assert_eq!(
+            got["mentions"][0]["text"].as_str().unwrap().chars().count(),
+            300
+        );
+
+        // Asking for a turned-off source fails.
+        assert!(list_chats(&state, json!({ "source": "teams" }))
+            .await
+            .is_err());
+        assert!(
+            get_chat(&state, json!({ "source": "teams", "conversationId": "C0" }))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn get_chat_returns_last_forty_newest_last_and_cuts_at_thousand_chars() {
+        let (_d, state) = crate::commands::test_state(&[ModuleId::Teams]).await;
+        let long = "z".repeat(1_200);
+        let msgs: Vec<tdb::MessageInsert> = (0..45)
+            .map(|i| tdb::MessageInsert {
+                chat_id: "chat-1".into(),
+                id: format!("m{i:02}"),
+                user_id: Some("u2".into()),
+                user_name: Some("Sam".into()),
+                text: Some(long.clone()),
+                is_mention: i == 44,
+                linear_identifier: None,
+                created_at: format!("2026-12-01T00:00:{i:02}Z"),
+            })
+            .collect();
+        tdb::replace_catchup(&state.pool, &[], &msgs, "now")
+            .await
+            .unwrap();
+
+        let got = get_chat(
+            &state,
+            json!({ "source": "teams", "conversationId": "chat-1" }),
+        )
+        .await
+        .unwrap();
+        let list = got["messages"].as_array().unwrap();
+        assert_eq!(list.len(), 40);
+        assert_eq!(list[0]["time"], "2026-12-01T00:00:05Z");
+        assert_eq!(list[39]["time"], "2026-12-01T00:00:44Z");
+        assert_eq!(list[39]["isMention"], true);
+        assert_eq!(list[0]["text"].as_str().unwrap().chars().count(), 1_000);
+
+        // Missing conversation is refused.
+        assert!(get_chat(
+            &state,
+            json!({ "source": "teams", "conversationId": "missing" })
+        )
+        .await
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn linear_inbox_is_capped_and_refused_when_linear_is_off() {
+        let items: Vec<ParsedNotification> = (0..55)
+            .map(|i| ParsedNotification {
+                id: format!("n{i}"),
+                kind: "issueCommentMention".into(),
+                created_at: "2026-12-01T00:00:00Z".into(),
+                read: false,
+                actor_name: Some("Ada".into()),
+                issue_id: format!("i{i}"),
+                issue_identifier: format!("ENG-{i}"),
+                issue_title: format!("Title {i}"),
+                issue_state_type: "started".into(),
+                issue_state_color: "#fff".into(),
+                issue_project_name: None,
+            })
+            .collect();
+        let got = linear_inbox_rows(&items);
+        assert_eq!(got.as_array().unwrap().len(), 50);
+        assert_eq!(got[0]["actor"], "Ada");
+        assert_eq!(got[0]["issueIdentifier"], "ENG-0");
+
+        let (_d, off) = crate::commands::test_state(&[ModuleId::Slack]).await;
+        assert!(list_linear_inbox(&off).await.is_err());
     }
 }

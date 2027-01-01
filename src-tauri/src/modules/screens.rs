@@ -14,8 +14,6 @@ use crate::db;
 pub enum ScreenId {
     #[serde(rename = "list")]
     Issues,
-    #[serde(rename = "inbox")]
-    Inbox,
 }
 
 /// One screen switch scoped to the integration that provides it.
@@ -30,11 +28,6 @@ pub struct ScreenSwitch {
 pub fn owners(screen: ScreenId) -> Vec<ModuleId> {
     let caps: &[Capability] = match screen {
         ScreenId::Issues => &[Capability::Tracker],
-        ScreenId::Inbox => &[
-            Capability::Notifications,
-            Capability::Chat,
-            Capability::Mail,
-        ],
     };
     all_ids()
         .filter(|&id| {
@@ -46,13 +39,9 @@ pub fn owners(screen: ScreenId) -> Vec<ModuleId> {
 
 const DISABLED_KEY: &str = "screens_disabled";
 
-/// Missing key or malformed JSON means every screen is on; unknown entries are dropped.
-/// Old string entries (e.g. `"inbox"`) expand to every owner module for that screen.
-pub async fn load_disabled(pool: &SqlitePool) -> Result<BTreeSet<ScreenSwitch>, sqlx::Error> {
-    let Some(raw) = db::load_setting(pool, DISABLED_KEY).await? else {
-        return Ok(BTreeSet::new());
-    };
-    let items = serde_json::from_str::<Vec<serde_json::Value>>(&raw).unwrap_or_default();
+/// Parse a list of raw JSON screen-switch entries, expanding old string entries
+/// (e.g. `"list"`) and silently dropping unknown/retired entries (e.g. `"inbox"`).
+pub fn parse_disabled_values(items: Vec<serde_json::Value>) -> BTreeSet<ScreenSwitch> {
     let mut out = BTreeSet::new();
     for v in items {
         match v {
@@ -70,7 +59,17 @@ pub async fn load_disabled(pool: &SqlitePool) -> Result<BTreeSet<ScreenSwitch>, 
             }
         }
     }
-    Ok(out)
+    out
+}
+
+/// Missing key or malformed JSON means every screen is on; unknown entries are dropped.
+/// Old string entries (e.g. `"list"`) expand to every owner module for that screen.
+pub async fn load_disabled(pool: &SqlitePool) -> Result<BTreeSet<ScreenSwitch>, sqlx::Error> {
+    let Some(raw) = db::load_setting(pool, DISABLED_KEY).await? else {
+        return Ok(BTreeSet::new());
+    };
+    let items = serde_json::from_str::<Vec<serde_json::Value>>(&raw).unwrap_or_default();
+    Ok(parse_disabled_values(items))
 }
 
 pub async fn save_disabled(
@@ -102,40 +101,26 @@ mod tests {
     #[tokio::test]
     async fn round_trips_and_uses_camel_case_view_ids() {
         let (_d, pool) = pool().await;
-        let set = BTreeSet::from([
-            ScreenSwitch {
-                module: ModuleId::Slack,
-                screen: ScreenId::Inbox,
-            },
-            ScreenSwitch {
-                module: ModuleId::Linear,
-                screen: ScreenId::Issues,
-            },
-        ]);
+        let set = BTreeSet::from([ScreenSwitch {
+            module: ModuleId::Linear,
+            screen: ScreenId::Issues,
+        }]);
         save_disabled(&pool, &set).await.unwrap();
         assert_eq!(load_disabled(&pool).await.unwrap(), set);
         let raw = db::load_setting(&pool, DISABLED_KEY)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(
-            raw,
-            r#"[{"module":"linear","screen":"list"},{"module":"slack","screen":"inbox"}]"#
-        );
+        assert_eq!(raw, r#"[{"module":"linear","screen":"list"}]"#);
     }
 
     #[tokio::test]
-    async fn old_string_entries_expand_to_all_owners() {
+    async fn old_string_entries_expand_and_retired_inbox_is_dropped() {
         let (_d, pool) = pool().await;
         db::save_setting(&pool, DISABLED_KEY, r#"["inbox","list"]"#)
             .await
             .unwrap();
         let expected: BTreeSet<ScreenSwitch> = [
-            (ModuleId::Linear, ScreenId::Inbox),
-            (ModuleId::Slack, ScreenId::Inbox),
-            (ModuleId::Teams, ScreenId::Inbox),
-            (ModuleId::GoogleChat, ScreenId::Inbox),
-            (ModuleId::Gmail, ScreenId::Inbox),
             (ModuleId::Linear, ScreenId::Issues),
             (ModuleId::LocalTasks, ScreenId::Issues),
             (ModuleId::GoogleTasks, ScreenId::Issues),
@@ -148,26 +133,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mixed_old_and_new_entries_merge() {
+    async fn mixed_old_and_new_entries_merge_and_ignore_inbox() {
         let (_d, pool) = pool().await;
         db::save_setting(
             &pool,
             DISABLED_KEY,
-            r#"["inbox",{"module":"jira","screen":"list"}]"#,
+            r#"["inbox",{"module":"linear","screen":"inbox"},{"module":"jira","screen":"list"}]"#,
         )
         .await
         .unwrap();
-        let mut expected: BTreeSet<ScreenSwitch> = owners(ScreenId::Inbox)
-            .into_iter()
-            .map(|module| ScreenSwitch {
-                module,
-                screen: ScreenId::Inbox,
-            })
-            .collect();
-        expected.insert(ScreenSwitch {
+        let expected = BTreeSet::from([ScreenSwitch {
             module: ModuleId::Jira,
             screen: ScreenId::Issues,
-        });
+        }]);
         assert_eq!(load_disabled(&pool).await.unwrap(), expected);
     }
 
@@ -181,13 +159,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            load_disabled(&pool).await.unwrap(),
-            BTreeSet::from([ScreenSwitch {
-                module: ModuleId::Slack,
-                screen: ScreenId::Inbox,
-            }])
-        );
+        assert!(load_disabled(&pool).await.unwrap().is_empty());
         db::save_setting(&pool, DISABLED_KEY, "{nope")
             .await
             .unwrap();

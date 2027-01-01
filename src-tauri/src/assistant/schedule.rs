@@ -15,6 +15,7 @@ use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 use super::backup;
 use super::engine;
 use super::items::{self, Item};
+use super::notices;
 use super::store::{self, BriefRow, ReminderRow};
 use super::triage::{self, RankedItem};
 use crate::commands::AppState;
@@ -28,6 +29,7 @@ pub const BRIEF_CHANGED_EVENT: &str = "assistant-brief-changed";
 
 const OTHER_MODEL: &str = "Another model is loaded:";
 const TICK_INTERVAL: StdDuration = StdDuration::from_secs(30);
+const NOTICES_INTERVAL: StdDuration = StdDuration::from_secs(60);
 const BACKUP_DELAY: StdDuration = StdDuration::from_secs(60);
 const BACKUP_INTERVAL: StdDuration = StdDuration::from_secs(3600);
 const BRIEF_LIMIT: StdDuration = StdDuration::from_secs(120);
@@ -421,6 +423,14 @@ pub(crate) async fn tick_with(
 pub enum ScheduledPush {
     Brief,
     Reminder,
+    Notice {
+        #[allow(dead_code)] // Kept for local/future consumers; Web Push stays content-free.
+        title: String,
+        #[allow(dead_code)]
+        body: Option<String>,
+        #[allow(dead_code)]
+        url: Option<String>,
+    },
 }
 
 pub async fn tick(app: &AppHandle, on_push: &(dyn Fn(ScheduledPush) + Send + Sync)) {
@@ -448,6 +458,27 @@ fn ticker() -> tokio::time::Interval {
     let mut interval = tokio::time::interval(TICK_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     interval
+}
+
+fn notices_ticker() -> tokio::time::Interval {
+    let mut interval = tokio::time::interval(NOTICES_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    interval
+}
+
+fn show_notices(
+    app: &AppHandle,
+    on_push: &(dyn Fn(ScheduledPush) + Send + Sync),
+    items: Vec<notices::Notice>,
+) {
+    for n in items {
+        show_notification(app, &n.title, n.body.as_deref());
+        on_push(ScheduledPush::Notice {
+            title: n.title,
+            body: n.body,
+            url: n.url,
+        });
+    }
 }
 
 /// Three timers, so a brief that takes minutes never delays a reminder,
@@ -479,6 +510,29 @@ pub fn start(app: AppHandle, on_push: impl Fn(ScheduledPush) + Send + Sync + 'st
             if state.module_active(ModuleId::Llm) {
                 let _ = backup::run(&state.pool, OffsetDateTime::now_utc()).await;
             }
+        }
+    });
+    // Two loops: a slow model check must not hold back a meeting notice.
+    let notices_app = app.clone();
+    let on_notice = Arc::clone(&on_push);
+    tauri::async_runtime::spawn(async move {
+        let mut interval = notices_ticker();
+        loop {
+            interval.tick().await;
+            let state = notices_app.state::<AppState>();
+            let items = notices::check_rules(&state, OffsetDateTime::now_utc()).await;
+            show_notices(&notices_app, on_notice.as_ref(), items);
+        }
+    });
+    let model_app = app.clone();
+    let on_model_notice = Arc::clone(&on_push);
+    tauri::async_runtime::spawn(async move {
+        let mut interval = notices_ticker();
+        loop {
+            interval.tick().await;
+            let state = model_app.state::<AppState>();
+            let items = notices::check_with_model(&state, OffsetDateTime::now_utc()).await;
+            show_notices(&model_app, on_model_notice.as_ref(), items);
         }
     });
     tauri::async_runtime::spawn(async move {
@@ -616,6 +670,7 @@ mod tests {
                 brief_times,
                 idle_minutes: 5,
                 calendar_write: false,
+                check_minutes: 0,
             },
         )
         .await

@@ -1,7 +1,7 @@
 import type { RankedItem } from "@/lib/commands";
 import type { AttentionItem } from "./dashboard";
 
-type ParsedKey = Pick<AttentionItem, "source" | "target" | "entityId">;
+type ParsedKey = Pick<AttentionItem, "source" | "target" | "entityId" | "accountId">;
 
 const UNTRACKED_SOURCES = new Set<AttentionItem["source"]>(["inbox"]);
 
@@ -45,13 +45,14 @@ function parseKey(key: string, sortAt: string): ParsedKey | null {
       if (!parts || !parts[1]) return null;
       const [module, id] = parts;
       if (module === "google-chat") return { source: "chat", target: "chat", entityId: id };
-      if (module === "slack") return { source: "slack", target: "inbox", entityId: id };
+      if (module === "slack") return { source: "slack", target: "chat", entityId: id };
+      if (module === "teams") return { source: "teams", target: "chat", entityId: id };
       return null;
     }
     case "mail": {
       const parts = splitOnce(rest, ":");
       if (!parts || !parts[0] || !parts[1]) return null;
-      return { source: "mail", target: "inbox", entityId: parts[1] };
+      return { source: "mail", target: "mail", accountId: parts[0], entityId: parts[1] };
     }
     default:
       return null;
@@ -95,6 +96,7 @@ export function fromAssistant(
       source: parsed.source,
       target: parsed.target,
       entityId: parsed.entityId,
+      ...(parsed.accountId ? { accountId: parsed.accountId } : {}),
       context: row.context,
       title: row.title,
       detail: row.detail,

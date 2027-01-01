@@ -42,12 +42,12 @@ describe("workspace openers", () => {
   });
 
   it("cannot open a switched-off screen", () => {
-    mods.screensOff = [{ module: "linear", screen: "inbox" }];
+    mods.screensOff = [{ module: "linear", screen: "list" }];
     const { result } = renderHook(() => useWorkspace(), { wrapper });
+    act(() => result.current.setActiveView("calendar"));
     act(() => result.current.setActiveView("list"));
-    act(() => result.current.setActiveView("inbox"));
-    expect(result.current.active.view).toBe("list");
-    act(() => result.current.addTab("inbox"));
+    expect(result.current.active.view).toBe("calendar");
+    act(() => result.current.addTab("list"));
     expect(result.current.active.view).toBe("dashboard");
   });
 
@@ -62,12 +62,12 @@ describe("workspace openers", () => {
 
   it("closes open tabs of a screen that is switched off", () => {
     const { result, rerender } = renderHook(() => useWorkspace(), { wrapper });
-    act(() => result.current.addTab("inbox"));
-    expect(result.current.tabs.some((t) => t.view === "inbox")).toBe(true);
-    mods.screensOff = [{ module: "linear", screen: "inbox" }];
+    act(() => result.current.addTab("list"));
+    expect(result.current.tabs.some((t) => t.view === "list")).toBe(true);
+    mods.screensOff = [{ module: "linear", screen: "list" }];
     mods.data = {};
     rerender();
-    expect(result.current.tabs.some((t) => t.view === "inbox")).toBe(false);
+    expect(result.current.tabs.some((t) => t.view === "list")).toBe(false);
   });
 
   it("opens Settings after a module-disable reload even if another tab was active", () => {

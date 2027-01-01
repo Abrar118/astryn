@@ -142,10 +142,10 @@ describe("CommandPalette navigation + shortcuts", () => {
     expect(ws.setActiveView).toHaveBeenCalledWith("calendar");
   });
 
-  it("the 'Go to Inbox' command switches the view and closes", async () => {
+  it("the 'Go to Tickets' command switches the view and closes", async () => {
     await openPalette();
-    fireEvent.click(screen.getByText("Go to Inbox"));
-    expect(ws.setActiveView).toHaveBeenCalledWith("inbox");
+    fireEvent.click(screen.getByText("Go to Tickets"));
+    expect(ws.setActiveView).toHaveBeenCalledWith("list");
     expect(screen.queryByPlaceholderText(/type a command/i)).toBeNull(); // closed
   });
 
@@ -171,11 +171,10 @@ describe("CommandPalette navigation + shortcuts", () => {
 });
 
 describe("CommandPalette module gating", () => {
-  it("lists only core and inbox entries when only slack is active", async () => {
+  it("lists only core entries when only slack is active", async () => {
     modulesActive.current = (id) => id === "slack";
     await openPalette();
     expect(screen.getByText("Go to Today")).toBeTruthy();
-    expect(screen.getByText("Go to Inbox")).toBeTruthy();
     expect(screen.getByText("Go to Settings")).toBeTruthy();
     expect(screen.queryByText("Go to Calendar")).toBeNull();
     expect(screen.queryByText("Go to Pull Requests")).toBeNull();
@@ -200,23 +199,20 @@ describe("CommandPalette module gating", () => {
   });
 
   it("omits switched-off screens from Go to", async () => {
+    modulesActive.current = (id) => id === "linear";
     screensOff.current = [
-      { module: "linear", screen: "inbox" },
-      { module: "slack", screen: "inbox" },
-      { module: "teams", screen: "inbox" },
-      { module: "google-chat", screen: "inbox" },
-      { module: "gmail", screen: "inbox" },
+      { module: "linear", screen: "list" },
     ];
     await openPalette();
-    expect(screen.queryByText("Go to Inbox")).toBeNull();
     expect(screen.queryByText("Go to This Week")).toBeNull();
-    expect(screen.getByText("Go to Tickets")).toBeTruthy();
+    expect(screen.queryByText("Go to Tickets")).toBeNull();
     expect(screen.getByText("Go to Calendar")).toBeTruthy();
   });
 
-  it("offers Inbox, Docs and Reports when their modules are active", async () => {
+  it("offers Docs and Reports, and no Inbox, when their modules are active", async () => {
     await openPalette();
-    for (const l of ["Go to Inbox", "Go to Docs", "Go to Reports"]) expect(screen.getByText(l)).toBeTruthy();
+    for (const l of ["Go to Docs", "Go to Reports"]) expect(screen.getByText(l)).toBeTruthy();
+    expect(screen.queryByText("Go to Inbox")).toBeNull();
   });
 
   it("hides Open assistant and ignores Ctrl/Cmd+J when the module or assistant is off", async () => {

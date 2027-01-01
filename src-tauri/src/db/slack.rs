@@ -280,6 +280,22 @@ pub async fn list_conversation_messages(
     .await
 }
 
+/// Every cached message of one conversation (read or unread), oldest first.
+pub async fn list_all_conversation_messages(
+    pool: &SqlitePool,
+    conversation_id: &str,
+    include_tracker: bool,
+) -> Result<Vec<MessageRow>, sqlx::Error> {
+    message_rows(
+        pool,
+        "m.conversation_id = ?1",
+        "m.ts ASC",
+        Some(conversation_id),
+        include_tracker,
+    )
+    .await
+}
+
 async fn message_rows(
     pool: &SqlitePool,
     where_clause: &str,

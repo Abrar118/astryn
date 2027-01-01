@@ -392,6 +392,59 @@ pub async fn load_thread(
         .collect())
 }
 
+/// Escape LIKE metacharacters using `\` as the escape character.
+pub(crate) fn escape_like(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Search cached mail (read, unread, and sent) across subject, sender, and text.
+/// Every word in `words` must match (case-insensitive SQLite LIKE with escaping).
+/// Returns newest messages first, capped at `limit`.
+pub async fn search_mails(
+    pool: &SqlitePool,
+    words: &[String],
+    account_id: Option<&str>,
+    limit: i64,
+) -> Result<Vec<AccountMail>, sqlx::Error> {
+    let mut clauses = Vec::new();
+    let mut binds: Vec<String> = Vec::new();
+    if let Some(aid) = account_id {
+        binds.push(aid.to_string());
+        clauses.push(format!("m.account_id = ?{}", binds.len()));
+    }
+    for word in words {
+        let pattern = format!("%{}%", escape_like(word));
+        binds.push(pattern);
+        let idx = binds.len();
+        clauses.push(format!(
+            "(COALESCE(m.subject, '') || ' ' || COALESCE(m.from_name, '') || ' ' || COALESCE(m.from_addr, '') || ' ' || COALESCE(NULLIF(m.body_text, ''), m.snippet, '')) LIKE ?{idx} ESCAPE '\\'"
+        ));
+    }
+    let where_clause = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+    let limit_idx = binds.len() + 1;
+    let tail =
+        format!("{where_clause} ORDER BY m.date_ms DESC, m.account_id, m.id LIMIT ?{limit_idx}");
+    let sql = select_sql("m.body_text", &tail);
+    let mut q = sqlx::query_as::<_, MailRow>(&sql);
+    for b in binds {
+        q = q.bind(b);
+    }
+    q = q.bind(limit.clamp(1, 20));
+    let rows = q.fetch_all(pool).await?;
+    Ok(rows.into_iter().map(into_account_mail).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -640,5 +693,72 @@ mod tests {
                 ids: vec!["a".into()],
             })
         );
+    }
+
+    #[tokio::test]
+    async fn search_mails_escapes_like_matches_all_words_newest_first_and_limits() {
+        let (_d, pool) = pool().await;
+        upsert_account(&pool, "a1", Some("one@corp.example"), &[], "t")
+            .await
+            .unwrap();
+        upsert_account(&pool, "a2", Some("two@corp.example"), &[], "t")
+            .await
+            .unwrap();
+
+        let mut m1 = mail("m1", "t1", 10);
+        m1.unread = false;
+        m1.subject = "100% discount_plan".into();
+        m1.body_text = Some("path C:\\temp alpha beta".into());
+
+        let mut m2 = mail("m2", "t2", 20);
+        m2.unread = false;
+        m2.subject = "1000 discountXplan".into();
+        m2.body_text = Some("alpha only".into());
+
+        let mut m3 = mail("m3", "t3", 30);
+        m3.subject = "alpha beta invoice".into();
+        m3.from_name = Some("Zed".into());
+
+        replace_all(&pool, "a1", &[m1, m2], Some("1"), "s1")
+            .await
+            .unwrap();
+        replace_all(&pool, "a2", &[m3], Some("1"), "s2")
+            .await
+            .unwrap();
+
+        // `%` and `_` are escaped, not wildcards.
+        let pct = search_mails(&pool, &["100%".into()], None, 10)
+            .await
+            .unwrap();
+        assert_eq!(pct.len(), 1);
+        assert_eq!(pct[0].mail.id, "m1");
+
+        let under = search_mails(&pool, &["discount_plan".into()], None, 10)
+            .await
+            .unwrap();
+        assert_eq!(under.len(), 1);
+        assert_eq!(under[0].mail.id, "m1");
+
+        let slash = search_mails(&pool, &["C:\\temp".into()], None, 10)
+            .await
+            .unwrap();
+        assert_eq!(slash.len(), 1);
+        assert_eq!(slash[0].mail.id, "m1");
+
+        // Every word must match, newest first.
+        let both = search_mails(&pool, &["alpha".into(), "beta".into()], None, 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            both.iter().map(|r| r.mail.id.as_str()).collect::<Vec<_>>(),
+            ["m3", "m1"]
+        );
+
+        // Account filter and limit.
+        let filtered = search_mails(&pool, &["alpha".into()], Some("a1"), 1)
+            .await
+            .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].mail.id, "m2");
     }
 }

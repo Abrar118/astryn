@@ -95,6 +95,7 @@ export function AssistantPanel() {
 
   const [draftTimes, setDraftTimes] = useState<string[] | null>(null);
   const [draftIdle, setDraftIdle] = useState<string | null>(null);
+  const [draftCheckMinutes, setDraftCheckMinutes] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -112,6 +113,7 @@ export function AssistantPanel() {
 
   const briefTimes = draftTimes ?? settings.briefTimes;
   const idleText = draftIdle ?? String(settings.idleMinutes);
+  const checkMinutes = draftCheckMinutes ?? settings.checkMinutes;
   const readout = assistantReadout(status);
 
   const toggleEnabled = async (on: boolean) => {
@@ -123,6 +125,7 @@ export function AssistantPanel() {
         briefTimes: settings.briefTimes,
         idleMinutes: settings.idleMinutes,
         calendarWrite: settings.calendarWrite,
+        checkMinutes: settings.checkMinutes,
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
       void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.status });
@@ -146,6 +149,7 @@ export function AssistantPanel() {
         briefTimes: settings.briefTimes,
         idleMinutes: settings.idleMinutes,
         calendarWrite: on,
+        checkMinutes: settings.checkMinutes,
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
       void qc.invalidateQueries({ queryKey: ["google-status"] });
@@ -215,10 +219,12 @@ export function AssistantPanel() {
         briefTimes: trimmed,
         idleMinutes,
         calendarWrite: settings.calendarWrite,
+        checkMinutes,
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
       setDraftTimes(null);
       setDraftIdle(null);
+      setDraftCheckMinutes(null);
       gooeyToast.success("Assistant settings saved");
     } catch (err) {
       gooeyToast.error("Couldn't save assistant settings", { description: errorText(err) });
@@ -379,6 +385,28 @@ export function AssistantPanel() {
               ))}
             </div>
           )}
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="assistant-check-minutes">Check new mail and messages</Label>
+          <select
+            id="assistant-check-minutes"
+            value={checkMinutes}
+            disabled={busy}
+            className="h-8 w-48 rounded-md border border-input bg-transparent px-2.5 text-[13px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+            onChange={(e) => {
+              setDraftCheckMinutes(Number(e.currentTarget.value));
+              setFormError(null);
+            }}
+          >
+            <option value={0}>Off</option>
+            <option value={15}>Every 15 minutes</option>
+            <option value={30}>Every 30 minutes</option>
+            <option value={60}>Every hour</option>
+          </select>
+          <p className="text-[12px] text-muted-foreground">
+            Loads the model for a moment when something new came in.
+          </p>
         </div>
 
         <div className="flex flex-col gap-1.5">

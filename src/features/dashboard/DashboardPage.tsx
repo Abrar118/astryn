@@ -4,7 +4,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { ChevronRight, X } from "lucide-react";
 import { dueLabel } from "@/features/issues/IssueRow";
-import { relativeTime } from "@/features/inbox/notifications";
+import {
+  openGmailThread,
+  openGoogleChatMessage,
+  openSlackMessage,
+  openTeamsMessage,
+  relativeTime,
+} from "./openMessage";
 import {
   useDocsSources,
   useDocsStatus,
@@ -29,9 +35,8 @@ import { PIPELINE, prHealth } from "@/features/prs/prBadges";
 import { requestPr } from "@/features/prs/requestedPr";
 import { useWorkspace, type ViewKind } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
-import { screenOnFor, trackerModulesActive, viewActive, useModules } from "@/lib/modules";
+import { trackerModulesActive, viewActive, useModules } from "@/lib/modules";
 import { cn } from "@/lib/utils";
-import { setInboxSource } from "@/features/inbox/inboxSource";
 import { IndicatorLamp, type Lamp } from "@/components/IndicatorLamp";
 import { addDays, dhakaToday } from "@/lib/dates";
 import { formatDhakaTime, fromAssistant } from "./assistantItems";
@@ -255,6 +260,7 @@ const SOURCE_LABEL: Record<AttentionItem["source"], string> = {
   gitlab: "gitlab",
   bitbucket: "bitbucket",
   slack: "slack",
+  teams: "teams",
   inbox: "inbox",
   chat: "chat",
   meeting: "meeting",
@@ -858,7 +864,7 @@ export function DashboardPage() {
   };
   const docsOn = isActive("docs");
   const shown = (view: ViewKind) => viewActive(view, isActive, disabledScreens);
-  const inboxOn = linearOn && screenOnFor("inbox", "linear", disabledScreens);
+  const inboxOn = linearOn;
   // Links to switchable screens open the first one still shown; Calendar stays on with Linear.
   const weekView = shown("list") ? "list" : "calendar";
   const issuesView = shown("list") ? "list" : "calendar";
@@ -948,27 +954,30 @@ export function DashboardPage() {
       setParams({ issue: item.entityId });
       return;
     }
-    if (item.target === "chat") {
-      setInboxSource("google-chat");
-      setActiveView("inbox");
+    if (item.source === "chat" && item.entityId) {
+      void openGoogleChatMessage(item.entityId);
       return;
     }
-    if (item.source === "mail") {
-      setInboxSource("gmail");
-      setActiveView("inbox");
+    if (item.source === "slack" && item.entityId) {
+      void openSlackMessage(item.entityId, item.messageTs);
+      return;
+    }
+    if (item.source === "teams" && item.entityId) {
+      void openTeamsMessage(item.entityId, item.messageTs);
+      return;
+    }
+    if (item.source === "mail" && item.accountId && item.entityId) {
+      void openGmailThread(item.accountId, item.entityId);
       return;
     }
     if ((item.source === "github" || item.source === "gitlab") && item.entityId) {
       requestPr(item.source, item.entityId);
     }
-    if (item.source === "slack") setInboxSource("slack");
-    setActiveView(item.target);
+    if (item.target === "prs" || item.target === "gitlab-mrs" || item.target === "bitbucket-prs" || item.target === "calendar") {
+      setActiveView(item.target);
+    }
   };
-  const openSlack = () => {
-    setInboxSource("slack");
-    setActiveView("inbox");
-  };
-  const openProviderSettings = (section: "linear" | "github" | "slack") => {
+  const openProviderSettings = (section: "linear" | "github" | "slack" | "google") => {
     requestSettingsSection(section);
     setActiveView("settings");
   };
@@ -1084,10 +1093,7 @@ export function DashboardPage() {
             detail: chatQuery.data?.lastSyncedAt ? `Last sync ${relativeTime(chatQuery.data.lastSyncedAt)}` : "",
             tone: "success" as const,
           }),
-      onOpen: () => {
-        setInboxSource("google-chat");
-        setActiveView("inbox");
-      },
+      onOpen: () => openProviderSettings("google"),
     });
   }
   if (active.slack) {
@@ -1107,7 +1113,7 @@ export function DashboardPage() {
         },
         "Connect Slack in Settings",
       ),
-      onOpen: () => (slackConfigured ? openSlack() : openProviderSettings("slack")),
+      onOpen: () => openProviderSettings("slack"),
     });
   }
   if (docsOn) {
@@ -1153,10 +1159,12 @@ export function DashboardPage() {
       label: "Inbox",
       value: notificationsQuery.data ? metrics.inbox : null,
       setup: connectionStatusQuery.data?.state === "not_configured",
-      actionLabel: "Open inbox",
+      actionLabel: connectionStatusQuery.data?.state === "not_configured"
+        ? "Set up Linear"
+        : "Ask the assistant what needs an answer",
       onOpen: () => (connectionStatusQuery.data?.state === "not_configured"
         ? openProviderSettings("linear")
-        : setActiveView("inbox")),
+        : ask("What do I need to answer?")),
     });
   }
   if (active.slack) {
@@ -1165,8 +1173,10 @@ export function DashboardPage() {
       label: "Mentions",
       value: slackQuery.data ? metrics.mentions : null,
       setup: slackStatusQuery.data?.state === "not_configured",
-      actionLabel: "Open Slack",
-      onOpen: () => (slackConfigured ? openSlack() : openProviderSettings("slack")),
+      actionLabel: slackStatusQuery.data?.state === "not_configured"
+        ? "Set up Slack"
+        : "Ask the assistant what needs an answer",
+      onOpen: () => (slackConfigured ? ask("What do I need to answer?") : openProviderSettings("slack")),
     });
   }
 

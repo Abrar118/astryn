@@ -145,7 +145,7 @@ export function TeamsSection() {
 
   return (
     <>
-      <SectionHeader title="Microsoft Teams" description="Read-only catch-up on your unread Teams chats." />
+      <SectionHeader title="Microsoft Teams" description="Read by the assistant and notifications." />
       <SettingsPanel label="Teams connection">
         <ConnectionReadout
           state={status?.state}

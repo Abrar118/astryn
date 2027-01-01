@@ -167,10 +167,9 @@ export function useUsers() {
   return useQuery({ queryKey: ["users", "linear"], queryFn: listUsers, staleTime: 5 * 60_000, enabled: on });
 }
 
-/** Inbox notifications (live fetch, refreshed alongside the sync loop). Off with Linear or Linear's Inbox switch. */
+/** Linear notifications (live fetch, refreshed alongside the sync loop). */
 export function useNotifications({ enabled = true }: { enabled?: boolean } = {}) {
-  const { isScreenOn } = useModules();
-  const on = isScreenOn("inbox", "linear");
+  const on = useOwnerActive("linear");
   return useQuery({
     queryKey: ["notifications"],
     queryFn: listNotifications,
@@ -770,22 +769,23 @@ export function useSlackCatchup() {
 export function useSlackSync(enabled: boolean) {
   const qc = useQueryClient();
   const on = useOwnerActive("slack");
-  return useQuery({
+  const sync = useQuery({
     queryKey: ["slack-sync"],
     enabled: enabled && on,
-    refetchInterval: 5 * 60_000,
-    refetchOnWindowFocus: false,
+    ...liveSync(5 * 60_000),
     queryFn: async () => {
-      try {
-        const summary = await syncSlackCatchup();
-        await qc.invalidateQueries({ queryKey: ["slack-catchup"] });
-        return summary;
-      } catch (err) {
-        if (!isModuleOff(err)) gooeyToast.error("Couldn't refresh Slack", { description: errorText(err) });
-        throw err;
-      }
+      const summary = await syncSlackCatchup();
+      syncOk("slack");
+      await qc.invalidateQueries({ queryKey: ["slack-catchup"] });
+      return summary;
     },
   });
+  useEffect(() => {
+    if (sync.error && !isModuleOff(sync.error)) {
+      syncFailed("slack", "Couldn't refresh Slack", errorText(sync.error));
+    }
+  }, [sync.error]);
+  return sync;
 }
 
 export function clearSlackQueries(qc: QueryClient) {
@@ -813,22 +813,23 @@ export function useTeamsCatchup() {
 export function useTeamsSync(enabled: boolean) {
   const qc = useQueryClient();
   const on = useOwnerActive("teams");
-  return useQuery({
+  const sync = useQuery({
     queryKey: ["teams-sync"],
     enabled: enabled && on,
-    refetchInterval: 5 * 60_000,
-    refetchOnWindowFocus: false,
+    ...liveSync(5 * 60_000),
     queryFn: async () => {
-      try {
-        const summary = await syncTeamsCatchup();
-        await qc.invalidateQueries({ queryKey: ["teams-catchup"] });
-        return summary;
-      } catch (err) {
-        if (!isModuleOff(err)) gooeyToast.error("Couldn't refresh Teams", { description: errorText(err) });
-        throw err;
-      }
+      const summary = await syncTeamsCatchup();
+      syncOk("teams");
+      await qc.invalidateQueries({ queryKey: ["teams-catchup"] });
+      return summary;
     },
   });
+  useEffect(() => {
+    if (sync.error && !isModuleOff(sync.error)) {
+      syncFailed("teams", "Couldn't refresh Teams", errorText(sync.error));
+    }
+  }, [sync.error]);
+  return sync;
 }
 
 export function clearTeamsQueries(qc: QueryClient) {

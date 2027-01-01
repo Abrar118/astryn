@@ -21,26 +21,21 @@ describe("view registry", () => {
     expect(visibleViews(active)).toEqual(["dashboard", "prs", "settings"]);
   });
   it("shows tracker views while any tracker module is on", () => {
-    expect(visibleViews((id) => id === "linear")).toEqual(expect.arrayContaining(["calendar", "list", "inbox"]));
+    expect(visibleViews((id) => id === "linear")).toEqual(expect.arrayContaining(["calendar", "list"]));
     expect(viewActive("calendar", () => false)).toBe(false);
   });
-  it("shows the Inbox while any notification or chat module is on", () => {
-    for (const id of ["linear", "slack", "teams"] as const) expect(viewActive("inbox", (m) => m === id)).toBe(true);
-    expect(viewActive("inbox", (id) => id === "github")).toBe(false);
-    expect(visibleViews((id) => id === "teams")).toEqual(["dashboard", "inbox", "settings"]);
+  it("has no screen for chat and mail modules", () => {
+    for (const id of ["slack", "teams", "google-chat", "gmail"] as const) expect(visibleViews((m) => m === id)).toEqual(["dashboard", "settings"]);
   });
   it("shows tracker screens for any tracker, including local tasks", () => {
     const local = (id: ModuleId) => id === "local-tasks";
     expect(visibleViews(local)).toEqual(["dashboard", "calendar", "list", "settings"]);
-    expect(viewActive("inbox", local)).toBe(false);
   });
   it("lists a capability-owned screen under every module that provides one of its capabilities", () => {
     expect(screenListedUnder("list", "linear")).toBe(true);
     expect(screenListedUnder("list", "local-tasks")).toBe(true);
     expect(screenListedUnder("list", "google-tasks")).toBe(true);
     expect(screenListedUnder("list", "github")).toBe(false);
-    for (const id of ["linear", "slack", "teams"] as const) expect(screenListedUnder("inbox", id)).toBe(true);
-    expect(screenListedUnder("inbox", "local-tasks")).toBe(false);
   });
   it("derives the missing-capability hint from the providers", () => {
     expect(CAPABILITY_PROVIDERS.tracker).toBe("a task tracker — turn on Linear, Local tasks, Jira or Google Tasks");
@@ -58,10 +53,7 @@ describe("view registry", () => {
     const linear = (id: ModuleId) => id === "linear";
     const both = (id: ModuleId) => id === "linear" || id === "jira";
     const linearOff = SWITCHABLE_SCREENS.map((screen) => ({ module: "linear" as const, screen }));
-    expect(visibleViews(linear, [{ module: "linear", screen: "inbox" }])).toEqual(["dashboard", "calendar", "list", "settings"]);
     expect(visibleViews(linear, linearOff)).toEqual(["dashboard", "calendar", "settings"]);
-    expect(viewActive("inbox", linear, [{ module: "linear", screen: "inbox" }])).toBe(false);
-    expect(viewActive("inbox", linear, [])).toBe(true);
     expect(viewActive("issue", linear, linearOff)).toBe(true);
 
     expect(screenOnFor("list", "linear", [{ module: "linear", screen: "list" }])).toBe(false);
@@ -128,15 +120,14 @@ describe("useModules", () => {
 
   it("applies the screen layer and exposes load failures for a retry", async () => {
     const mod = (id: string) => ({ id, kind: "provider", enabled: true, available: true, missing: [] });
-    const off = [{ module: "linear", screen: "inbox" }];
+    const off = [{ module: "linear", screen: "list" }];
     listModules.mockResolvedValue({ onboarded: true, modules: [mod("linear")], disabledScreens: off });
     const { result } = renderHook(() => useModules(), { wrapper: wrap() });
     await waitFor(() => expect(result.current.ready).toBe(true));
     expect(result.current.disabledScreens).toEqual(off);
-    expect(result.current.isScreenOn("inbox", "linear")).toBe(false);
-    expect(result.current.isScreenOn("list", "linear")).toBe(true);
-    expect(result.current.isViewActive("inbox")).toBe(false);
-    expect(result.current.isViewActive("list")).toBe(true);
+    expect(result.current.isScreenOn("list", "linear")).toBe(false);
+    expect(result.current.isViewActive("list")).toBe(false);
+    expect(result.current.isViewActive("calendar")).toBe(true);
 
     listModules.mockRejectedValue("Internal error.");
     const failed = renderHook(() => useModules(), { wrapper: wrap() });
