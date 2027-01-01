@@ -351,6 +351,7 @@ pub async fn save_state(pool: &SqlitePool, state: &ModuleState) -> Result<(), sq
 #[cfg(test)]
 pub const CORE_COMMANDS: &[&str] = &[
     "list_modules",
+    "take_crash_note",
     "set_enabled_modules",
     "set_disabled_screens",
     "remove_module_data",
