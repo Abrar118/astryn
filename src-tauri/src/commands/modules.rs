@@ -6,7 +6,7 @@ use std::sync::{Arc, RwLock};
 
 use serde::Serialize;
 use sqlx::SqlitePool;
-use tauri::State;
+use tauri::{Manager, State};
 
 use super::bitbucket::{BITBUCKET_EMAIL_ACCOUNT, BITBUCKET_TOKEN_ACCOUNT};
 use super::reports::{LLM_BASE_URL_KEY, LLM_MODEL_KEY, LLM_PROVIDER_KEY};
@@ -283,6 +283,9 @@ pub async fn remove_module_data_logic(
             db::docs::wipe_clickup_cache(pool).await.map_err(db_err)?;
             keychain(&store, |s| s.delete(super::clickup::CLICKUP_TOKEN_ACCOUNT)).await?;
         }
+        ModuleId::News => {
+            crate::news::store::wipe(pool).await.map_err(db_err)?;
+        }
         // Nothing persisted: in-memory state or read live only.
         ModuleId::Reports | ModuleId::LinkPreviews | ModuleId::GoogleClassroom => {}
     }
@@ -425,6 +428,7 @@ pub async fn remove_module_data(
         ModuleId::GoogleDrive => Some(state.google.drive_lock.lock().await),
         ModuleId::GoogleChat => Some(state.google.chat_lock.lock().await),
         ModuleId::Gmail => Some(state.google.gmail_lock.lock().await),
+        ModuleId::News => Some(state.news.lock.lock().await),
         _ => None,
     };
     // Local tasks exist nowhere else: keep a final snapshot in the backups folder.
@@ -444,6 +448,12 @@ pub async fn remove_module_data(
     if id == ModuleId::Llm && disabled {
         crate::assistant::engine::shut_down(&state).await;
         state.phone.stop().await;
+    }
+    if id == ModuleId::News && disabled {
+        *state.news.last.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Ok(dir) = app.path().app_data_dir() {
+            crate::news::image::wipe_dir(&dir).await;
+        }
     }
     remove_module_data_locked(&state.pool, state.secret_store.clone(), &state.modules, id).await?;
     Ok(())
@@ -1056,5 +1066,35 @@ mod tests {
             .unwrap();
         let tree = crate::local_tasks::db::load_tree(&pool).await.unwrap();
         assert!(tree.spaces.is_empty() && tree.statuses.is_empty());
+    }
+
+    #[tokio::test]
+    async fn remove_news_wipes_stories_and_articles() {
+        let (_d, pool) = pool().await;
+        let store = std::sync::Arc::new(FakeSecretStore::default());
+        let story_id =
+            sqlx::query("INSERT INTO news_stories (created_at) VALUES ('2027-01-01T00:00:00Z')")
+                .execute(&pool)
+                .await
+                .unwrap()
+                .last_insert_rowid();
+        sqlx::query(
+            "INSERT INTO news_articles (story_id, outlet, topic, title, url, published_ms)
+             VALUES (?1, 'bbc', 'world', 'Headline', 'https://example.com/1', 1798761600000)",
+        )
+        .bind(story_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        remove_module_data_logic(&pool, store, &state(&[]), ModuleId::News)
+            .await
+            .unwrap();
+        for table in ["news_articles", "news_stories"] {
+            let n: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(n, 0, "{table} not emptied");
+        }
     }
 }

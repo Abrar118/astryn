@@ -37,6 +37,7 @@ pub mod google_tasks;
 pub mod jira;
 pub mod local_tasks;
 pub mod modules;
+pub mod news;
 pub mod phone;
 pub mod reports;
 pub mod slack;
@@ -346,6 +347,7 @@ pub struct AppState {
     /// stops as soon as a newer generation claims this slot.
     pub llm_generation: AtomicU64,
     pub assistant: crate::assistant::engine::AssistantState,
+    pub news: crate::news::refresh::NewsState,
     pub phone: crate::phone::server::PhoneServer,
     pub bitbucket: crate::bitbucket::BitbucketState,
     pub gitlab: crate::gitlab::GitlabState,
@@ -1577,6 +1579,7 @@ pub(crate) async fn test_state(
         clickup_generation: AtomicU64::new(0),
         llm_generation: AtomicU64::new(0),
         assistant: crate::assistant::engine::AssistantState::default(),
+        news: crate::news::refresh::NewsState::default(),
         phone: crate::phone::server::PhoneServer::default(),
         bitbucket: BitbucketState::new(
             Arc::new(crate::bitbucket::fake::FakeBitbucketCreds(None)),

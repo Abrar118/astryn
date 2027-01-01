@@ -25,6 +25,7 @@ import {
   Link2,
   List,
   ListTodo,
+  Newspaper,
   NotebookPen,
   Settings as SettingsIcon,
   SquareCheck,
@@ -62,6 +63,7 @@ export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; mo
   "gitlab-mrs": { label: "GitLab MRs", icon: GitLabIcon, module: "gitlab" },
   docs: { label: "Docs", icon: BookText, module: "docs" },
   reports: { label: "Reports", icon: NotebookPen, module: "reports" },
+  news: { label: "News", icon: Newspaper, module: "news" },
   settings: { label: "Settings", icon: SettingsIcon, module: "core" },
 };
 
@@ -79,7 +81,7 @@ export function ownerActive(owner: ViewOwner, isActive: IsActive): boolean {
   return MODULE_IDS.some((id) => isActive(id) && MODULES[id].provides.some((c) => owner.anyOf.includes(c)));
 }
 
-export type NavPlaceId = "today" | "inbox" | "work" | "calendar" | "docs" | "settings";
+export type NavPlaceId = "today" | "inbox" | "work" | "calendar" | "news" | "docs" | "settings";
 
 /** One of the six sidebar places: a named group of navigable screens. */
 export type NavPlace = {
@@ -97,6 +99,7 @@ export const NAV_PLACES: readonly NavPlace[] = [
   { id: "inbox", label: "Inbox", icon: Inbox, views: ["inbox"], section: "main" },
   { id: "work", label: "Work", icon: SquareCheck, views: ["list", "google-tasks", "prs", "gitlab-mrs", "bitbucket-prs"], section: "main" },
   { id: "calendar", label: "Calendar", icon: Calendar, views: ["calendar"], section: "main" },
+  { id: "news", label: "News", icon: Newspaper, views: ["news"], section: "main" },
   { id: "docs", label: "Docs", icon: BookText, views: ["docs"], section: "main" },
   { id: "settings", label: "Settings", icon: SettingsIcon, views: ["settings"], section: "footer" },
 ];
@@ -200,6 +203,16 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   },
   docs: { kind: "feature", provides: [], requires: [], optional: ["docs-source"], name: "Docs", icon: BookText, description: "Docs from GitHub repositories, ClickUp Docs, Google Drive and local folders, and doc links on tasks.", removes: ["documentation sources (your local files are kept)", "cached docs", "doc links on tasks"] },
   reports: { kind: "feature", provides: [], requires: ["tracker"], optional: ["code-host", "llm"], name: "Reports", icon: NotebookPen, description: "Daily scrum and weekly review.", removes: [] },
+  news: {
+    kind: "feature",
+    provides: [],
+    requires: [],
+    optional: [],
+    name: "News",
+    icon: Newspaper,
+    description: "News from 26 sources, grouped into stories, with neutral summaries.",
+    removes: ["cached news articles and stories", "saved stories and summaries", "cached news images"],
+  },
   "link-previews": { kind: "feature", provides: [], requires: [], optional: [], name: "Link previews", icon: Link2, description: "Rich previews for pasted links.", removes: [] },
   "local-tasks": {
     kind: "provider",

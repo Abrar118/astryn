@@ -17,6 +17,7 @@ mod link_preview;
 mod local_docs;
 mod local_tasks;
 mod modules;
+mod news;
 mod phone;
 mod secrets;
 mod slack;
@@ -247,6 +248,7 @@ pub fn run() {
                 clickup_generation: std::sync::atomic::AtomicU64::new(0),
                 llm_generation: std::sync::atomic::AtomicU64::new(0),
                 assistant: assistant::engine::AssistantState::default(),
+                news: news::refresh::NewsState::default(),
                 phone: phone::server::PhoneServer::default(),
                 bitbucket,
                 gitlab,
@@ -282,6 +284,7 @@ pub fn run() {
                     state.phone.push_scheduled(&state.pool).await;
                 });
             });
+            news::refresh::start(app.handle().clone());
 
             // macOS: replace the default app menu with one that OMITS "Close
             // Window" so its Cmd+W accelerator doesn't fire before the webview.
@@ -543,7 +546,14 @@ pub fn run() {
             commands::gmail::list_gmail_inbox,
             commands::gmail::get_gmail_thread,
             commands::gmail::list_unanswered_mail,
-            commands::gmail::gmail_open_link
+            commands::gmail::gmail_open_link,
+            commands::news::list_news,
+            commands::news::get_news_story,
+            commands::news::set_news_saved,
+            commands::news::refresh_news,
+            commands::news::news_status,
+            commands::news::news_image,
+            commands::news::summarise_news_story
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");

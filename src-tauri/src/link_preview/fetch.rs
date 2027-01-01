@@ -27,6 +27,35 @@ pub fn validate_resolved_addrs(addrs: &[SocketAddr]) -> Option<SocketAddr> {
 /// caps bytes/timeouts, requires an HTML content-type, and returns metadata
 /// with any image as a bounded data URL. Never returns page markup.
 pub async fn fetch_link_preview(requested: &str) -> Result<LinkPreview, PreviewError> {
+    let (resolved_url, meta) = fetch_page_metadata(requested).await?;
+
+    let image_data_url = match &meta.image_url {
+        Some(img) => fetch_image_data_url(img).await.ok(),
+        None => None,
+    };
+
+    Ok(LinkPreview {
+        requested_url: requested.to_string(),
+        resolved_url: meta
+            .canonical_url
+            .clone()
+            .unwrap_or_else(|| resolved_url.to_string()),
+        title: meta.title,
+        description: meta.description,
+        site_name: meta.site_name,
+        image_data_url,
+    })
+}
+
+/// Fetch only a page's `og:image` URL through the same SSRF/redirect/size guards.
+pub(crate) async fn fetch_page_image_url(requested: &str) -> Result<Option<String>, PreviewError> {
+    let (_resolved, meta) = fetch_page_metadata(requested).await?;
+    Ok(meta.image_url)
+}
+
+async fn fetch_page_metadata(
+    requested: &str,
+) -> Result<(reqwest::Url, crate::link_preview::Metadata), PreviewError> {
     let mut current = validate_preview_url(requested)?;
 
     for _ in 0..MAX_REDIRECTS {
@@ -76,25 +105,8 @@ pub async fn fetch_link_preview(requested: &str) -> Result<LinkPreview, PreviewE
 
         let html = read_capped(resp, MAX_HTML_BYTES).await?;
         let html = String::from_utf8_lossy(&html).into_owned();
-        let resolved_url = current.clone();
-        let meta = extract_metadata(&html, &resolved_url);
-
-        let image_data_url = match &meta.image_url {
-            Some(img) => fetch_image_data_url(img).await.ok(),
-            None => None,
-        };
-
-        return Ok(LinkPreview {
-            requested_url: requested.to_string(),
-            resolved_url: meta
-                .canonical_url
-                .clone()
-                .unwrap_or_else(|| resolved_url.to_string()),
-            title: meta.title,
-            description: meta.description,
-            site_name: meta.site_name,
-            image_data_url,
-        });
+        let meta = extract_metadata(&html, &current);
+        return Ok((current, meta));
     }
 
     Err(PreviewError::Network) // redirect budget exhausted
@@ -144,8 +156,8 @@ async fn read_capped(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>,
 }
 
 /// Fetch a preview image through the same address/redirect/size guards and
-/// return it as a bounded `data:` URL, or error.
-async fn fetch_image_data_url(img: &str) -> Result<String, PreviewError> {
+/// return its raw bytes and normalized MIME type.
+pub(crate) async fn fetch_image_bytes(img: &str) -> Result<(Vec<u8>, String), PreviewError> {
     let mut current = validate_preview_url(img)?;
     for _ in 0..MAX_REDIRECTS {
         let addr = resolve_public_addr(&current).await?;
@@ -188,10 +200,17 @@ async fn fetch_image_data_url(img: &str) -> Result<String, PreviewError> {
             return Err(PreviewError::Unsupported);
         }
         let bytes = read_capped(resp, MAX_PREVIEW_IMAGE_BYTES).await?;
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        return Ok(format!("data:{mime};base64,{encoded}"));
+        return Ok((bytes, mime));
     }
     Err(PreviewError::Network)
+}
+
+/// Fetch a preview image through the same address/redirect/size guards and
+/// return it as a bounded `data:` URL, or error.
+async fn fetch_image_data_url(img: &str) -> Result<String, PreviewError> {
+    let (bytes, mime) = fetch_image_bytes(img).await?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(format!("data:{mime};base64,{encoded}"))
 }
 
 #[cfg(test)]

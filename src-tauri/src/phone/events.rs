@@ -29,6 +29,7 @@ pub enum PhoneEvent {
     ChatError { channel_id: i64, error: String },
     Approvals,
     Brief,
+    News,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +127,7 @@ fn to_sse_event(ev: PhoneEvent) -> Event {
             .data(json!({ "channelId": channel_id, "error": error }).to_string()),
         PhoneEvent::Approvals => Event::default().event("approvals").data("{}"),
         PhoneEvent::Brief => Event::default().event("brief").data("{}"),
+        PhoneEvent::News => Event::default().event("news").data("{}"),
     }
 }
 

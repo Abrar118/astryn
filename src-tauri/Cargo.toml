@@ -33,6 +33,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", 
 time = { version = "0.3", features = ["parsing", "formatting"] }
 base64 = "0.22"
 scraper = "0.21"
+quick-xml = "0.39"
 regex = "1"
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }

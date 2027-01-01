@@ -74,19 +74,27 @@ describe("phone shared ui", () => {
     expect(onChange).toHaveBeenCalledWith("history");
   });
 
-  it("TabBar marks current tab and renders approvals badge", () => {
+  it("TabBar marks current tab, renders approvals badge, and toggles News tab in order", () => {
     const onSelect = vi.fn();
-    render(
+    const { rerender } = render(
       <TabBar active="approvals" onSelect={onSelect} pendingApprovals={3} hasUnreadChat />,
     );
 
     const approvals = screen.getByRole("button", { name: /Approvals/ });
     expect(approvals).toHaveAttribute("aria-current", "page");
     expect(approvals).toHaveTextContent("3 waiting");
+    expect(screen.queryByRole("button", { name: /^News$/ })).toBeNull();
 
     const chat = screen.getByRole("button", { name: /Chat/ });
     expect(chat).toHaveTextContent("unread messages");
     fireEvent.click(chat);
     expect(onSelect).toHaveBeenCalledWith("chat");
+
+    rerender(
+      <TabBar active="news" onSelect={onSelect} showNews pendingApprovals={0} />,
+    );
+    const labels = screen.getAllByRole("button").map((b) => b.textContent);
+    expect(labels).toEqual(["Today", "News", "Chat", "Approvals", "More"]);
+    expect(screen.getByRole("button", { name: "News" })).toHaveAttribute("aria-current", "page");
   });
 });

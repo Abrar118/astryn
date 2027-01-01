@@ -12,6 +12,7 @@ import {
   useWide,
 } from "./device";
 import { More } from "./More";
+import { News, type NewsFilter } from "./News";
 import { Pair } from "./Pair";
 import { Today } from "./Today";
 import {
@@ -37,7 +38,7 @@ import { connectPhoneEvents } from "./events";
 import { useKeyboardInset } from "./keyboard";
 import { Icon, StatusMark, TabBar, type TabId } from "./ui";
 
-const VALID_TABS: readonly TabId[] = ["today", "chat", "approvals", "more"];
+const VALID_TABS: readonly TabId[] = ["today", "news", "chat", "approvals", "more"];
 const MAX_CACHED_CHANNELS = 10;
 const STREAM_HIDDEN_FLUSH_MS = 50;
 
@@ -113,6 +114,8 @@ export function App() {
   );
   const [screen, setScreen] = useState<ScreenState>({ kind: "loading" });
   const [tab, setTab] = useState<TabId>(() => parseInitialTab());
+  const [newsFilter, setNewsFilter] = useState<NewsFilter>("all");
+  const [newsVersion, setNewsVersion] = useState(0);
   const [openChannelId, setOpenChannelId] = useState<number | null>(null);
   const [checking, setChecking] = useState(false);
   const [connected, setConnected] = useState(true);
@@ -555,6 +558,13 @@ export function App() {
   }, [loadState]);
 
   const isReady = screen.kind === "ready";
+  const showNews = screen.kind === "ready" && screen.data.news === true;
+
+  useEffect(() => {
+    if (isReady && !showNews && tab === "news") {
+      setTab("today");
+    }
+  }, [isReady, showNews, tab]);
 
   useEffect(() => {
     if (!isReady) {
@@ -614,6 +624,9 @@ export function App() {
       },
       onBrief: () => {
         void refreshBriefAndAttention();
+      },
+      onNews: () => {
+        setNewsVersion((prev) => prev + 1);
       },
       onResync: () => {
         reloadAll();
@@ -1050,6 +1063,7 @@ export function App() {
     ? approvals.filter((a) => a.status === "pending").length
     : screen.data.pendingApprovals;
   const hasUnreadChat = channels.some((c) => c.unread);
+  const effectiveTab: TabId = tab === "news" && !showNews ? "today" : tab;
 
   if (wide) {
     const showingMore = tab === "more";
@@ -1234,7 +1248,7 @@ export function App() {
   return (
     <div className="app-shell">
       <div className="layer">
-        {tab === "today" ? (
+        {effectiveTab === "today" ? (
           <Today
             brief={brief}
             attention={attention}
@@ -1244,14 +1258,22 @@ export function App() {
             onAttentionChanged={handleAttentionChanged}
             onSignedOut={handleSignedOut}
           />
-        ) : tab === "chat" ? (
+        ) : effectiveTab === "news" ? (
+          <News
+            filter={newsFilter}
+            onFilterChange={setNewsFilter}
+            newsVersion={newsVersion}
+            onSignedOut={handleSignedOut}
+            onToast={showToast}
+          />
+        ) : effectiveTab === "chat" ? (
           <Channels
             channels={channels}
             onOpenChannel={handleOpenChannel}
             onChannelCreated={handleChannelCreated}
             onSignedOut={handleSignedOut}
           />
-        ) : tab === "approvals" ? (
+        ) : effectiveTab === "approvals" ? (
           <Approvals
             approvals={approvals}
             loading={approvalsLoading}
@@ -1271,10 +1293,11 @@ export function App() {
           />
         )}
         <TabBar
-          active={tab}
+          active={effectiveTab}
           onSelect={handleTabSelect}
           pendingApprovals={pendingApprovals}
           hasUnreadChat={hasUnreadChat}
+          showNews={showNews}
         />
       </div>
       {updateBar}

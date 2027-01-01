@@ -126,7 +126,7 @@ describe("Sidebar", () => {
   it("renders the active places plus Refresh and Settings", () => {
     render(<Sidebar isSyncing={false} refresh={() => {}} />);
     const labels = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
-    expect(labels).toEqual(["Collapse sidebar", "Today", "Inbox", "Work", "Calendar", "Docs", "Refresh", "Settings"]);
+    expect(labels).toEqual(["Collapse sidebar", "Today", "Inbox", "Work", "Calendar", "News", "Docs", "Refresh", "Settings"]);
   });
 
   it("shows Assistant above Refresh with pending approval count only when llm and assistant are on", () => {
@@ -140,6 +140,7 @@ describe("Sidebar", () => {
       "Inbox",
       "Work",
       "Calendar",
+      "News",
       "Docs",
       "Assistant, 2 waiting",
       "Refresh",

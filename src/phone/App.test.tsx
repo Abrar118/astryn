@@ -273,6 +273,29 @@ describe("phone App", () => {
     );
   });
 
+  it("hides News tab and falls back to Today when news is off, and opens ?tab=news when on", async () => {
+    window.history.replaceState(null, "", "/?tab=news");
+    fetchMock.mockImplementation(mockRoutes());
+
+    render(<App />);
+    expect(await screen.findByText("Waiting for your OK")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "News" })).toBeNull();
+    cleanup();
+
+    FakeEventSource.instances = [];
+    window.history.replaceState(null, "", "/?tab=news");
+    fetchMock.mockImplementation(
+      mockRoutes({
+        "/api/state": () => jsonResponse(200, { ...READY_STATE, news: true }),
+        "/api/news": () => jsonResponse(200, { stories: [], more: false }),
+      }),
+    );
+
+    render(<App />);
+    expect(await screen.findByText("No stories yet. Pull down to fetch the news.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "News" })).toHaveAttribute("aria-current", "page");
+  });
+
   it("keeps drafts per channel in memory and leaves browser storage empty", async () => {
     fetchMock.mockImplementation(mockRoutes());
     render(<App />);

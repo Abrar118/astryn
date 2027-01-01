@@ -96,6 +96,7 @@ dependencies = [
  "keyring",
  "p256",
  "pbkdf2",
+ "quick-xml",
  "rayon",
  "regex",
  "reqwest 0.12.28",

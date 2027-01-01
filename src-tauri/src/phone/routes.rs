@@ -31,12 +31,16 @@ use crate::commands::assistant::{
     complete_assistant_reminder_logic, label_attention_logic, list_assistant_approvals_logic,
     ApprovalView, AssistantStatus,
 };
+use crate::commands::news::{list_news_logic, NewsPage};
 use crate::commands::phone::PHONE_CHANGED_EVENT;
 use crate::commands::{AppState, CmdError};
 use crate::google::calendar;
+use crate::modules::ModuleId;
+use crate::news;
 
 const WRONG_CODE_DELAY: Duration = Duration::from_millis(500);
 const OTHER_MODEL_MSG: &str = "Another model is loaded on your PC.";
+const NEWS_OFF_MSG: &str = "News is turned off on your PC.";
 
 /// Single source of truth for every route served by the phone server.
 pub const ROUTES: &[(&str, &str)] = &[
@@ -62,6 +66,11 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/approvals/{id}"),
     ("GET", "/api/reminders"),
     ("POST", "/api/reminders/{id}/done"),
+    ("GET", "/api/news"),
+    ("GET", "/api/news/image/{id}"),
+    ("POST", "/api/news/{id}/save"),
+    ("POST", "/api/news/{id}/summary"),
+    ("POST", "/api/news/refresh"),
     ("POST", "/api/push"),
     ("DELETE", "/api/push"),
     ("POST", "/api/logout"),
@@ -125,6 +134,20 @@ pub trait Backend: Send + Sync + 'static {
         &self,
     ) -> BoxFuture<'static, Result<Vec<assistant_store::ReminderRow>, CmdError>>;
     fn complete_reminder(&self, id: i64) -> BoxFuture<'static, Result<bool, CmdError>>;
+    fn news_active(&self) -> bool;
+    fn list_news(
+        &self,
+        topic: Option<String>,
+        saved: bool,
+        offset: usize,
+    ) -> BoxFuture<'static, Result<NewsPage, CmdError>>;
+    fn news_image(
+        &self,
+        article_id: i64,
+    ) -> BoxFuture<'static, Result<Option<(Vec<u8>, &'static str)>, CmdError>>;
+    fn set_news_saved(&self, id: i64, saved: bool) -> BoxFuture<'static, Result<bool, CmdError>>;
+    fn summarise_news(&self, id: i64) -> BoxFuture<'static, Result<news::view::StoryView, String>>;
+    fn start_news_refresh(&self) -> Result<(), CmdError>;
     fn phones_changed(&self) {}
 }
 
@@ -251,6 +274,75 @@ impl Backend for TauriBackend {
         })
     }
 
+    fn news_active(&self) -> bool {
+        self.app.state::<AppState>().module_active(ModuleId::News)
+    }
+
+    fn list_news(
+        &self,
+        topic: Option<String>,
+        saved: bool,
+        offset: usize,
+    ) -> BoxFuture<'static, Result<NewsPage, CmdError>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let state = app.state::<AppState>();
+            state.require(ModuleId::News)?;
+            list_news_logic(
+                &state.pool,
+                topic.as_deref(),
+                saved,
+                offset,
+                None,
+                OffsetDateTime::now_utc(),
+            )
+            .await
+        })
+    }
+
+    fn news_image(
+        &self,
+        article_id: i64,
+    ) -> BoxFuture<'static, Result<Option<(Vec<u8>, &'static str)>, CmdError>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let state = app.state::<AppState>();
+            state.require(ModuleId::News)?;
+            let data_dir = app.path().app_data_dir().map_err(|_| CmdError::Internal)?;
+            Ok(news::image::load(&data_dir, &state.pool, article_id).await)
+        })
+    }
+
+    fn set_news_saved(&self, id: i64, saved: bool) -> BoxFuture<'static, Result<bool, CmdError>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let state = app.state::<AppState>();
+            state.require(ModuleId::News)?;
+            news::store::set_saved(&state.pool, id, saved)
+                .await
+                .map_err(|_| CmdError::Internal)
+        })
+    }
+
+    fn summarise_news(&self, id: i64) -> BoxFuture<'static, Result<news::view::StoryView, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let state = app.state::<AppState>();
+            state.require(ModuleId::News).map_err(|e| e.to_string())?;
+            news::summary::summarise(&state, id, false).await
+        })
+    }
+
+    fn start_news_refresh(&self) -> Result<(), CmdError> {
+        let state = self.app.state::<AppState>();
+        state.require(ModuleId::News)?;
+        let app = self.app.clone();
+        tokio::spawn(async move {
+            let _ = news::refresh::refresh_now(&app).await;
+        });
+        Ok(())
+    }
+
     fn phones_changed(&self) {
         let _ = self.app.emit(PHONE_CHANGED_EVENT, ());
     }
@@ -317,6 +409,12 @@ struct PushBody {
     endpoint: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewsSaveBody {
+    saved: bool,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StateResponse {
@@ -325,6 +423,7 @@ struct StateResponse {
     vapid_public_key: Option<String>,
     notifications: bool,
     chat_busy: bool,
+    news: bool,
 }
 
 fn json_response<T: Serialize>(status: StatusCode, value: &T) -> Response {
@@ -587,6 +686,7 @@ async fn get_state(
             vapid_public_key: ctx.vapid.as_ref().map(|v| v.public_key()),
             notifications,
             chat_busy: ctx.events.is_chat_busy(),
+            news: ctx.backend.news_active(),
         },
     )
 }
@@ -840,6 +940,150 @@ async fn post_reminder_done(
     }
 }
 
+fn news_summary_error_text(err: &str) -> &'static str {
+    if err == news::summary::UNKNOWN_STORY_MSG {
+        news::summary::UNKNOWN_STORY_MSG
+    } else {
+        chat_error_text(err)
+    }
+}
+
+fn parse_news_query(query: Option<&str>) -> Option<(Option<String>, bool, usize)> {
+    let mut topic: Option<String> = None;
+    let mut saved = false;
+    let mut offset = 0usize;
+    let Some(q) = query.filter(|s| !s.is_empty()) else {
+        return Some((None, false, 0));
+    };
+    for pair in q.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, val) = pair.split_once('=')?;
+        match key {
+            "topic" => {
+                if !val.is_empty() {
+                    if news::outlets::Topic::parse(val).is_none() {
+                        return None;
+                    }
+                    topic = Some(val.to_string());
+                }
+            }
+            "saved" => {
+                saved = match val {
+                    "" | "0" | "false" => false,
+                    "1" | "true" => true,
+                    _ => return None,
+                };
+            }
+            "offset" => {
+                if !val.is_empty() {
+                    if !val.bytes().all(|b| b.is_ascii_digit()) {
+                        return None;
+                    }
+                    offset = val.parse::<usize>().ok()?;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some((topic, saved, offset))
+}
+
+async fn get_news(State(ctx): State<Arc<PhoneCtx>>, req: Request) -> Response {
+    if !ctx.backend.news_active() {
+        return guard::json_error(StatusCode::NOT_FOUND, NEWS_OFF_MSG);
+    }
+    let Some((topic, saved, offset)) = parse_news_query(req.uri().query()) else {
+        return guard::json_error(StatusCode::BAD_REQUEST, "Invalid request.");
+    };
+    match ctx.backend.list_news(topic, saved, offset).await {
+        Ok(page) => json_response(StatusCode::OK, &page),
+        Err(CmdError::ModuleDisabled) => guard::json_error(StatusCode::NOT_FOUND, NEWS_OFF_MSG),
+        Err(_) => guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
+    }
+}
+
+async fn get_news_image(State(ctx): State<Arc<PhoneCtx>>, Path(id): Path<i64>) -> Response {
+    if !ctx.backend.news_active() {
+        return guard::json_error(StatusCode::NOT_FOUND, NEWS_OFF_MSG);
+    }
+    match ctx.backend.news_image(id).await {
+        Ok(Some((bytes, mime))) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
+            .header(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            )
+            .header(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, max-age=86400"),
+            )
+            .body(Body::from(bytes))
+            .unwrap_or_else(|_| {
+                guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error.")
+            }),
+        Ok(None) => guard::json_error(StatusCode::NOT_FOUND, "Image unavailable."),
+        Err(CmdError::ModuleDisabled) => guard::json_error(StatusCode::NOT_FOUND, NEWS_OFF_MSG),
+        Err(_) => guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
+    }
+}
+
+async fn post_news_save(
+    State(ctx): State<Arc<PhoneCtx>>,
+    Path(id): Path<i64>,
+    req: Request,
+) -> Response {
+    if !ctx.backend.news_active() {
+        return guard::json_error(StatusCode::NOT_FOUND, NEWS_OFF_MSG);
+    }
+    let body: NewsSaveBody = match read_json(req).await {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    match ctx.backend.set_news_saved(id, body.saved).await {
+        Ok(true) => ok_empty(),
+        Ok(false) => guard::json_error(StatusCode::NOT_FOUND, news::summary::UNKNOWN_STORY_MSG),
+        Err(CmdError::ModuleDisabled) => guard::json_error(StatusCode::NOT_FOUND, NEWS_OFF_MSG),
+        Err(_) => guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
+    }
+}
+
+async fn post_news_summary(
+    State(ctx): State<Arc<PhoneCtx>>,
+    Path(id): Path<i64>,
+    req: Request,
+) -> Response {
+    if !ctx.backend.news_active() {
+        return guard::json_error(StatusCode::NOT_FOUND, NEWS_OFF_MSG);
+    }
+    if let Err(resp) = read_body_bytes(req).await {
+        return resp;
+    }
+    match ctx.backend.summarise_news(id).await {
+        Ok(view) => json_response(StatusCode::OK, &view),
+        Err(err) if err == CmdError::ModuleDisabled.to_string() => {
+            guard::json_error(StatusCode::NOT_FOUND, NEWS_OFF_MSG)
+        }
+        Err(err) => guard::json_error(StatusCode::CONFLICT, news_summary_error_text(&err)),
+    }
+}
+
+async fn post_news_refresh(State(ctx): State<Arc<PhoneCtx>>, req: Request) -> Response {
+    if !ctx.backend.news_active() {
+        return guard::json_error(StatusCode::NOT_FOUND, NEWS_OFF_MSG);
+    }
+    if let Err(resp) = read_body_bytes(req).await {
+        return resp;
+    }
+    match ctx.backend.start_news_refresh() {
+        Ok(()) => json_response(StatusCode::OK, &json!({ "started": true })),
+        Err(CmdError::ModuleDisabled) => guard::json_error(StatusCode::NOT_FOUND, NEWS_OFF_MSG),
+        Err(_) => guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
+    }
+}
+
 async fn post_push(
     State(ctx): State<Arc<PhoneCtx>>,
     Extension(SessionId(session_id)): Extension<SessionId>,
@@ -920,6 +1164,11 @@ fn route_method_router(method: &str, path: &str) -> MethodRouter<Arc<PhoneCtx>> 
         ("POST", "/api/approvals/{id}") => post(post_approval),
         ("GET", "/api/reminders") => get(get_reminders),
         ("POST", "/api/reminders/{id}/done") => post(post_reminder_done),
+        ("GET", "/api/news") => get(get_news),
+        ("GET", "/api/news/image/{id}") => get(get_news_image),
+        ("POST", "/api/news/{id}/save") => post(post_news_save),
+        ("POST", "/api/news/{id}/summary") => post(post_news_summary),
+        ("POST", "/api/news/refresh") => post(post_news_refresh),
         ("POST", "/api/push") => post(post_push),
         ("DELETE", "/api/push") => delete(delete_push),
         ("POST", "/api/logout") => post(post_logout),

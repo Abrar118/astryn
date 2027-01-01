@@ -41,6 +41,9 @@ const DocsPage = lazy(() =>
 const ReportsPage = lazy(() =>
   import("@/features/reports/ReportsPage").then((m) => ({ default: m.ReportsPage })),
 );
+const NewsPage = lazy(() =>
+  import("@/features/news/NewsPage").then((m) => ({ default: m.NewsPage })),
+);
 const Settings = lazy(() =>
   import("@/features/settings/Settings").then((m) => ({ default: m.Settings })),
 );
@@ -78,6 +81,8 @@ function PaneView({ tab }: { tab: Tab }) {
       return <DocsPage docPath={tab.docPath} docSourceId={tab.docSourceId} />;
     case "reports":
       return <ReportsPage />;
+    case "news":
+      return <NewsPage />;
     case "settings":
       return <Settings />;
     case "issue":

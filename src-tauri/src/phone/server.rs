@@ -309,7 +309,12 @@ fn register_listeners(
         events_for_brief.send(PhoneEvent::Brief);
     });
 
-    vec![approvals_id, brief_id]
+    let events_for_news = Arc::clone(events);
+    let news_id = app.listen_any(crate::news::refresh::CHANGED_EVENT, move |_| {
+        events_for_news.send(PhoneEvent::News);
+    });
+
+    vec![approvals_id, brief_id, news_id]
 }
 
 async fn accept_loop(
@@ -417,6 +422,7 @@ mod tests {
 
     struct TestBackend {
         state: Arc<AppState>,
+        data_dir: std::path::PathBuf,
         approve_calls: Arc<AtomicUsize>,
     }
 
@@ -533,6 +539,69 @@ mod tests {
             let state = Arc::clone(&self.state);
             Box::pin(async move { complete_assistant_reminder_logic(&state, id).await })
         }
+
+        fn news_active(&self) -> bool {
+            self.state.module_active(ModuleId::News)
+        }
+
+        fn list_news(
+            &self,
+            topic: Option<String>,
+            saved: bool,
+            offset: usize,
+        ) -> BoxFuture<'static, Result<crate::commands::news::NewsPage, CmdError>> {
+            let state = Arc::clone(&self.state);
+            Box::pin(async move {
+                state.require(ModuleId::News)?;
+                crate::commands::news::list_news_logic(
+                    &state.pool,
+                    topic.as_deref(),
+                    saved,
+                    offset,
+                    None,
+                    OffsetDateTime::now_utc(),
+                )
+                .await
+            })
+        }
+
+        fn news_image(
+            &self,
+            article_id: i64,
+        ) -> BoxFuture<'static, Result<Option<(Vec<u8>, &'static str)>, CmdError>> {
+            let state = Arc::clone(&self.state);
+            let dir = self.data_dir.clone();
+            Box::pin(async move {
+                state.require(ModuleId::News)?;
+                Ok(crate::news::image::load(&dir, &state.pool, article_id).await)
+            })
+        }
+
+        fn set_news_saved(
+            &self,
+            id: i64,
+            saved: bool,
+        ) -> BoxFuture<'static, Result<bool, CmdError>> {
+            let state = Arc::clone(&self.state);
+            Box::pin(async move {
+                state.require(ModuleId::News)?;
+                crate::news::store::set_saved(&state.pool, id, saved)
+                    .await
+                    .map_err(|_| CmdError::Internal)
+            })
+        }
+
+        fn summarise_news(
+            &self,
+            _id: i64,
+        ) -> BoxFuture<'static, Result<crate::news::view::StoryView, String>> {
+            Box::pin(async { Err("Another model is loaded: other".to_string()) })
+        }
+
+        fn start_news_refresh(&self) -> Result<(), CmdError> {
+            self.state.require(ModuleId::News)?;
+            Ok(())
+        }
     }
 
     struct RawResp {
@@ -640,6 +709,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let backend: Arc<dyn Backend> = Arc::new(TestBackend {
             state: Arc::clone(&state),
+            data_dir: dir.path().to_path_buf(),
             approve_calls: Arc::clone(&calls),
         });
         let (addr, _events) = state
@@ -1020,6 +1090,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let backend: Arc<dyn Backend> = Arc::new(TestBackend {
             state: Arc::clone(&state),
+            data_dir: _d.path().to_path_buf(),
             approve_calls: calls,
         });
         let (addr, events) = state
@@ -1177,6 +1248,216 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&r.body).unwrap(),
             json!({ "error": "This channel no longer exists." })
+        );
+
+        state.phone.stop().await;
+    }
+
+    #[tokio::test]
+    async fn news_routes_respect_module_off_list_image_headers_save_and_summary_error() {
+        use crate::news::outlets::Topic;
+        use crate::news::store::{self as news_store, NewArticle};
+
+        // 1. News module off: every news route returns 404 with NEWS_OFF_MSG, and /api/state has news: false.
+        let (dir_off, raw_off) = test_state(&[ModuleId::Llm]).await;
+        let state_off = Arc::new(raw_off);
+        let backend_off: Arc<dyn Backend> = Arc::new(TestBackend {
+            state: Arc::clone(&state_off),
+            data_dir: dir_off.path().to_path_buf(),
+            approve_calls: Arc::new(AtomicUsize::new(0)),
+        });
+        let (addr_off, _) = state_off
+            .phone
+            .start_for_test(
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                HOST.to_string(),
+                state_off.pool.clone(),
+                backend_off,
+                Arc::new(FakeAssets),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let tok = "news-token";
+        create_session(&state_off.pool, tok, OffsetDateTime::now_utc()).await;
+        let cookie = format!("__Host-astryn={tok}");
+        let get_headers = [("Host", HOST), ("Cookie", cookie.as_str())];
+        let write_headers = [
+            ("Host", HOST),
+            ("Origin", ORIGIN),
+            ("Content-Type", "application/json"),
+            ("Cookie", cookie.as_str()),
+        ];
+
+        let st = send_raw(addr_off, "GET", "/api/state", &get_headers, b"").await;
+        assert_eq!(st.status, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&st.body).unwrap()["news"],
+            false
+        );
+
+        for (method, path, body) in [
+            ("GET", "/api/news", b"".as_slice()),
+            ("GET", "/api/news/image/1", b"".as_slice()),
+            ("POST", "/api/news/1/save", br#"{"saved":true}"#.as_slice()),
+            ("POST", "/api/news/1/summary", b"{}".as_slice()),
+            ("POST", "/api/news/refresh", b"{}".as_slice()),
+        ] {
+            let h = if method == "GET" {
+                get_headers.as_slice()
+            } else {
+                write_headers.as_slice()
+            };
+            let r = send_raw(addr_off, method, path, h, body).await;
+            assert_eq!(r.status, 404, "{method} {path}");
+            assert_eq!(
+                serde_json::from_str::<Value>(&r.body).unwrap(),
+                json!({ "error": "News is turned off on your PC." })
+            );
+        }
+        state_off.phone.stop().await;
+
+        // 2. News module on.
+        let (dir, raw) = test_state(&[ModuleId::Llm, ModuleId::News]).await;
+        let state = Arc::new(raw);
+        let backend: Arc<dyn Backend> = Arc::new(TestBackend {
+            state: Arc::clone(&state),
+            data_dir: dir.path().to_path_buf(),
+            approve_calls: Arc::new(AtomicUsize::new(0)),
+        });
+        let (addr, _) = state
+            .phone
+            .start_for_test(
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                HOST.to_string(),
+                state.pool.clone(),
+                backend,
+                Arc::new(FakeAssets),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        create_session(&state.pool, tok, OffsetDateTime::now_utc()).await;
+        let now = OffsetDateTime::now_utc();
+        news_store::insert_articles(
+            &state.pool,
+            &[NewArticle {
+                outlet: "bbc".into(),
+                topic: Topic::World,
+                title: "Headline".into(),
+                summary: "Body".into(),
+                url: "https://bbc/1".into(),
+                image_url: None,
+                published_ms: news_store::ms(now),
+            }],
+            now,
+        )
+        .await
+        .unwrap();
+        let art_id: i64 = sqlx::query_scalar("SELECT id FROM news_articles")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        let img_dir = crate::news::image::cache_dir(dir.path());
+        std::fs::create_dir_all(&img_dir).unwrap();
+        std::fs::write(img_dir.join(art_id.to_string()), b"\x89PNG\r\n\x1a\n").unwrap();
+
+        let st = send_raw(addr, "GET", "/api/state", &get_headers, b"").await;
+        assert_eq!(st.status, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&st.body).unwrap()["news"],
+            true
+        );
+
+        // List
+        let r = send_raw(
+            addr,
+            "GET",
+            "/api/news?topic=&saved=&offset=",
+            &get_headers,
+            b"",
+        )
+        .await;
+        assert_eq!(r.status, 200);
+        let page: Value = serde_json::from_str(&r.body).unwrap();
+        let story_id = page["stories"][0]["id"].as_i64().unwrap();
+        assert_eq!(page["more"], false);
+
+        // Image hit keeps private max-age header and nosniff
+        let img = send_raw(
+            addr,
+            "GET",
+            &format!("/api/news/image/{art_id}"),
+            &get_headers,
+            b"",
+        )
+        .await;
+        assert_eq!(img.status, 200);
+        assert_eq!(
+            img.headers.get("content-type").map(String::as_str),
+            Some("image/png")
+        );
+        assert_eq!(
+            img.headers
+                .get("x-content-type-options")
+                .map(String::as_str),
+            Some("nosniff")
+        );
+        assert_eq!(
+            img.headers.get("cache-control").map(String::as_str),
+            Some("private, max-age=86400")
+        );
+
+        // Image miss returns 404 with no-store
+        let miss = send_raw(addr, "GET", "/api/news/image/999999", &get_headers, b"").await;
+        assert_eq!(miss.status, 404);
+        assert_eq!(
+            miss.headers.get("cache-control").map(String::as_str),
+            Some("no-store")
+        );
+
+        // Save
+        let save_body = json!({ "saved": true }).to_string();
+        let saved = send_raw(
+            addr,
+            "POST",
+            &format!("/api/news/{story_id}/save"),
+            &write_headers,
+            save_body.as_bytes(),
+        )
+        .await;
+        assert_eq!(saved.status, 200);
+        assert!(
+            news_store::get(&state.pool, story_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .saved
+        );
+
+        // Summary error maps to 409 without leaking model name
+        let sum = send_raw(
+            addr,
+            "POST",
+            &format!("/api/news/{story_id}/summary"),
+            &write_headers,
+            b"{}",
+        )
+        .await;
+        assert_eq!(sum.status, 409);
+        assert_eq!(
+            serde_json::from_str::<Value>(&sum.body).unwrap(),
+            json!({ "error": "Another model is loaded on your PC." })
+        );
+
+        // Refresh starts in background and returns { started: true }
+        let ref_r = send_raw(addr, "POST", "/api/news/refresh", &write_headers, b"{}").await;
+        assert_eq!(ref_r.status, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&ref_r.body).unwrap(),
+            json!({ "started": true })
         );
 
         state.phone.stop().await;

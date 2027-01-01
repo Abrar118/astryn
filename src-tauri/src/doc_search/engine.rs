@@ -200,15 +200,21 @@ impl Engine {
 
     /// The loaded model, loading it first if needed. Marks it as just used.
     pub async fn embedder(self: &Arc<Self>) -> Result<Arc<dyn Embedder>, String> {
-        self.embedder_with_device(true).await.map(|(e, _)| e)
+        self.embedder_with_device(true, true).await.map(|(e, _)| e)
+    }
+
+    /// The loaded model, loading it even when docs semantic search is switched off.
+    pub async fn embedder_unchecked(self: &Arc<Self>) -> Result<Arc<dyn Embedder>, String> {
+        self.embedder_with_device(true, false).await.map(|(e, _)| e)
     }
 
     async fn embedder_with_device(
         self: &Arc<Self>,
         allow_gpu: bool,
+        require_enabled: bool,
     ) -> Result<(Arc<dyn Embedder>, Device), String> {
         const OFF: &str = "semantic search is off";
-        if !self.enabled.load(Ordering::SeqCst) {
+        if require_enabled && !self.enabled.load(Ordering::SeqCst) {
             return Err(OFF.into());
         }
         if let Some(hit) = self.touch_with_device(allow_gpu) {
@@ -251,7 +257,7 @@ impl Engine {
             // under the same lock, so a model that finished loading after the
             // switch-off is dropped here instead of lingering.
             let mut slot = self.slot.lock().unwrap();
-            if !self.enabled.load(Ordering::SeqCst) {
+            if require_enabled && !self.enabled.load(Ordering::SeqCst) {
                 return Err(OFF.into());
             }
             slot.embedder = Some(embedder.clone());
@@ -414,7 +420,7 @@ impl Engine {
         if total == 0 {
             return Ok(0);
         }
-        let (mut embedder, mut device) = self.embedder_with_device(true).await?;
+        let (mut embedder, mut device) = self.embedder_with_device(true, true).await?;
         let mut done = 0usize;
         while self.generation.load(Ordering::SeqCst) == job {
             let batch_size = if device == Device::Gpu {
@@ -449,7 +455,7 @@ impl Engine {
                     drop(embedder);
                     self.unload_off_thread().await;
                     *self.gpu_error.lock().unwrap() = Some(GPU_STOPPED_ERROR.to_string());
-                    let (cpu, cpu_device) = self.embedder_with_device(false).await?;
+                    let (cpu, cpu_device) = self.embedder_with_device(false, true).await?;
                     {
                         let mut err = self.gpu_error.lock().unwrap();
                         if err.is_none() {

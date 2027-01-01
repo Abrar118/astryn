@@ -21,6 +21,7 @@ use crate::commands::AppState;
 use crate::db;
 use crate::google::calendar;
 use crate::modules::ModuleId;
+use crate::news;
 
 pub const LAST_BRIEF_KEY: &str = "assistant_last_brief";
 pub const BRIEF_CHANGED_EVENT: &str = "assistant-brief-changed";
@@ -33,6 +34,9 @@ const BRIEF_LIMIT: StdDuration = StdDuration::from_secs(120);
 const MAX_BRIEF_LAG: Duration = Duration::hours(4);
 const MAX_BRIEF_ITEMS: usize = 25;
 const MAX_FALLBACK_ITEMS: usize = 10;
+const NEWS_WINDOW_HOURS: i64 = 24;
+const NEWS_BRIEF_LIMIT: usize = 3;
+const NEWS_TITLE_MAX_CHARS: usize = 140;
 
 const BRIEF_SYSTEM_PROMPT: &str = "\
 You write the owner's daily work brief in plain text.
@@ -139,8 +143,32 @@ fn format_reminder_due(due_at: &str) -> String {
     }
 }
 
-fn escape_tag(s: &str) -> String {
+pub(crate) fn escape_tag(s: &str) -> String {
     s.replace('<', "‹")
+}
+
+async fn news_brief_section(state: &AppState, now: OffsetDateTime) -> String {
+    if !state.module_active(ModuleId::News) {
+        return String::new();
+    }
+    let cutoff_ms = news::store::ms(now - Duration::hours(NEWS_WINDOW_HOURS));
+    let Ok(stories) = news::store::list(&state.pool, None, false, 0, 500, now).await else {
+        return String::new();
+    };
+    let top: Vec<_> = stories
+        .into_iter()
+        .filter(|s| s.published_ms >= cutoff_ms && s.outlets.len() >= 2)
+        .take(NEWS_BRIEF_LIMIT)
+        .collect();
+    if top.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n\nNews");
+    for s in top {
+        let title = triage::clean_line_max(&s.title, NEWS_TITLE_MAX_CHARS);
+        let _ = write!(&mut out, "\n- {title} ({} outlets)", s.outlets.len());
+    }
+    out
 }
 
 fn build_brief_user(ranked: &[RankedItem], items: &[Item], reminders: &[ReminderRow]) -> String {
@@ -277,7 +305,7 @@ pub(crate) async fn run_brief_with(
         return Err("Stopped.".to_string());
     }
 
-    let (content, by_model) = match model_result {
+    let (mut content, by_model) = match model_result {
         Ok(text) if !text.trim().is_empty() => (text.trim().to_string(), true),
         Ok(_) => {
             let ranked = rank_items(state, items).await?;
@@ -293,6 +321,7 @@ pub(crate) async fn run_brief_with(
             (fallback_brief(&fallback_reason(&err), &ranked), false)
         }
     };
+    content.push_str(&news_brief_section(state, now).await);
 
     let day = calendar::dhaka_day(now);
     let created_at = calendar::format_instant(OffsetDateTime::now_utc());
@@ -993,5 +1022,128 @@ mod tests {
         let log = recorded.lock().unwrap();
         assert_eq!(log.len(), 1);
         assert!(log.iter().all(|r| !r.line.starts_with("POST ")));
+    }
+
+    async fn seed_multi_outlet_story(
+        pool: &sqlx::SqlitePool,
+        title: &str,
+        outlets: &[&str],
+        published: OffsetDateTime,
+        tag: &str,
+    ) {
+        let batch: Vec<news::store::NewArticle> = outlets
+            .iter()
+            .map(|o| news::store::NewArticle {
+                outlet: (*o).to_string(),
+                topic: news::outlets::Topic::World,
+                title: title.to_string(),
+                summary: String::new(),
+                url: format!("https://{o}.example/{tag}"),
+                image_url: None,
+                published_ms: news::store::ms(published),
+            })
+            .collect();
+        news::store::insert_articles(pool, &batch, published)
+            .await
+            .unwrap();
+        if outlets.len() > 1 {
+            let urls: Vec<String> = outlets
+                .iter()
+                .map(|o| format!("https://{o}.example/{tag}"))
+                .collect();
+            let json_urls = serde_json::to_string(&urls).unwrap();
+            let ids: Vec<i64> = sqlx::query_scalar(
+                "SELECT id FROM news_articles WHERE url IN (SELECT value FROM json_each(?1))",
+            )
+            .bind(json_urls)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+            news::store::apply_groups(pool, &[ids]).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn brief_appends_top_three_recent_multi_outlet_stories_only_when_news_on() {
+        let now = calendar::parse_instant("2026-12-30T03:05:00Z").unwrap();
+        let long_title = format!("Big\nstory {}", "x".repeat(160));
+
+        // News active with stories (1 single-outlet, 1 stale, 4 valid multi-outlet).
+        let (_d, state) = test_state(&[ModuleId::Llm, ModuleId::News]).await;
+        enable_assistant(&state, Vec::new()).await;
+        configure_llamacpp(&state, &closed_port_url()).await;
+        seed_multi_outlet_story(&state.pool, "Only one", &["bbc"], now, "one").await;
+        seed_multi_outlet_story(
+            &state.pool,
+            "Too old",
+            &["bbc", "wsj"],
+            now - Duration::hours(25),
+            "old",
+        )
+        .await;
+        seed_multi_outlet_story(&state.pool, &long_title, &["bbc", "wsj", "nyt"], now, "a").await;
+        seed_multi_outlet_story(
+            &state.pool,
+            "Second",
+            &["bbc", "guardian"],
+            now - Duration::hours(1),
+            "b",
+        )
+        .await;
+        seed_multi_outlet_story(
+            &state.pool,
+            "Third",
+            &["bbc", "dw"],
+            now - Duration::hours(2),
+            "c",
+        )
+        .await;
+        seed_multi_outlet_story(
+            &state.pool,
+            "Fourth",
+            &["bbc", "npr"],
+            now - Duration::hours(3),
+            "d",
+        )
+        .await;
+
+        let brief = run_brief_with(&state, false, false, now, || {})
+            .await
+            .unwrap();
+        let section = brief
+            .content
+            .split("\n\nNews\n")
+            .nth(1)
+            .expect("news section");
+        let lines: Vec<&str> = section.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].starts_with("- Big story "));
+        assert!(lines[0].ends_with(" (3 outlets)"));
+        assert!(!lines[0].contains('\n'));
+        // "- " + 140 chars + " (3 outlets)"
+        assert_eq!(lines[0].chars().count(), 2 + NEWS_TITLE_MAX_CHARS + 12);
+        assert_eq!(lines[1], "- Second (2 outlets)");
+        assert_eq!(lines[2], "- Third (2 outlets)");
+
+        // News active, no qualifying stories -> nothing appended.
+        let (_d2, state_empty) = test_state(&[ModuleId::Llm, ModuleId::News]).await;
+        enable_assistant(&state_empty, Vec::new()).await;
+        configure_llamacpp(&state_empty, &closed_port_url()).await;
+        seed_multi_outlet_story(&state_empty.pool, "Only one", &["bbc"], now, "one").await;
+        let brief_empty = run_brief_with(&state_empty, false, false, now, || {})
+            .await
+            .unwrap();
+        assert!(!brief_empty.content.contains("\n\nNews"));
+
+        // News module off -> nothing appended even with qualifying stories present.
+        let (_d3, state_off) = test_state(&[ModuleId::Llm]).await;
+        enable_assistant(&state_off, Vec::new()).await;
+        configure_llamacpp(&state_off, &closed_port_url()).await;
+        seed_multi_outlet_story(&state_off.pool, "Hidden", &["bbc", "wsj"], now, "off").await;
+        let brief_off = run_brief_with(&state_off, false, false, now, || {})
+            .await
+            .unwrap();
+        assert!(!brief_off.content.contains("\n\nNews"));
+        assert!(!brief_off.content.contains("Hidden"));
     }
 }

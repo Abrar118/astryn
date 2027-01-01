@@ -19,6 +19,7 @@ export interface PhoneEventHandlers {
   onChatError?: (channelId: number, error: string) => void;
   onApprovals?: () => void;
   onBrief?: () => void;
+  onNews?: () => void;
   onResync?: () => void;
   onReopen?: () => void;
   /** The browser stopped retrying: the PC refused the stream or restarts. */
@@ -158,6 +159,13 @@ export function connectPhoneEvents(
         return;
       }
       handlers.onBrief?.();
+    });
+
+    es.addEventListener("news", () => {
+      if (disposed || source !== es) {
+        return;
+      }
+      handlers.onNews?.();
     });
 
     es.addEventListener("resync", () => {
