@@ -62,6 +62,24 @@ describe("keyboard inset", () => {
     expect(document.documentElement.style.getPropertyValue("--kb")).toBe("");
   });
 
+  it("measures from the bottom of a shell taller than innerHeight", () => {
+    const vv = new FakeViewport(785, 0);
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 785 });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+    const shell = document.createElement("div");
+    shell.className = "app-shell";
+    Object.defineProperty(shell, "clientHeight", { value: 844 });
+    document.body.appendChild(shell);
+
+    const detach = attachKeyboardInset();
+    // No keyboard: the 59px strip is not an inset.
+    expect(document.documentElement.style.getPropertyValue("--kb")).toBe("0px");
+    vv.set(508, 0);
+    expect(document.documentElement.style.getPropertyValue("--kb")).toBe("336px");
+    detach();
+    shell.remove();
+  });
+
   it("clears --kb when visualViewport is unavailable", () => {
     Object.defineProperty(window, "visualViewport", { configurable: true, value: undefined });
     document.documentElement.style.setProperty("--kb", "120px");

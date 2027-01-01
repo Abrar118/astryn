@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -71,17 +72,6 @@ export interface ConversationProps {
 }
 
 type SheetKind = "menu" | "edit" | "delete" | null;
-
-function computeComposerRows(value: string): number {
-  if (!value) {
-    return 1;
-  }
-  let lines = 0;
-  for (const part of value.split("\n")) {
-    lines += Math.max(1, Math.ceil(part.length / 34));
-  }
-  return Math.min(5, Math.max(1, lines));
-}
 
 function busyMessage(err: Conflict, otherChannelName: string | null): string {
   if (err.text === "Busy.") {
@@ -189,6 +179,20 @@ export const Composer = memo(function Composer({
   const hasText = draft.trim().length > 0;
   const overLimit = draft.length > MAX_MESSAGE_CHARS;
   const showCount = draft.length >= 7_000;
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  // The box is as tall as its text, up to the CSS limit. Guessing lines from the
+  // letter count let the text scroll inside the box and jump while typing.
+  useLayoutEffect(() => {
+    const el = composerRef.current;
+    if (el) {
+      el.style.height = "auto";
+      if (el.scrollHeight > 0) {
+        el.style.height = `${el.scrollHeight}px`;
+      }
+    }
+  }, [channelId, draft]);
+
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!wide || event.key !== "Enter" || event.shiftKey) {
@@ -245,7 +249,8 @@ export const Composer = memo(function Composer({
         <textarea
           id="composer"
           className="composer"
-          rows={computeComposerRows(draft)}
+          ref={composerRef}
+          rows={1}
           maxLength={MAX_MESSAGE_CHARS}
           placeholder="Message"
           enterKeyHint={wide ? "send" : "enter"}

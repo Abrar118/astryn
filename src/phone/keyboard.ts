@@ -21,8 +21,13 @@ export function attachKeyboardInset(
   }
 
   const update = () => {
-    const inset = computeKeyboardInset(win.innerHeight, vv.height, vv.offsetTop);
-    root.style.setProperty("--kb", `${inset}px`);
+    // On the iPhone home screen the app is taller than `innerHeight` (see
+    // `.app-shell`), and the keyboard covers it from its real bottom edge.
+    const shell = root.querySelector<HTMLElement>(".app-shell")?.clientHeight ?? 0;
+    const height = Math.max(win.innerHeight, shell);
+    const inset = computeKeyboardInset(height, vv.height, vv.offsetTop);
+    // With no keyboard, that extra strip alone is not an inset.
+    root.style.setProperty("--kb", `${inset > height - win.innerHeight ? inset : 0}px`);
   };
 
   update();
