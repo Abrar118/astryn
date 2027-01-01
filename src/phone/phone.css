@@ -2581,6 +2581,7 @@ input.field.code[aria-invalid="true"] {
 }
 
 .news-title {
+  flex: none;
   font-size: 22px;
   font-weight: 600;
   line-height: 1.24;
@@ -2602,6 +2603,26 @@ input.field.code[aria-invalid="true"] {
   -webkit-box-orient: vertical;
   overflow: hidden;
   text-wrap: pretty;
+}
+
+/* Small phones: a smaller picture, so the headline is never squeezed. */
+@media (max-height: 640px) {
+  .news-media {
+    flex-basis: 36%;
+  }
+
+  .news-title {
+    font-size: 18px;
+    -webkit-line-clamp: 4;
+  }
+
+  .news-snippet {
+    -webkit-line-clamp: 2;
+  }
+
+  .news-page .news-card.no-img .news-snippet {
+    -webkit-line-clamp: 4;
+  }
 }
 
 .news-card.no-img .news-snippet {
