@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { DocsSource } from "@/lib/commands";
+import type { DocsGpuStatus, DocsSource } from "@/lib/commands";
 
 const SOURCE: DocsSource = {
   id: "local:/n",
@@ -20,12 +20,21 @@ const SOURCE: DocsSource = {
 };
 
 const reindex = vi.hoisted(() => vi.fn());
+const resyncSource = vi.hoisted(() => vi.fn());
+const chooseGpu = vi.hoisted(() => vi.fn());
+const clearGpu = vi.hoisted(() => vi.fn());
 const setSemantic = vi.hoisted(() => vi.fn());
 const semantic = vi.hoisted(() => ({ current: { enabled: true, modelPresent: true, model: "bge-base-en-v1.5" } }));
+const gpuStatus = vi.hoisted(() => ({
+  current: { serverSet: false, modelPresent: true, device: null, error: null } as DocsGpuStatus,
+}));
 const sources = vi.hoisted(() => ({ current: null as DocsSource[] | null }));
 vi.mock("@/lib/commands", async (orig) => ({
   ...(await orig<typeof import("@/lib/commands")>()),
   reindexDocs: reindex,
+  resyncDocsSource: resyncSource,
+  chooseGpuServer: chooseGpu,
+  clearGpuServer: clearGpu,
   setSemanticSearch: setSemantic,
 }));
 vi.mock("@/lib/queries", () => ({
@@ -33,6 +42,7 @@ vi.mock("@/lib/queries", () => ({
   useDocsStatus: () => ({ data: { tokenPresent: true, clickupTokenPresent: false, sourceCount: 1 } }),
   useDocsIndexStatus: () => ({ data: [{ sourceId: SOURCE.id, files: 2, chunks: 5, embedded: 3, indexedAt: "now" }] }),
   useSemanticSearch: () => ({ data: semantic.current }),
+  useDocsGpuStatus: () => ({ data: gpuStatus.current }),
 }));
 vi.mock("@/lib/modules", async (orig) => ({
   ...(await orig<typeof import("@/lib/modules")>()),
@@ -43,7 +53,13 @@ import { DocsSection } from "./DocsSection";
 
 afterEach(() => {
   cleanup();
+  reindex.mockReset();
+  resyncSource.mockReset();
+  chooseGpu.mockReset();
+  clearGpu.mockReset();
+  setSemantic.mockReset();
   semantic.current = { enabled: true, modelPresent: true, model: "bge-base-en-v1.5" };
+  gpuStatus.current = { serverSet: false, modelPresent: true, device: null, error: null };
   sources.current = null;
 });
 
@@ -88,6 +104,46 @@ describe("DocsSection search index", () => {
     renderSection();
     fireEvent.click(screen.getByRole("button", { name: /update search/i }));
     await waitFor(() => expect(reindex).toHaveBeenCalled());
+  });
+
+  it("syncs one source from its row button and disables it while unavailable", async () => {
+    resyncSource.mockResolvedValue({ indexed: 1, skipped: 1, removed: 0 });
+    renderSection();
+    fireEvent.click(screen.getByRole("button", { name: "Sync Notes" }));
+    await waitFor(() => expect(resyncSource).toHaveBeenCalledWith(SOURCE.id));
+
+    cleanup();
+    sources.current = [{ ...SOURCE, available: false }];
+    renderSection();
+    expect((screen.getByRole("button", { name: "Sync Notes" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows graphics card options, active device, and fallback error", async () => {
+    chooseGpu.mockResolvedValue({ serverSet: true, modelPresent: true, device: null, error: null });
+    renderSection();
+    expect(screen.getByText(/Runs on the processor\. Choose llama-server/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
+    await waitFor(() => expect(chooseGpu).toHaveBeenCalled());
+
+    cleanup();
+    gpuStatus.current = { serverSet: true, modelPresent: true, device: "gpu", error: null };
+    clearGpu.mockResolvedValue({ serverSet: false, modelPresent: true, device: null, error: null });
+    renderSection();
+    expect(screen.getByText(/Used for indexing/)).toBeTruthy();
+    expect(screen.getByText(/Now: graphics card/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    await waitFor(() => expect(clearGpu).toHaveBeenCalled());
+
+    cleanup();
+    gpuStatus.current = {
+      serverSet: true,
+      modelPresent: true,
+      device: "cpu",
+      error: "Could not start on the graphics card.",
+    };
+    renderSection();
+    expect(screen.getByText(/Could not start on the graphics card, so the processor is used\./)).toBeTruthy();
+    expect(screen.getByText(/Now: processor/)).toBeTruthy();
   });
 
   it("shows the missing Google account notice only for unlinked Drive sources", () => {

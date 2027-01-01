@@ -200,7 +200,7 @@ export function CalendarPage() {
   // The header is ours (FullCalendar's toolbar is off); datesSet keeps it in step.
   const [view, setView] = useState<{ title: string; type: CalendarView; showsToday: boolean }>({
     title: "",
-    type: "dayGridMonth",
+    type: "timeGridWeek",
     showsToday: true,
   });
   const [colorBy, setColorBy] = useState<"state" | "priority">("state");
@@ -365,7 +365,7 @@ export function CalendarPage() {
           <FullCalendar
             ref={calendarRef}
             plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
-            initialView="dayGridMonth"
+            initialView="timeGridWeek"
             firstDay={0}
             hiddenDays={hiddenDays}
             now={dhakaNow}

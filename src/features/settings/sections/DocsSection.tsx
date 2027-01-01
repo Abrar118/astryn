@@ -10,15 +10,24 @@ import {
   addClickupDocsSource,
   addDocsSource,
   addLocalDocsSource,
+  chooseGpuServer,
+  clearGpuServer,
   errorText,
   reindexDocs,
   removeDocsSource,
   renameDocsSource,
+  resyncDocsSource,
   setSemanticSearch,
   type DocsSource,
   type SourceIndexStatus,
 } from "@/lib/commands";
-import { useDocsIndexStatus, useDocsSources, useDocsStatus, useSemanticSearch } from "@/lib/queries";
+import {
+  useDocsGpuStatus,
+  useDocsIndexStatus,
+  useDocsSources,
+  useDocsStatus,
+  useSemanticSearch,
+} from "@/lib/queries";
 import { useModules } from "@/lib/modules";
 import { requestSettingsSection } from "../settingsSection";
 import { timeAgo } from "@/features/drawer/timeAgo";
@@ -58,16 +67,20 @@ function SourceRow({
   index,
   semantic,
   showDriveAccount,
+  onSync,
   onRename,
   onRemove,
+  syncing,
   busy,
 }: {
   source: DocsSource;
   index: SourceIndexStatus | undefined;
   semantic: boolean;
   showDriveAccount: boolean;
+  onSync: () => void;
   onRename: (name: string) => void;
   onRemove: () => void;
+  syncing: boolean;
   busy: boolean;
 }) {
   const [draft, setDraft] = useState(source.name);
@@ -99,6 +112,17 @@ function SourceRow({
             if (e.key === "Escape") setDraft(source.name);
           }}
         />
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={`Sync ${source.name}`}
+          title="Sync and update search"
+          disabled={busy || !source.available}
+          onClick={onSync}
+        >
+          <RefreshCw className={`size-4 ${syncing ? "animate-spin" : ""}`} />
+        </Button>
         {confirming ? (
           <div className="flex shrink-0 gap-1">
             <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(false)}>
@@ -150,6 +174,7 @@ export function DocsSection() {
     || new Set((sources ?? []).filter((s) => s.kind === "gdrive" && s.accountId).map((s) => s.accountId)).size > 1;
   const { data: indexStatus } = useDocsIndexStatus();
   const { data: semantic } = useSemanticSearch();
+  const { data: gpuStatus } = useDocsGpuStatus();
   const progress = useDocsProgress();
   const { isActive } = useModules();
   const githubOn = isActive("github");
@@ -220,6 +245,22 @@ export function DocsSection() {
     onError: (err) => gooeyToast.error("Could not add the ClickUp Doc", { description: errorText(err) }),
   });
 
+  const syncMut = useMutation({
+    mutationFn: (source: DocsSource) => resyncDocsSource(source.id),
+    onSuccess: (r, source) => {
+      qc.invalidateQueries({ queryKey: ["docs-tree", source.id] });
+      qc.invalidateQueries({ queryKey: ["doc-content", source.id] });
+      refreshSources(qc);
+      gooeyToast.success(
+        r.indexed + r.removed === 0
+          ? `${source.name} is up to date`
+          : `${source.name} synced, ${r.indexed} file${r.indexed === 1 ? "" : "s"} indexed`,
+      );
+    },
+    onError: (err) =>
+      gooeyToast.error("Could not sync the source", { description: errorText(err) }),
+  });
+
   const reindexMut = useMutation({
     mutationFn: () => reindexDocs(),
     onSuccess: (r) => {
@@ -242,7 +283,22 @@ export function DocsSection() {
     onError: (err) => gooeyToast.error("Could not change search mode", { description: errorText(err) }),
   });
 
+  const chooseGpuMut = useMutation({
+    mutationFn: () => chooseGpuServer(),
+    onSuccess: (next) => qc.setQueryData(["docs-gpu-status"], next),
+    onError: (err) => gooeyToast.error("Could not choose llama-server", { description: errorText(err) }),
+  });
+
+  const clearGpuMut = useMutation({
+    mutationFn: () => clearGpuServer(),
+    onSuccess: (next) => qc.setQueryData(["docs-gpu-status"], next),
+    onError: (err) => gooeyToast.error("Could not turn off graphics card indexing", { description: errorText(err) }),
+  });
+
+  const gpuBusy = chooseGpuMut.isPending || clearGpuMut.isPending;
+
   const busy =
+    syncMut.isPending ||
     reindexMut.isPending ||
     addMut.isPending ||
     addLocalMut.isPending ||
@@ -321,7 +377,9 @@ export function DocsSection() {
                 index={indexStatus?.find((i) => i.sourceId === s.id)}
                 semantic={!!semantic?.enabled && semantic.modelPresent}
                 showDriveAccount={showDriveAccount}
+                syncing={syncMut.isPending && syncMut.variables?.id === s.id}
                 busy={busy}
+                onSync={() => syncMut.mutate(s)}
                 onRename={(name) => renameMut.mutate({ id: s.id, name })}
                 onRemove={() => removeMut.mutate(s.id)}
               />
@@ -329,23 +387,54 @@ export function DocsSection() {
           </ul>
         )}
         {semantic && (
-          <SettingsPanel className="flex items-center justify-between gap-4 px-4 py-3">
-            <div className="min-w-0">
-              <p className="text-[13px] font-medium text-foreground">Semantic search</p>
-              <p className="text-[12px] text-muted-foreground">
-                {!semantic.modelPresent
-                  ? "Search model not installed. Run “npm run fetch-model”, then rebuild. Keyword search still works."
-                  : semantic.enabled
+          <SettingsPanel>
+            <div className="dash-zone flex items-center justify-between gap-4 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-foreground">Semantic search</p>
+                <p className="text-[12px] text-muted-foreground">
+                  {!semantic.modelPresent
+                    ? "Search model not installed. Run “npm run fetch-model”, then rebuild. Keyword search still works."
+                    : semantic.enabled
                       ? `Finds related wording, not just exact words (${semantic.model}, runs on this computer).`
                       : "Off — only exact words are matched."}
-              </p>
+                </p>
+              </div>
+              <Switch
+                label="Semantic search"
+                checked={semantic.enabled}
+                disabled={semanticMut.isPending}
+                onChange={(on) => semanticMut.mutate(on)}
+              />
             </div>
-            <Switch
-              label="Semantic search"
-              checked={semantic.enabled}
-              disabled={semanticMut.isPending}
-              onChange={(on) => semanticMut.mutate(on)}
-            />
+            {gpuStatus && (
+              <div className="dash-zone flex items-center justify-between gap-4 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium text-foreground">Graphics card</p>
+                  <p className="text-[12px] text-muted-foreground">
+                    {!gpuStatus.serverSet
+                      ? "Runs on the processor. Choose llama-server from llama.cpp to index much faster on your graphics card."
+                      : gpuStatus.error
+                        ? "Used for indexing. Could not start on the graphics card, so the processor is used."
+                        : "Used for indexing"}
+                    {gpuStatus.device && (
+                      <>
+                        {" · "}
+                        {gpuStatus.device === "gpu" ? "Now: graphics card" : "Now: processor"}
+                      </>
+                    )}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={gpuBusy}
+                  onClick={() => (gpuStatus.serverSet ? clearGpuMut.mutate() : chooseGpuMut.mutate())}
+                >
+                  {gpuStatus.serverSet ? "Turn off" : "Choose…"}
+                </Button>
+              </div>
+            )}
           </SettingsPanel>
         )}
       </section>

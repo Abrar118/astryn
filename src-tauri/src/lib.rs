@@ -198,9 +198,18 @@ pub fn run() {
             let clickup =
                 clickup::ClickUpClient::new().expect("failed to build ClickUp HTTP client");
 
-            app.manage(doc_search::engine::Engine::bge(
+            let doc_engine = doc_search::engine::Engine::bge(
                 doc_search::engine::resolve_model_dir(app.path().resource_dir().ok()),
-            ));
+            );
+            if let Ok(Some(raw)) = tauri::async_runtime::block_on(db::load_setting(
+                &pool,
+                commands::doc_search::GPU_SERVER_KEY,
+            )) {
+                if let Ok(path) = commands::doc_search::parse_saved_gpu_server(&raw) {
+                    doc_engine.set_gpu_server(Some(path));
+                }
+            }
+            app.manage(doc_engine);
             app.manage(AppState {
                 pool,
                 modules: std::sync::RwLock::new(module_state),
@@ -344,6 +353,10 @@ pub fn run() {
             commands::docs::add_clickup_docs_source,
             commands::doc_search::search_docs,
             commands::doc_search::reindex_docs,
+            commands::doc_search::resync_docs_source,
+            commands::doc_search::choose_gpu_server,
+            commands::doc_search::clear_gpu_server,
+            commands::doc_search::gpu_status,
             commands::doc_search::docs_index_status,
             commands::doc_search::get_semantic_search,
             commands::doc_search::set_semantic_search,
@@ -546,10 +559,21 @@ pub fn run() {
             }
             tauri::RunEvent::Exit => {
                 let state = app.state::<AppState>();
+                let doc_engine = app
+                    .state::<Arc<doc_search::engine::Engine>>()
+                    .inner()
+                    .clone();
                 let _ = tauri::async_runtime::block_on(tokio::time::timeout(
                     std::time::Duration::from_secs(5),
                     async {
-                        tokio::join!(state.phone.stop(), assistant::engine::shut_down(&state));
+                        tokio::join!(
+                            state.phone.stop(),
+                            assistant::engine::shut_down(&state),
+                            async {
+                                let _ =
+                                    tokio::task::spawn_blocking(move || doc_engine.unload()).await;
+                            }
+                        );
                     },
                 ));
             }

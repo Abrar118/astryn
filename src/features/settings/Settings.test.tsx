@@ -80,6 +80,7 @@ vi.mock("@/lib/queries", () => ({
   useDocsStatus: () => ({ data: queries.docsStatus }),
   useDocsIndexStatus: () => ({ data: [] }),
   useSemanticSearch: () => ({ data: undefined }),
+  useDocsGpuStatus: () => ({ data: undefined }),
 }));
 vi.mock("goey-toast", () => ({ gooeyToast: { success: vi.fn(), error: vi.fn() } }));
 
