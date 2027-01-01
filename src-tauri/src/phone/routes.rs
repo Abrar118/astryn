@@ -67,6 +67,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/approvals/{id}"),
     ("GET", "/api/reminders"),
     ("POST", "/api/reminders/{id}/done"),
+    ("GET", "/api/work"),
     ("GET", "/api/news"),
     ("GET", "/api/news/image/{id}"),
     ("POST", "/api/news/{id}/save"),
@@ -136,6 +137,10 @@ pub trait Backend: Send + Sync + 'static {
     ) -> BoxFuture<'static, Result<Vec<assistant_store::ReminderRow>, CmdError>>;
     fn complete_reminder(&self, id: i64) -> BoxFuture<'static, Result<bool, CmdError>>;
     fn news_active(&self) -> bool;
+    /// The Work page. Empty unless the app provides it.
+    fn work(&self) -> BoxFuture<'static, Result<serde_json::Value, CmdError>> {
+        Box::pin(async { Ok(serde_json::json!({})) })
+    }
     fn list_news(
         &self,
         topic: Option<String>,
@@ -277,6 +282,15 @@ impl Backend for TauriBackend {
 
     fn news_active(&self) -> bool {
         self.app.state::<AppState>().module_active(ModuleId::News)
+    }
+
+    fn work(&self) -> BoxFuture<'static, Result<serde_json::Value, CmdError>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let state = app.state::<AppState>();
+            let work = crate::agent_tools::work::overview(&app, &state).await;
+            serde_json::to_value(work).map_err(|_| CmdError::Internal)
+        })
     }
 
     fn list_news(
@@ -1120,6 +1134,13 @@ async fn delete_push(
     ok_empty()
 }
 
+async fn get_work(State(ctx): State<Arc<PhoneCtx>>) -> Response {
+    match ctx.backend.work().await {
+        Ok(work) => axum::Json(work).into_response(),
+        Err(_) => guard::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error."),
+    }
+}
+
 async fn post_logout(
     State(ctx): State<Arc<PhoneCtx>>,
     Extension(SessionId(session_id)): Extension<SessionId>,
@@ -1165,6 +1186,7 @@ fn route_method_router(method: &str, path: &str) -> MethodRouter<Arc<PhoneCtx>> 
         ("POST", "/api/approvals/{id}") => post(post_approval),
         ("GET", "/api/reminders") => get(get_reminders),
         ("POST", "/api/reminders/{id}/done") => post(post_reminder_done),
+        ("GET", "/api/work") => get(get_work),
         ("GET", "/api/news") => get(get_news),
         ("GET", "/api/news/image/{id}") => get(get_news_image),
         ("POST", "/api/news/{id}/save") => post(post_news_save),

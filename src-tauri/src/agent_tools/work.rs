@@ -116,6 +116,162 @@ fn for_ticket(rows: &[HostRow], ticket_id: &str) -> Vec<Value> {
     merge_requests(rows, |pr| pr.jira_issues.iter().any(|t| t.id == ticket_id))
 }
 
+/// One line on the phone and browser Work page.
+#[derive(Serialize)]
+pub struct WorkRow {
+    title: String,
+    note: String,
+    url: String,
+    late: bool,
+}
+
+/// The owner's open tickets, tasks and merge requests. A source that fails adds
+/// a line to `errors` and leaves the others in place.
+#[derive(Serialize, Default)]
+pub struct Work {
+    review: Vec<WorkRow>,
+    mine: Vec<WorkRow>,
+    tickets: Vec<WorkRow>,
+    tasks: Vec<WorkRow>,
+    errors: Vec<String>,
+}
+
+fn text<'a>(row: &'a Value, field: &str) -> &'a str {
+    row.get(field).and_then(Value::as_str).unwrap_or("")
+}
+
+fn joined(parts: &[&str]) -> String {
+    let kept: Vec<&str> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
+    kept.join(" \u{b7} ")
+}
+
+/// Open tickets or tasks: started ones first, then by due date.
+fn work_rows(mut rows: Vec<Value>, today: &str) -> Vec<WorkRow> {
+    rows.retain(|r| !matches!(text(r, "stateType"), "completed" | "canceled"));
+    let due = |r: &Value| {
+        Some(text(r, "dueDate"))
+            .filter(|d| !d.is_empty())
+            .map(str::to_owned)
+    };
+    rows.sort_by_key(|r| {
+        (
+            text(r, "stateType") != "started",
+            due(r).unwrap_or_else(|| "9999".into()),
+        )
+    });
+    rows.iter()
+        .take(MAX_ROWS)
+        .map(|r| {
+            let day = text(r, "dueDate");
+            let due_note = if day.is_empty() {
+                String::new()
+            } else {
+                format!("due {day}")
+            };
+            WorkRow {
+                title: text(r, "title").to_owned(),
+                note: joined(&[text(r, "identifier"), text(r, "stateName"), &due_note]),
+                url: text(r, "url").to_owned(),
+                late: !day.is_empty() && day < today,
+            }
+        })
+        .collect()
+}
+
+fn merge_request_rows(rows: &Value) -> Vec<WorkRow> {
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            let id = format!("{}#{}", text(r, "repo"), r["number"]);
+            let state = if text(r, "status") == "draft" {
+                "draft"
+            } else {
+                text(r, "reviewDecision")
+            };
+            WorkRow {
+                title: text(r, "title").to_owned(),
+                note: joined(&[&id, &state.to_lowercase().replace('_', " ")]),
+                url: text(r, "url").to_owned(),
+                late: matches!(text(r, "pipeline"), "failure" | "failed"),
+            }
+        })
+        .collect()
+}
+
+fn values(rows: &impl Serialize) -> Vec<Value> {
+    match serde_json::to_value(rows) {
+        Ok(Value::Array(rows)) => rows,
+        _ => Vec::new(),
+    }
+}
+
+async fn linear_mine(app: &AppHandle) -> Result<Vec<Value>, String> {
+    let me = commands::get_me(app.state())
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("your account is not known yet; sync in Astryn")?;
+    let args = commands::UnscheduledArgs {
+        team_id: None,
+        assignee_id: Some(me.viewer_id),
+        project_id: None,
+    };
+    let issues = commands::list_issues(app.state(), args)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(values(&issues))
+}
+
+pub(crate) async fn overview(app: &AppHandle, state: &AppState) -> Work {
+    let mut work = Work::default();
+    let today = time::OffsetDateTime::now_utc()
+        .to_offset(time::UtcOffset::from_hms(6, 0, 0).expect("valid offset"))
+        .date()
+        .to_string();
+    let err = |e: commands::CmdError| e.to_string();
+
+    let mut tickets = Vec::new();
+    if state.module_active(ModuleId::Linear) {
+        match linear_mine(app).await {
+            Ok(rows) => tickets.extend(rows),
+            Err(e) => work.errors.push(format!("Linear: {e}")),
+        }
+    }
+    if state.module_active(ModuleId::Jira) {
+        match list_tickets(app, state, json!({})).await {
+            Ok(rows) => tickets.extend(values(&rows)),
+            Err(e) => work.errors.push(format!("Jira: {e}")),
+        }
+    }
+    work.tickets = work_rows(tickets, &today);
+
+    let mut tasks = Vec::new();
+    if state.module_active(ModuleId::GoogleTasks) {
+        let list = commands::google_tasks::list_google_tasks(app.state(), Default::default());
+        match list.await.map_err(err) {
+            Ok(rows) => tasks.extend(values(&rows)),
+            Err(e) => work.errors.push(format!("Google Tasks: {e}")),
+        }
+    }
+    if state.module_active(ModuleId::LocalTasks) {
+        let list = commands::local_tasks::list_local_tasks(app.state(), Default::default());
+        match list.await.map_err(err) {
+            Ok(rows) => tasks.extend(values(&rows)),
+            Err(e) => work.errors.push(format!("Local tasks: {e}")),
+        }
+    }
+    work.tasks = work_rows(tasks, &today);
+
+    for (scope, target) in [("needs_review", &mut work.review), ("mine", &mut work.mine)] {
+        match list_merge_requests(app, state, json!({ "scope": scope })).await {
+            Ok(rows) => *target = merge_request_rows(&rows),
+            Err(e) => work.errors.push(format!("Merge requests: {e}")),
+        }
+    }
+    work.errors.dedup();
+    work
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TicketArgs {
@@ -657,6 +813,22 @@ fn linear_inbox_rows(notifications: &[ParsedNotification]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_rows_put_started_first_then_by_due_date_and_drop_finished() {
+        let row = |title: &str, state: &str, due: Value| json!({ "title": title, "stateType": state, "dueDate": due, "url": "u" });
+        let rows = work_rows(
+            vec![
+                row("later", "unstarted", json!("2027-02-01")),
+                row("done", "completed", Value::Null),
+                row("late", "unstarted", json!("2026-12-01")),
+                row("doing", "started", Value::Null),
+            ],
+            "2027-01-01",
+        );
+        let seen: Vec<(&str, bool)> = rows.iter().map(|r| (r.title.as_str(), r.late)).collect();
+        assert_eq!(seen, [("doing", false), ("late", true), ("later", false)]);
+    }
     use crate::db::code_host as ch;
 
     #[tokio::test]

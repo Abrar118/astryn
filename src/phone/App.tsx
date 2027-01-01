@@ -13,6 +13,7 @@ import {
 } from "./device";
 import { More } from "./More";
 import { News, type NewsFilter } from "./News";
+import { Work } from "./Work";
 import { Pair } from "./Pair";
 import { Today } from "./Today";
 import {
@@ -39,7 +40,7 @@ import { NO_ACTIVITY, addChatEvents, type ChatEvent } from "../lib/chatActivity"
 import { useKeyboardInset } from "./keyboard";
 import { Icon, StatusMark, TabBar, type TabId } from "./ui";
 
-const VALID_TABS: readonly TabId[] = ["today", "news", "chat", "approvals", "more"];
+const VALID_TABS: readonly TabId[] = ["today", "work", "news", "chat", "approvals", "more"];
 const MAX_CACHED_CHANNELS = 10;
 const STREAM_HIDDEN_FLUSH_MS = 50;
 
@@ -826,6 +827,11 @@ export function App() {
     void refreshReminders();
   }, [flushStreamBuffer, refreshReminders]);
 
+  const handleOpenWork = useCallback(() => {
+    flushStreamBuffer();
+    setTab("work");
+  }, [flushStreamBuffer]);
+
   const handleBackToChat = useCallback(() => {
     const nextId = openChannelIdRef.current ?? MAIN_CHANNEL_ID;
     handleOpenChannel(nextId);
@@ -1080,6 +1086,7 @@ export function App() {
 
   if (wide) {
     const showingMore = tab === "more";
+    const showingWork = tab === "work";
     const wideChannelId = openChannelId ?? MAIN_CHANNEL_ID;
     const wideChannel =
       channels.find((c) => c.id === wideChannelId) ??
@@ -1095,11 +1102,21 @@ export function App() {
             <Channels
               channels={channels}
               compact
-              activeChannelId={showingMore ? null : wideChannel?.id ?? wideChannelId}
+              activeChannelId={showingMore || showingWork ? null : wideChannel?.id ?? wideChannelId}
               onOpenChannel={handleOpenChannel}
               onChannelCreated={handleChannelCreated}
               onSignedOut={handleSignedOut}
               footer={
+                <>
+                <button
+                  type="button"
+                  className={showingWork ? "wide-foot-link active" : "wide-foot-link"}
+                  aria-current={showingWork ? "page" : undefined}
+                  onClick={handleOpenWork}
+                >
+                  <Icon name="work" />
+                  <span>Work</span>
+                </button>
                 <button
                   type="button"
                   className={showingMore ? "wide-foot-link active" : "wide-foot-link"}
@@ -1109,15 +1126,18 @@ export function App() {
                   <Icon name="more" />
                   <span>Reminders and settings</span>
                 </button>
+                </>
               }
             />
           </nav>
 
           <main
             className="wide-mid"
-            aria-label={showingMore ? "Reminders and settings" : wideChannel?.name ?? "Chat"}
+            aria-label={showingWork ? "Work" : showingMore ? "Reminders and settings" : wideChannel?.name ?? "Chat"}
           >
-            {showingMore ? (
+            {showingWork ? (
+              <Work wide onSignedOut={handleSignedOut} />
+            ) : showingMore ? (
               <More
                 reminders={reminders}
                 vapidPublicKey={screen.data.vapidPublicKey}
@@ -1271,6 +1291,8 @@ export function App() {
             onAttentionChanged={handleAttentionChanged}
             onSignedOut={handleSignedOut}
           />
+        ) : effectiveTab === "work" ? (
+          <Work onSignedOut={handleSignedOut} />
         ) : effectiveTab === "news" ? (
           <News
             filter={newsFilter}

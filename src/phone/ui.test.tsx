@@ -94,7 +94,7 @@ describe("phone shared ui", () => {
       <TabBar active="news" onSelect={onSelect} showNews pendingApprovals={0} />,
     );
     const labels = screen.getAllByRole("button").map((b) => b.textContent);
-    expect(labels).toEqual(["Today", "News", "Chat", "Approvals", "More"]);
+    expect(labels).toEqual(["Today", "Work", "News", "Chat", "Approvals", "More"]);
     expect(screen.getByRole("button", { name: "News" })).toHaveAttribute("aria-current", "page");
   });
 });

@@ -31,13 +31,14 @@ export type IconName =
   | "bot"
   | "flask"
   | "atom"
+  | "work"
   | "trophy"
   | "film"
   | "external";
 
 export type StatusKind = "urgent" | "normal" | "wait" | "off" | "ok";
 
-export type TabId = "today" | "news" | "chat" | "approvals" | "more";
+export type TabId = "today" | "work" | "news" | "chat" | "approvals" | "more";
 
 function renderIconPath(name: IconName): ReactNode {
   switch (name) {
@@ -146,6 +147,8 @@ function renderIconPath(name: IconName): ReactNode {
       return <path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 4v3M20.5 5.5h-3" />;
     case "bot":
       return <path d="M6 9h12v10H6zM12 9V5M10 5h4M9.5 13v1M14.5 13v1M3 13v3M21 13v3" />;
+    case "work":
+      return <path d="M4 5h16v15H4zM8 12l3 3 5-6" />;
     case "atom":
       return (
         <>
@@ -451,6 +454,7 @@ export function Segmented<T extends string>({
 
 const TABS: ReadonlyArray<{ id: TabId; icon: IconName; label: string }> = [
   { id: "today", icon: "today", label: "Today" },
+  { id: "work", icon: "work", label: "Work" },
   { id: "news", icon: "news", label: "News" },
   { id: "chat", icon: "chat", label: "Chat" },
   { id: "approvals", icon: "check", label: "Approvals" },
@@ -476,7 +480,7 @@ export function TabBar({
   return (
     <div className="botbar">
       <nav
-        className={tabs.length === 5 ? "tabbar glass five" : "tabbar glass"}
+        className={tabs.length === 6 ? "tabbar glass six" : "tabbar glass five"}
         aria-label="Sections"
       >
         {tabs.map((tab) => {
