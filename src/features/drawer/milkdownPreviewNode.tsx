@@ -37,7 +37,7 @@ function openExternal(href: string) {
  * and opens the link through the external-link handler (the webview never
  * navigates directly). Shown only on the read-only display editor.
  */
-function PreviewCard({ url }: { url: string }) {
+export function PreviewCard({ url }: { url: string }) {
   const [data, setData] = useState<LinkPreview | null>(null);
   const [failed, setFailed] = useState(false);
 
