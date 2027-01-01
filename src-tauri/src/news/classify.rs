@@ -72,6 +72,10 @@ const HARDWARE_WORDS: &[&str] = &[
     "processors",
 ];
 
+const QUANTUM_WORDS: &[&str] = &["quantum", "qubit", "qubits"];
+
+const RESEARCH_WORDS: &[&str] = &["breakthrough", "breakthroughs", "researchers", "scientists"];
+
 const AI_WORDS: &[&str] = &[
     "ai",
     "a.i",
@@ -198,6 +202,9 @@ pub fn article_topic(feed: Topic, outlet: &str, url: &str, title: &str) -> Topic
     if mentions(title, LLM_WORDS) {
         return Topic::Llm;
     }
+    if mentions(title, QUANTUM_WORDS) {
+        return Topic::Quantum;
+    }
     if matches!(feed, Topic::Technology | Topic::Business) {
         if mentions(title, HARDWARE_WORDS) {
             return Topic::Hardware;
@@ -205,6 +212,9 @@ pub fn article_topic(feed: Topic, outlet: &str, url: &str, title: &str) -> Topic
         if mentions(title, AI_WORDS) {
             return Topic::Ai;
         }
+    }
+    if feed == Topic::Technology && mentions(title, RESEARCH_WORDS) {
+        return Topic::Research;
     }
     feed
 }
@@ -243,6 +253,7 @@ pub fn story_topics(articles: &[(Topic, &str, &str, &str)]) -> (Topic, Vec<Topic
         Topic::Entertainment,
         Topic::Sports,
         Topic::Llm,
+        Topic::Quantum,
         Topic::Hardware,
         Topic::Research,
         Topic::Ai,
@@ -323,6 +334,11 @@ mod tests {
             Topic::Hardware
         );
         assert_eq!(tag("https://a.com/x", "How A.I. changes work"), Topic::Ai);
+        assert_eq!(tag("https://a.com/x", "A 1,000 qubit chip"), Topic::Quantum);
+        assert_eq!(
+            tag("https://a.com/x", "Scientists grow a new battery"),
+            Topic::Research
+        );
         assert_eq!(
             tag("https://a.com/x", "She said the rain stopped"),
             Topic::Technology

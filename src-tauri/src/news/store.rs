@@ -426,6 +426,30 @@ fn build_story(row: RawStoryRow, mut articles: Vec<ArticleRow>) -> Option<Story>
     })
 }
 
+/// The unfiltered list is mostly tech and research: two of those for each other
+/// story, both kept in their own order.
+fn favour_tech(stories: Vec<Story>) -> Vec<Story> {
+    let total = stories.len();
+    let (tech, other): (Vec<_>, Vec<_>) = stories.into_iter().partition(|s| {
+        matches!(
+            s.topic,
+            Topic::Ai
+                | Topic::Llm
+                | Topic::Hardware
+                | Topic::Quantum
+                | Topic::Research
+                | Topic::Technology
+        )
+    });
+    let (mut tech, mut other) = (tech.into_iter(), other.into_iter());
+    let mut out = Vec::with_capacity(total);
+    while out.len() < total {
+        out.extend(tech.by_ref().take(2));
+        out.extend(other.next());
+    }
+    out
+}
+
 async fn load_stories_by_ids(pool: &SqlitePool, ids: &[i64]) -> Result<Vec<Story>, sqlx::Error> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -497,6 +521,9 @@ pub async fn list(
         age_hours - boost
     };
     stories.sort_by(|a, b| rank(a).total_cmp(&rank(b)).then_with(|| b.id.cmp(&a.id)));
+    if topic.is_none() && !saved_only {
+        stories = favour_tech(stories);
+    }
     Ok(stories.into_iter().skip(offset).take(limit).collect())
 }
 
@@ -835,6 +862,33 @@ mod tests {
             .unwrap()
             .iter()
             .all(|s| s.id != ranked[0].id));
+    }
+
+    #[test]
+    fn the_unfiltered_list_shows_two_tech_stories_for_each_other_one() {
+        let story = |id, topic| Story {
+            id,
+            title: String::new(),
+            topic,
+            topics: vec![topic],
+            outlets: Vec::new(),
+            articles: Vec::new(),
+            image_article: None,
+            published_ms: 0,
+            saved: false,
+            summary: None,
+            summary_current: false,
+        };
+        let mixed = favour_tech(vec![
+            story(1, Topic::World),
+            story(2, Topic::World),
+            story(3, Topic::Ai),
+            story(4, Topic::World),
+            story(5, Topic::Quantum),
+            story(6, Topic::Research),
+        ]);
+        let ids: Vec<i64> = mixed.iter().map(|s| s.id).collect();
+        assert_eq!(ids, [3, 5, 1, 6, 2, 4]);
     }
 
     #[tokio::test]

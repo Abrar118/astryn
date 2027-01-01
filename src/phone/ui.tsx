@@ -30,6 +30,7 @@ export type IconName =
   | "spark"
   | "bot"
   | "flask"
+  | "atom"
   | "trophy"
   | "film"
   | "external";
@@ -145,6 +146,15 @@ function renderIconPath(name: IconName): ReactNode {
       return <path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 4v3M20.5 5.5h-3" />;
     case "bot":
       return <path d="M6 9h12v10H6zM12 9V5M10 5h4M9.5 13v1M14.5 13v1M3 13v3M21 13v3" />;
+    case "atom":
+      return (
+        <>
+          <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+          <ellipse cx="12" cy="12" rx="9" ry="3.5" />
+          <ellipse cx="12" cy="12" rx="9" ry="3.5" transform="rotate(60 12 12)" />
+          <ellipse cx="12" cy="12" rx="9" ry="3.5" transform="rotate(120 12 12)" />
+        </>
+      );
     case "flask":
       return <path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M7.5 15h9" />;
     case "trophy":

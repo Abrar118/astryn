@@ -52,6 +52,8 @@ function topicIcon(topic: NewsTopic): IconName {
       return "bot";
     case "hardware":
       return "cpu";
+    case "quantum":
+      return "atom";
     case "research":
       return "flask";
     case "sports":
