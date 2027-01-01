@@ -50,7 +50,6 @@ import {
   weekPreview,
   workloadBuckets,
   type AttentionItem,
-  type DueLoadDay,
   type WorkloadBucket,
 } from "./dashboard";
 import { isDismissed, isNew, itemVersion, useNeedsMemory } from "./needsMemory";
@@ -113,99 +112,6 @@ function SourceLamps({ sources }: { sources: SourceLamp[] }) {
   );
 }
 
-// ── Dial scale: the week read like a tuning dial, one needle at now ──────────
-
-function DayTicks() {
-  // One major tick at the day boundary and three minor ticks inside the day.
-  return (
-    <svg aria-hidden viewBox="0 0 100 12" preserveAspectRatio="none" className="dash-ticks h-3 w-full">
-      <line x1="0.5" y1="0" x2="0.5" y2="12" vectorEffect="non-scaling-stroke" className="dash-tick-major" />
-      {[25, 50, 75].map((x) => (
-        <line key={x} x1={x} y1="6" x2={x} y2="12" vectorEffect="non-scaling-stroke" className="dash-tick-minor" />
-      ))}
-    </svg>
-  );
-}
-
-function DialScale({
-  days,
-  overdue,
-  available,
-  onOpen,
-}: {
-  days: DueLoadDay[];
-  overdue: number | null;
-  available: boolean;
-  onOpen: () => void;
-}) {
-  const total = days.reduce((sum, day) => sum + day.count, 0);
-  const longDay = (date: string) => new Intl.DateTimeFormat("en-US", {
-    timeZone: "UTC", weekday: "long", month: "long", day: "numeric",
-  }).format(new Date(`${date}T00:00:00Z`));
-  const shortDay = (date: string) => new Intl.DateTimeFormat("en-US", {
-    timeZone: "UTC", weekday: "short",
-  }).format(new Date(`${date}T00:00:00Z`)).toLowerCase();
-
-  return (
-    <div className="dash-zone px-4 pt-4 pb-3">
-      <div className="dash-dial">
-        <button
-          type="button"
-          onClick={onOpen}
-          aria-label={overdue === null ? "Overdue: not cached. Open the agenda" : `Overdue: ${overdue}. Open the agenda`}
-          className="dash-control dash-dial-past"
-        >
-          <span className={cn("dash-numeral text-[32px]", overdue ? "text-foreground" : "text-muted-foreground")}>
-            {overdue ?? "—"}
-          </span>
-          <span className="flex h-2 items-center gap-0.5">
-            {Array.from({ length: Math.min(overdue ?? 0, 4) }, (_, i) => (
-              <IndicatorLamp key={i} tone="danger" className="size-1.5" />
-            ))}
-          </span>
-          <span className="text-[12px] text-muted-foreground">overdue</span>
-        </button>
-        <div role="group" aria-label="Due in the next 7 days" className="grid min-w-0 grid-cols-7 gap-1">
-          {days.map((day, index) => (
-            <button
-              key={day.date}
-              type="button"
-              onClick={onOpen}
-              aria-label={`${index === 0 ? "Today, " : ""}${longDay(day.date)}: ${available ? day.count : "not cached"} due`}
-              className={cn(
-                "dash-control flex min-w-0 flex-col items-start gap-1 rounded-lg px-2 py-1.5 text-left transition-colors",
-                index === 0 ? "bg-muted hover:bg-accent" : "hover:bg-foreground/5",
-              )}
-            >
-              <span className="dash-numeral h-6 text-[22px] text-foreground">
-                {available && day.count > 0 ? day.count : ""}
-              </span>
-              <span className="flex h-2 items-center gap-0.5">
-                {available && Array.from({ length: Math.min(day.count, 4) }, (_, i) => (
-                  <IndicatorLamp key={i} tone="neutral" className="size-1.5" />
-                ))}
-              </span>
-              <DayTicks />
-              <span className={cn(
-                "text-[12px] tabular-nums",
-                index === 0 ? "font-semibold text-primary-text" : "text-muted-foreground",
-              )}>
-                <span className="dash-day-name">{index === 0 ? "today" : shortDay(day.date)}</span>{" "}
-                <span className="dash-day-date">{Number(day.date.slice(8))}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
-      <p className="mt-2 text-right text-[12px] tabular-nums text-muted-foreground">
-        {available ? `${total} due in the next 7 days` : "Task cache unavailable"}
-      </p>
-    </div>
-  );
-}
-
-// ── Readouts: live counts for the sources that are on ────────────────────────
-
 type Readout = {
   key: string;
   label: string;
@@ -217,34 +123,29 @@ type Readout = {
   onOpen: () => void;
 };
 
+/** One line of counts; a count of zero is left out. */
 function Readouts({ readouts }: { readouts: Readout[] }) {
-  if (readouts.length === 0) return null;
+  const shown = readouts.filter((r) => r.setup || r.value !== 0);
+  if (shown.length === 0) return null;
   return (
-    <ul aria-label="Counts" className="dash-zone dash-readouts">
-      {readouts.map((r) => (
-        <li key={r.key} className="min-w-0">
+    <ul aria-label="Counts" className="flex flex-wrap gap-1.5">
+      {shown.map((r) => (
+        <li key={r.key}>
           <button
             type="button"
             onClick={r.onOpen}
             aria-label={r.setup
               ? `${r.label}: not connected. ${r.actionLabel}`
               : `${r.label}: ${r.value ?? "not cached"}. ${r.actionLabel}`}
-            className="dash-control dash-readout"
+            className="dash-control dash-panel flex items-center gap-1.5 px-3 py-1.5 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
+            <IndicatorLamp tone={r.setup ? "off" : r.alarm && r.value ? "danger" : r.value ? "neutral" : "off"} />
             {r.setup ? (
-              <span className="text-[14px] font-medium text-foreground underline decoration-muted-foreground underline-offset-4">set up</span>
+              <span className="font-medium text-foreground underline decoration-muted-foreground underline-offset-4">set up</span>
             ) : (
-              <span className={cn(
-                "dash-numeral text-[28px]",
-                r.value ? "text-foreground" : "text-muted-foreground",
-              )}>
-                {r.value ?? "—"}
-              </span>
+              <span className="text-[14px] font-semibold tabular-nums text-foreground">{r.value ?? "—"}</span>
             )}
-            <span className="flex items-center gap-1.5 text-[12px] lowercase text-muted-foreground">
-              <IndicatorLamp tone={r.setup ? "off" : r.alarm && r.value ? "danger" : r.value ? "neutral" : "off"} />
-              {r.label}
-            </span>
+            <span className="lowercase">{r.label}</span>
           </button>
         </li>
       ))}
@@ -287,7 +188,7 @@ function QueueMessage({ tone, title, body }: { tone: Lamp; title: string; body: 
 }
 
 /** Rows shown before "Show all". */
-const QUEUE_ROWS = 8;
+const QUEUE_ROWS = 5;
 
 function AttentionRow({
   item,
@@ -680,9 +581,7 @@ function WeekAgenda({
       </div>
       {!available ? (
         <QueueMessage tone="warning" title="Task cache unavailable" body="Your assigned tasks could not be read from the local cache." />
-      ) : issues.length === 0 ? (
-        <QueueMessage tone="success" title="Nothing else due this week" body="No assigned task is due between today and Saturday." />
-      ) : (
+      ) : issues.length === 0 ? null : (
         <ul className="dash-week-row-list pb-1">
           {issues.map((issue) => (
             <li key={issue.id}>
@@ -714,7 +613,7 @@ function WeekAgenda({
 
 // ── My tickets: what I am on, with its merge request ─────────────────────────
 
-const TICKET_ROWS = 8;
+const TICKET_ROWS = 5;
 
 function MyTickets({
   tickets,
@@ -796,38 +695,6 @@ function TicketCode({ host, pr }: LinkedPr) {
 
 // ── Sources: provider health below the fold ──────────────────────────────────
 
-function SourcesPanel({ sources }: { sources: SourceLamp[] }) {
-  const headingId = useId();
-  if (sources.length === 0) return null;
-  return (
-    <section aria-labelledby={headingId} className="dash-panel p-1">
-      <div className="px-4 pt-3 pb-2">
-        <SectionTitle id={headingId}>Sources</SectionTitle>
-      </div>
-      <ul className="dash-week-row-list pb-1">
-        {sources.map((s) => (
-          <li key={s.key}>
-            <button
-              type="button"
-              onClick={s.onOpen}
-              aria-label={`${s.name} ${s.status}: ${s.detail}`}
-              className="dash-control dash-source-row"
-            >
-              <IndicatorLamp tone={s.tone} />
-              <span className="text-[13px] font-medium text-foreground">{s.name}</span>
-              <span className="truncate text-[12px] text-muted-foreground">
-                {s.status}{s.detail ? ` · ${s.detail}` : ""}
-              </span>
-              <ChevronRight aria-hidden className="size-3.5 text-muted-foreground" />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** "Now", re-read on each minute boundary so Dhaka dates roll over on time. */
 function useDashboardNow(): Date {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -1139,6 +1006,25 @@ export function DashboardPage() {
   }
 
   const readouts: Readout[] = [];
+  if (active.tracker) {
+    readouts.push(
+      {
+        key: "overdue",
+        label: "Overdue",
+        value: taskDataAvailable ? metrics.overdue : null,
+        alarm: true,
+        actionLabel: "Open the agenda",
+        onOpen: () => setActiveView(weekView),
+      },
+      {
+        key: "due",
+        label: "Due this week",
+        value: taskDataAvailable ? dueDays.reduce((sum, day) => sum + day.count, 0) : null,
+        actionLabel: "Open the agenda",
+        onOpen: () => setActiveView(weekView),
+      },
+    );
+  }
   if (active.github || active.gitlab) {
     readouts.push({
       key: "reviews",
@@ -1185,25 +1071,14 @@ export function DashboardPage() {
 
   return (
     <main className="dashboard-surface drawer-scrollbar h-full overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3.5 px-6 pt-7 pb-10">
+      <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3 px-6 pt-5 pb-8">
         <header className="dash-head">
-          <h1 className="text-[26px] font-semibold leading-[1.2] tracking-[-0.03em] text-foreground">{dateLabel}</h1>
-          <SourceLamps sources={sources} />
+          <h1 className="text-[20px] font-semibold tracking-tight text-foreground">{dateLabel}</h1>
+          {/* Only sources that need something; working ones are not news. */}
+          <SourceLamps sources={sources.filter((source) => source.tone !== "success")} />
         </header>
 
-        {(active.tracker || readouts.length > 0) && (
-          <section aria-label="Overview" className="dash-panel dash-face p-1">
-            {active.tracker && (
-              <DialScale
-                days={dueDays}
-                overdue={taskDataAvailable ? metrics.overdue : null}
-                available={taskDataAvailable}
-                onOpen={() => setActiveView(weekView)}
-              />
-            )}
-            <Readouts readouts={readouts} />
-          </section>
-        )}
+        <Readouts readouts={readouts} />
 
         {assistantOn && <BriefPanel />}
 
@@ -1231,20 +1106,17 @@ export function DashboardPage() {
           />
         )}
 
-        <div className="dash-lower">
-          {active.tracker && (
-            <WeekAgenda
-              issues={preview}
-              workload={workload}
-              today={today}
-              onOpenIssue={(id) => setParams({ issue: id })}
-              onOpenWeek={() => setActiveView("calendar")}
-              onPlanWeek={assistantOn ? () => ask(PLAN_WEEK_PROMPT) : undefined}
-              available={taskDataAvailable}
-            />
-          )}
-          <SourcesPanel sources={sources} />
-        </div>
+        {active.tracker && (
+          <WeekAgenda
+            issues={preview}
+            workload={workload}
+            today={today}
+            onOpenIssue={(id) => setParams({ issue: id })}
+            onOpenWeek={() => setActiveView("calendar")}
+            onPlanWeek={assistantOn ? () => ask(PLAN_WEEK_PROMPT) : undefined}
+            available={taskDataAvailable}
+          />
+        )}
       </div>
     </main>
   );
