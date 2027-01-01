@@ -79,6 +79,7 @@ describe("phone events", () => {
     const onReopen = vi.fn();
     const onResync = vi.fn();
     const onChatText = vi.fn();
+    const onChatActivity = vi.fn();
     const onChatDone = vi.fn();
     const onChatError = vi.fn();
     const onApprovals = vi.fn();
@@ -95,6 +96,7 @@ describe("phone events", () => {
         onReopen,
         onResync,
         onChatText,
+        onChatActivity,
         onChatDone,
         onChatError,
         onApprovals,
@@ -113,6 +115,8 @@ describe("phone events", () => {
     expect(onReopen).not.toHaveBeenCalled();
 
     first.emit("chat-text", JSON.stringify({ channelId: 3, delta: "hi " }));
+    first.emit("chat-activity", JSON.stringify({ channelId: 3, event: { type: "thinking", delta: "hm" } }));
+    first.emit("chat-activity", JSON.stringify({ channelId: 3 }));
     first.emit("chat-done", JSON.stringify({ channelId: 3 }));
     first.emit("chat-error", JSON.stringify({ channelId: 4, error: "Stopped." }));
     first.emit("approvals", "{}");
@@ -120,6 +124,8 @@ describe("phone events", () => {
     first.emit("resync", "{}");
 
     expect(onChatText).toHaveBeenCalledWith(3, "hi ");
+    expect(onChatActivity).toHaveBeenCalledTimes(1);
+    expect(onChatActivity).toHaveBeenCalledWith(3, { type: "thinking", delta: "hm" });
     expect(onChatDone).toHaveBeenCalledWith(3);
     expect(onChatError).toHaveBeenCalledWith(4, "Stopped.");
     expect(onApprovals).toHaveBeenCalledTimes(1);

@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use super::doc_search::sync_docs_gpu_engine;
 use super::reports::get_llm_config_logic;
 use super::{AppState, CmdError};
-use crate::assistant::router::{ModelState, RouterError};
+use crate::assistant::router::{ChatEvent, ModelState, RouterError};
 use crate::assistant::triage::RankedItem;
 use crate::assistant::{
     approvals, channels, chat, engine, items, knowledge, projects, schedule, server, sessions,
@@ -327,11 +327,11 @@ pub async fn assistant_send(
     channel_id: i64,
     text: String,
     replace: bool,
-    on_text: Channel<String>,
+    on_event: Channel<ChatEvent>,
 ) -> Result<store::MessageRow, CmdError> {
     state.require(crate::modules::ModuleId::Llm)?;
-    chat::send(&app, channel_id, text, replace, &mut |chunk| {
-        let _ = on_text.send(chunk.to_string());
+    chat::send(&app, channel_id, text, replace, &mut |event| {
+        let _ = on_event.send(event);
     })
     .await
     .map_err(CmdError::Assistant)

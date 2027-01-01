@@ -1,0 +1,165 @@
+// What the assistant did on the way to an answer: shared by the desktop and web chats.
+// Thinking, arguments and results are other people's data, so they are only ever plain text.
+import { useState } from "react";
+
+export type ChatEvent =
+  | { type: "text"; delta: string }
+  | { type: "thinking"; delta: string }
+  | { type: "tool"; id: string; name: string; args: string }
+  | { type: "toolResult"; id: string; ok: boolean; result: string }
+  | { type: "context"; used: number; max: number | null };
+
+export type ToolStep = {
+  kind: "tool";
+  /** Only while the answer is being written. */
+  id?: string;
+  name: string;
+  args: string;
+  /** null while the tool is running. */
+  ok: boolean | null;
+  result: string;
+};
+
+export type ActivityStep = { kind: "thinking"; text: string } | ToolStep;
+
+export type ContextUse = { used: number; max: number | null };
+
+export type LiveActivity = { steps: ActivityStep[]; context: ContextUse | null };
+
+export const NO_ACTIVITY: LiveActivity = { steps: [], context: null };
+
+export function addChatEvents(live: LiveActivity, events: ChatEvent[]): LiveActivity {
+  const steps = [...live.steps];
+  let context = live.context;
+  for (const event of events) {
+    if (event.type === "thinking") {
+      const last = steps[steps.length - 1];
+      if (last?.kind === "thinking") {
+        steps[steps.length - 1] = { kind: "thinking", text: last.text + event.delta };
+      } else {
+        steps.push({ kind: "thinking", text: event.delta });
+      }
+    } else if (event.type === "tool") {
+      const { id, name, args } = event;
+      steps.push({ kind: "tool", id, name, args, ok: null, result: "" });
+    } else if (event.type === "toolResult") {
+      const at = steps.findIndex((s) => s.kind === "tool" && s.id === event.id && s.ok === null);
+      const step = steps[at];
+      if (step?.kind === "tool") {
+        steps[at] = { ...step, ok: event.ok, result: event.result };
+      }
+    } else if (event.type === "context") {
+      context = { used: event.used, max: event.max };
+    }
+  }
+  return { steps, context };
+}
+
+/** The context use saved with the newest answer, if the model server gave it. */
+export function latestContext(
+  messages: { role: string; contextUsed?: number | null; contextMax?: number | null }[],
+): ContextUse | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const { role, contextUsed, contextMax } = messages[i];
+    if (role === "assistant") {
+      return contextUsed == null ? null : { used: contextUsed, max: contextMax ?? null };
+    }
+  }
+  return null;
+}
+
+function shortCount(n: number): string {
+  if (n < 1_000) return String(n);
+  if (n >= 100_000) return `${Math.round(n / 1_000)}k`;
+  return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+}
+
+export function contextLine(context: ContextUse | null): string | null {
+  if (!context) return null;
+  const { used, max } = context;
+  if (!max) return `Context ${shortCount(used)} tokens`;
+  return `Context ${shortCount(used)} of ${shortCount(max)} · ${Math.round((used / max) * 100)}%`;
+}
+
+/** "search_mail" reads as "Search mail". */
+function toolName(name: string): string {
+  const words = name.replace(/[_-]+/g, " ").trim() || "tool";
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function summary(steps: ActivityStep[]): string {
+  const tools = steps.filter((s) => s.kind === "tool").length;
+  const parts: string[] = [];
+  if (tools < steps.length) parts.push("Thought");
+  if (tools > 0) parts.push(`${tools} ${tools === 1 ? "tool" : "tools"}`);
+  return parts.join(" · ");
+}
+
+function ToolRow({ step }: { step: ToolStep }) {
+  const [open, setOpen] = useState(false);
+  const state = step.ok === null ? "Running" : step.ok ? "Done" : "Failed";
+  return (
+    <>
+      <button
+        type="button"
+        className="activity-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="activity-chevron" aria-hidden="true">
+          ›
+        </span>
+        <span className="activity-name">{toolName(step.name)}</span>{" "}
+        <span className={`activity-state ${state.toLowerCase()}`}>{state}</span>
+      </button>
+      {open ? (
+        <div className="activity-detail">
+          <span>Arguments</span>
+          <pre tabIndex={0}>{step.args}</pre>
+          {step.ok !== null ? (
+            <>
+              <span>Result</span>
+              <pre tabIndex={0}>{step.result}</pre>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** Open while the answer is being written, one summary line afterwards. */
+export function ActivitySteps({ steps, live }: { steps: ActivityStep[]; live: boolean }) {
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = chosen ?? live;
+  if (steps.length === 0) return null;
+  // Not announced: a screen reader would otherwise read out every new word of the thinking.
+  return (
+    <div className="activity" aria-live="off">
+      <button
+        type="button"
+        className="activity-toggle"
+        aria-expanded={open}
+        onClick={() => setChosen(!open)}
+      >
+        <span className="activity-chevron" aria-hidden="true">
+          ›
+        </span>
+        <span>{summary(steps)}</span>
+      </button>
+      {open ? (
+        <ol className="activity-list">
+          {steps.map((step, index) => (
+            <li key={index}>
+              {step.kind === "thinking" ? (
+                <p className="activity-thinking">{step.text}</p>
+              ) : (
+                <ToolRow step={step} />
+              )}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+    </div>
+  );
+}

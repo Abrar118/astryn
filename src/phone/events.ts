@@ -1,3 +1,5 @@
+import type { ChatEvent } from "../lib/chatActivity";
+
 export const DHAKA_TZ = "Asia/Dhaka";
 
 export const RECONNECT_MS = 5_000;
@@ -15,6 +17,7 @@ export type EventSourceConstructor = new (url: string) => EventSourceLike;
 
 export interface PhoneEventHandlers {
   onChatText?: (channelId: number, delta: string) => void;
+  onChatActivity?: (channelId: number, event: ChatEvent) => void;
   onChatDone?: (channelId: number) => void;
   onChatError?: (channelId: number, error: string) => void;
   onApprovals?: () => void;
@@ -124,6 +127,16 @@ export function connectPhoneEvents(
       const data = parseJson((event as MessageEvent<unknown>).data);
       if (data && typeof data.channelId === "number" && typeof data.delta === "string") {
         handlers.onChatText?.(data.channelId, data.delta);
+      }
+    });
+
+    es.addEventListener("chat-activity", (event) => {
+      if (disposed || source !== es) {
+        return;
+      }
+      const data = parseJson((event as MessageEvent<unknown>).data);
+      if (data && typeof data.channelId === "number" && data.event && typeof data.event === "object") {
+        handlers.onChatActivity?.(data.channelId, data.event as ChatEvent);
       }
     });
 

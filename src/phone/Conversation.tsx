@@ -10,6 +10,13 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  ActivitySteps,
+  contextLine,
+  latestContext,
+  type ActivityStep,
+  type LiveActivity,
+} from "../lib/chatActivity";
+import {
   Conflict,
   SignedOut,
   cancelChat,
@@ -29,7 +36,10 @@ export const MAX_MESSAGE_CHARS = 8_000;
 export interface ActiveStream {
   channelId: number;
   text: string;
+  activity?: LiveActivity;
 }
+
+const NO_STEPS: ActivityStep[] = [];
 
 export interface ConversationProps {
   channel: ChannelView;
@@ -105,6 +115,7 @@ export const MessageList = memo(function MessageList({
             ) : (
               <div className="msg it">
                 <span className="sr">Astryn: </span>
+                <ActivitySteps steps={msg.activity ?? NO_STEPS} live={false} />
                 {msg.content}
               </div>
             )}
@@ -115,10 +126,17 @@ export const MessageList = memo(function MessageList({
   );
 });
 
-export const StreamingMessage = memo(function StreamingMessage({ text }: { text: string }) {
+export const StreamingMessage = memo(function StreamingMessage({
+  text,
+  steps,
+}: {
+  text: string;
+  steps: ActivityStep[];
+}) {
   return (
     <div className="msg it">
       <span className="sr">Astryn: </span>
+      <ActivitySteps steps={steps} live />
       <span>{text}</span>
       <span className="cursor" aria-hidden="true" />
     </div>
@@ -135,6 +153,7 @@ export interface ComposerProps {
   sending: boolean;
   firstLoad: boolean;
   sendError: string | null;
+  contextText: string | null;
   wide?: boolean;
   onDraftChange: (channelId: number, value: string) => void;
   onClearSendError: () => void;
@@ -154,6 +173,7 @@ export const Composer = memo(function Composer({
   sending,
   firstLoad,
   sendError,
+  contextText,
   wide = false,
   onDraftChange,
   onClearSendError,
@@ -254,6 +274,7 @@ export const Composer = memo(function Composer({
           </button>
         )}
       </form>
+      {contextText ? <p className="context-line">{contextText}</p> : null}
     </div>
   );
 });
@@ -286,6 +307,10 @@ export function Conversation({
   const isMain = channel.id === MAIN_CHANNEL_ID;
   const streamingHere = streaming !== null && streaming.channelId === channel.id;
   const streamingText = streamingHere ? streaming.text : "";
+  const streamingSteps = (streamingHere ? streaming.activity?.steps : null) ?? NO_STEPS;
+  const contextText = contextLine(
+    (streamingHere ? streaming.activity?.context : null) ?? latestContext(messages),
+  );
   const otherStreamChannelId =
     streaming !== null && streaming.channelId !== channel.id ? streaming.channelId : null;
   const otherStreamChannel = useMemo(
@@ -366,7 +391,7 @@ export function Conversation({
     if (nearBottomRef.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [channel.id, messages.length, streamingText]);
+  }, [channel.id, messages.length, streamingText, streamingSteps]);
 
   // Keep pinned to the bottom when the text reflows, for example after resizing the window.
   useEffect(() => {
@@ -558,6 +583,7 @@ export function Conversation({
     "layer",
     "in-channel",
     hasNote ? "has-note" : "",
+    contextText ? "has-context" : "",
     wide ? "wide-conv" : "",
   ]
     .filter(Boolean)
@@ -615,7 +641,16 @@ export function Conversation({
         aria-label={`Conversation in ${channel.name}`}
         onScroll={handleScroll}
       >
-        <div ref={threadRef} className="thread">
+        <div
+          ref={threadRef}
+          className="thread"
+          onClickCapture={(event) => {
+            // Opening a step of an old answer must not jump to the bottom.
+            if (!streamingHere && (event.target as Element).closest(".activity")) {
+              nearBottomRef.current = false;
+            }
+          }}
+        >
           {loading && messages.length === 0 && !streamingHere ? (
             <p className="hello" role="status">
               Loading conversation…
@@ -637,7 +672,7 @@ export function Conversation({
 
           <MessageList messages={messages} />
 
-          {streamingHere ? <StreamingMessage text={streamingText} /> : null}
+          {streamingHere ? <StreamingMessage text={streamingText} steps={streamingSteps} /> : null}
         </div>
       </div>
 
@@ -651,6 +686,7 @@ export function Conversation({
         sending={sending}
         firstLoad={firstLoad}
         sendError={sendError}
+        contextText={contextText}
         wide={wide}
         onDraftChange={onDraftChange}
         onClearSendError={handleClearSendError}

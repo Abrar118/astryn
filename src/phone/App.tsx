@@ -35,6 +35,7 @@ import {
   type ReminderRow,
 } from "./api";
 import { connectPhoneEvents } from "./events";
+import { NO_ACTIVITY, addChatEvents, type ChatEvent } from "../lib/chatActivity";
 import { useKeyboardInset } from "./keyboard";
 import { Icon, StatusMark, TabBar, type TabId } from "./ui";
 
@@ -150,7 +151,8 @@ export function App() {
   const chatCacheRef = useRef<Map<number, MessageRow[]>>(new Map());
   const messagesRef = useRef<MessageRow[]>(messages);
   messagesRef.current = messages;
-  const streamBufRef = useRef<ActiveStream | null>(null);
+  /** What arrived since the last frame. */
+  const streamBufRef = useRef<{ channelId: number; text: string; events: ChatEvent[] } | null>(null);
   const streamFlushRafRef = useRef<number | null>(null);
   const streamFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** The question being answered. The PC saves it only together with its answer. */
@@ -177,11 +179,14 @@ export function App() {
       return;
     }
     streamBufRef.current = null;
-    setStreaming((prev) =>
-      prev && prev.channelId === pending.channelId
-        ? { channelId: pending.channelId, text: prev.text + pending.text }
-        : { channelId: pending.channelId, text: pending.text },
-    );
+    setStreaming((prev) => {
+      const base = prev && prev.channelId === pending.channelId ? prev : null;
+      return {
+        channelId: pending.channelId,
+        text: (base?.text ?? "") + pending.text,
+        activity: addChatEvents(base?.activity ?? NO_ACTIVITY, pending.events),
+      };
+    });
   }, [cancelStreamFlush]);
 
   const dropStreamBuffer = useCallback(
@@ -216,6 +221,13 @@ export function App() {
       cancelStreamFlush();
     };
   }, [cancelStreamFlush]);
+
+  const streamBuffer = useCallback((channelId: number) => {
+    if (streamBufRef.current?.channelId !== channelId) {
+      streamBufRef.current = { channelId, text: "", events: [] };
+    }
+    return streamBufRef.current;
+  }, []);
 
   useEffect(() => {
     const worker = navigator.serviceWorker;
@@ -575,11 +587,11 @@ export function App() {
         setConnected(isOnline);
       },
       onChatText: (channelId, delta) => {
-        if (streamBufRef.current && streamBufRef.current.channelId === channelId) {
-          streamBufRef.current.text += delta;
-        } else {
-          streamBufRef.current = { channelId, text: delta };
-        }
+        streamBuffer(channelId).text += delta;
+        scheduleStreamFlush();
+      },
+      onChatActivity: (channelId, event) => {
+        streamBuffer(channelId).events.push(event);
         scheduleStreamFlush();
       },
       onChatDone: (channelId) => {
@@ -648,6 +660,7 @@ export function App() {
     scheduleStreamFlush,
     settleSent,
     showToast,
+    streamBuffer,
   ]);
 
   const handleOpenChannel = useCallback(

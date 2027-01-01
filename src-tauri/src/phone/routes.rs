@@ -24,6 +24,7 @@ use super::events::{Events, PhoneEvent};
 use super::guard::{self, SessionId, SESSION_COOKIE_NAME};
 use super::pairing::Pairing;
 use super::{push, store};
+use crate::assistant::router::ChatEvent;
 use crate::assistant::triage::RankedItem;
 use crate::assistant::{approvals, channels, chat, store as assistant_store, triage};
 use crate::commands::assistant::{
@@ -120,7 +121,7 @@ pub trait Backend: Send + Sync + 'static {
         &self,
         channel_id: i64,
         text: String,
-        on_text: Box<dyn FnMut(&str) + Send>,
+        on_event: Box<dyn FnMut(ChatEvent) + Send>,
     ) -> BoxFuture<'static, Result<assistant_store::MessageRow, String>>;
     fn chat_cancel(&self);
     fn list_approvals(&self) -> BoxFuture<'static, Result<Vec<ApprovalView>, CmdError>>;
@@ -219,12 +220,12 @@ impl Backend for TauriBackend {
         &self,
         channel_id: i64,
         text: String,
-        on_text: Box<dyn FnMut(&str) + Send>,
+        on_event: Box<dyn FnMut(ChatEvent) + Send>,
     ) -> BoxFuture<'static, Result<assistant_store::MessageRow, String>> {
         let app = self.app.clone();
         Box::pin(async move {
-            let mut on_text = on_text;
-            chat::send(&app, channel_id, text, false, &mut |chunk| on_text(chunk)).await
+            let mut on_event = on_event;
+            chat::send(&app, channel_id, text, false, &mut |event| on_event(event)).await
         })
     }
 
@@ -773,10 +774,10 @@ async fn post_chat(State(ctx): State<Arc<PhoneCtx>>, req: Request) -> Response {
     let fut = ctx.backend.chat_send(
         channel_id,
         clean_text,
-        Box::new(move |chunk| {
-            events_for_chunk.send(PhoneEvent::ChatText {
-                channel_id,
-                delta: chunk.to_string(),
+        Box::new(move |event| {
+            events_for_chunk.send(match event {
+                ChatEvent::Text { delta } => PhoneEvent::ChatText { channel_id, delta },
+                event => PhoneEvent::ChatActivity { channel_id, event },
             });
         }),
     );

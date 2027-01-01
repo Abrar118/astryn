@@ -1,3 +1,4 @@
+import type { ActivityStep, ChatEvent } from "../lib/chatActivity";
 import type { NewsPage, NewsTopic, StoryView } from "../lib/newsTypes";
 
 export type { NewsPage, NewsTopic, StoryView };
@@ -108,6 +109,9 @@ export interface MessageRow {
   role: string;
   content: string;
   createdAt: string;
+  activity?: ActivityStep[] | null;
+  contextUsed?: number | null;
+  contextMax?: number | null;
 }
 
 export interface ChatBody {
@@ -145,6 +149,7 @@ export interface ReminderRow {
 
 export type PhoneSseEvent =
   | { event: "chat-text"; data: { channelId: number; delta: string } }
+  | { event: "chat-activity"; data: { channelId: number; event: ChatEvent } }
   | { event: "chat-done"; data: { channelId: number } }
   | { event: "chat-error"; data: { channelId: number; error: string } }
   | { event: "approvals"; data: Record<string, never> }

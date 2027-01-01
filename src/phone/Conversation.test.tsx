@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Conversation } from "./Conversation";
+import { Conversation, type ActiveStream } from "./Conversation";
 import type { ChannelView, MessageRow } from "./api";
 
 const renderCounter = vi.hoisted(() => ({ dayKeyCalls: 0 }));
@@ -382,6 +382,69 @@ describe("Conversation", () => {
     await waitFor(() => {
       expect(onMessageSent).toHaveBeenCalledWith(2, "Hello wide");
     });
+  });
+
+  it("shows an answer's steps folded or live, with the context use as plain text", () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { ok: true }));
+    const messages: MessageRow[] = [
+      {
+        id: 1,
+        role: "assistant",
+        content: "Found it.",
+        createdAt: "2026-12-30T03:00:00Z",
+        activity: [
+          { kind: "thinking", text: "<img src=x> **hmm**" },
+          { kind: "tool", name: "search_mail", args: "{}", ok: false, result: "Error: offline" },
+        ],
+        contextUsed: 12_400,
+        contextMax: 131_072,
+      },
+    ];
+    const view = (streaming: ActiveStream | null) => (
+      <Conversation
+        channel={WORK_CHANNEL}
+        channels={[MAIN_CHANNEL, WORK_CHANNEL]}
+        messages={messages}
+        loading={false}
+        loadError={null}
+        draft=""
+        streaming={streaming}
+        onDraftChange={vi.fn()}
+        onBack={vi.fn()}
+        onOpenChannel={vi.fn()}
+        onChannelUpdated={vi.fn()}
+        onChannelDeleted={vi.fn()}
+        onChannelRead={vi.fn()}
+        onMessageSent={vi.fn()}
+        onStopRequested={vi.fn()}
+        onSignedOut={vi.fn()}
+      />
+    );
+
+    const { container, rerender } = render(view(null));
+    expect(screen.getByText("Context 12.4k of 131k · 9%")).toBeInTheDocument();
+    const summary = screen.getByRole("button", { name: /Thought · 1 tool/ });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(summary);
+    fireEvent.click(screen.getByRole("button", { name: /Search mail Failed/ }));
+    expect(screen.getByText("Error: offline")).toBeInTheDocument();
+    expect(screen.getByText("<img src=x> **hmm**")).toBeInTheDocument();
+    expect(container.querySelector("img")).toBeNull();
+    // The conversation is a live log; thinking must not be read out word by word.
+    expect(container.querySelector(".activity")).toHaveAttribute("aria-live", "off");
+
+    rerender(
+      view({
+        channelId: WORK_CHANNEL.id,
+        text: "",
+        activity: {
+          steps: [{ kind: "tool", id: "a", name: "list_mail", args: "{}", ok: null, result: "" }],
+          context: { used: 500, max: null },
+        },
+      }),
+    );
+    expect(screen.getByRole("button", { name: /List mail Running/ })).toBeInTheDocument();
+    expect(screen.getByText("Context 500 tokens")).toBeInTheDocument();
   });
 
   it("does not re-render MessageList while streaming or typing", () => {
