@@ -795,6 +795,8 @@ export type DocHit = {
   snippet: string;
   /** Other sections of the same file that also matched. */
   more: number;
+  /** True when this hit matched by file name or path. */
+  nameMatch: boolean;
 };
 
 /** `hybrid` when meaning-based search contributed, `keyword` when only words were matched. */
@@ -1263,10 +1265,18 @@ export type GmailMessage = {
   sent: boolean;
 };
 
+export type GmailCatchUp = {
+  accountId: string;
+  email: string | null;
+  remaining: number;
+};
+
 export type GmailSyncSummary = {
   unreadThreads: number;
   incremental: boolean;
   accounts: AccountSyncResult[];
+  catchingUp: GmailCatchUp[];
+  rateLimited: boolean;
 };
 
 export const syncGmail = (): Promise<GmailSyncSummary> => invoke("sync_gmail");

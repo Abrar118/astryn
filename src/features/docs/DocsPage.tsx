@@ -484,7 +484,7 @@ export function DocsPage({
                     onChange={(e) => setSearch(e.target.value)}
                     onKeyDown={(e) => e.key === "Escape" && setSearch("")}
                     aria-label="Search docs"
-                    placeholder="Search docs…"
+                    placeholder="Search file names and text…"
                     className="w-full bg-transparent text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none"
                   />
                   {search && (

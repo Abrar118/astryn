@@ -163,7 +163,8 @@ export function GmailPage() {
 
   const threads = inbox?.threads ?? [];
   const showAccount = accounts.length > 1;
-  const failedAccounts = sync.data?.accounts.filter((a) => !a.ok) ?? [];
+  const failedAccounts = sync.data?.accounts.filter((a) => !a.ok && a.error !== "rate_limited") ?? [];
+  const catchUpLeft = (sync.data?.catchingUp ?? []).reduce((sum, a) => sum + a.remaining, 0);
   const connectedState =
     accounts.some((a) => a.state === "connected")
       ? "connected"
@@ -204,6 +205,11 @@ export function GmailPage() {
                 <IndicatorLamp tone="warning" />
                 <span className="min-w-0 truncate">Sync failed: {formatAccountFailures(failedAccounts)}</span>
               </div>
+            )}
+            {catchUpLeft > 0 && (
+              <p role="status" className="dash-zone px-4 py-2 text-[12px] text-muted-foreground">
+                Reading older mail: {catchUpLeft} {catchUpLeft === 1 ? "message" : "messages"} left.
+              </p>
             )}
             <div role="group" aria-label="Category" className="dash-zone flex flex-wrap gap-1 px-4 py-3">
               {filters.map((f) => {

@@ -15,6 +15,7 @@ import {
   syncGoogleChat,
   syncGoogleTasks,
   type AccountSyncResult,
+  type GmailSyncSummary,
   type GoogleAccountStatus,
   type GoogleStatus,
   type IssueFilters,
@@ -218,20 +219,28 @@ export function useGmailInbox() {
   return useQuery({ queryKey: ["gmail-inbox"], queryFn: listGmailInbox, enabled: on });
 }
 
-/** Background Gmail sync (incremental after the first): on mount and every 5 min while ready. */
+export const GMAIL_CATCH_UP_MS = 65_000;
+export const GMAIL_SYNC_MS = 5 * 60_000;
+
+/** Poll every 65s while any Gmail account is catching up, else every 5 min. */
+export function gmailRefetchInterval(data: GmailSyncSummary | undefined): number {
+  return (data?.catchingUp.length ?? 0) > 0 ? GMAIL_CATCH_UP_MS : GMAIL_SYNC_MS;
+}
+
+/** Background Gmail sync (incremental after the first): on mount, every 65s while catching up, else every 5 min. */
 export function useGmailSync(enabled: boolean) {
   const qc = useQueryClient();
   const on = useModules().isActive("gmail");
   const sync = useQuery({
     queryKey: ["gmail-sync"],
     enabled: enabled && on,
-    refetchInterval: 5 * 60_000,
+    refetchInterval: (query) => gmailRefetchInterval(query.state.data),
     refetchOnWindowFocus: false,
     retry: false,
     queryFn: async () => {
       const r = await syncGmail();
       await qc.invalidateQueries({ queryKey: ["gmail-inbox"] });
-      const failed = r.accounts.filter((a) => !a.ok);
+      const failed = r.accounts.filter((a) => !a.ok && a.error !== "rate_limited");
       if (failed.length > 0) {
         gooeyToast.error("Couldn't refresh Gmail", { description: formatAccountFailures(failed) });
       }

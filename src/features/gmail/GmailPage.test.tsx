@@ -84,7 +84,11 @@ function setup(
   ready = true,
   data: GmailInbox | undefined = inbox,
   accounts: GoogleAccountStatus[] = [acct1],
-  syncData?: { accounts: { accountId: string; email: string | null; ok: boolean; error: string | null; message: string | null }[] },
+  syncData?: {
+    accounts: { accountId: string; email: string | null; ok: boolean; error: string | null; message: string | null }[];
+    catchingUp?: { accountId: string; email: string | null; remaining: number }[];
+    rateLimited?: boolean;
+  },
 ) {
   hooks.useGoogleReady.mockReturnValue({ ready, needsReconnect: false, loaded: true, accounts });
   hooks.useGmailInbox.mockReturnValue({ data });
@@ -122,6 +126,23 @@ describe("GmailPage", () => {
     });
     render(<GmailPage />);
     expect(screen.getByRole("alert").textContent).toContain("work@corp.example");
+  });
+
+  it("shows a quiet status line summing remaining catch-up messages across accounts", () => {
+    setup(true, inbox, [acct1, acct2], {
+      accounts: [
+        { accountId: "a1", email: "work@corp.example", ok: true, error: null, message: null },
+        { accountId: "a2", email: "home@gmail.example", ok: true, error: null, message: null },
+      ],
+      catchingUp: [
+        { accountId: "a1", email: "work@corp.example", remaining: 220 },
+        { accountId: "a2", email: "home@gmail.example", remaining: 120 },
+      ],
+      rateLimited: true,
+    });
+    render(<GmailPage />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Reading older mail: 340 messages left.").getAttribute("role")).toBe("status");
   });
 
   it("filters by category", () => {

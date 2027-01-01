@@ -330,16 +330,28 @@ describe("DocsPage search", () => {
 
   it("replaces the tree with matches and opens the clicked file", async () => {
     state.hits = [
-      { sourceId: CORE.id, path: "policy.md", title: "policy", headingPath: "Leave", startLine: 3, snippet: "vacation days", more: 1 },
+      { sourceId: CORE.id, path: "policy.md", title: "policy", headingPath: "Leave", startLine: 3, snippet: "vacation days", more: 1, nameMatch: false },
     ];
     state.content[`${CORE.id}:policy.md`] = "# Policy";
     render(<DocsPage />);
+    expect(screen.getByPlaceholderText("Search file names and text…")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Search docs"), { target: { value: "vacation" } });
 
     fireEvent.click(await screen.findByText("vacation days"));
     expect(screen.getByText("+1 more section")).toBeTruthy();
     expect(screen.getByTestId("doc").textContent).toBe("# Policy");
     expect(screen.getByTestId("doc").getAttribute("data-line")).toBe("3"); // opens at the match
+  });
+
+  it("shows the folder path under the title for a file name match", async () => {
+    state.hits = [
+      { sourceId: CORE.id, path: "finance/annual-report.pdf", title: "annual-report", headingPath: "Ignored", startLine: 1, snippet: "finance", more: 0, nameMatch: true },
+    ];
+    render(<DocsPage />);
+    fireEvent.change(screen.getByLabelText("Search docs"), { target: { value: "annual" } });
+    expect(await screen.findByText("annual-report")).toBeTruthy();
+    expect(screen.getByText("finance")).toBeTruthy();
+    expect(screen.queryByText("Ignored")).toBeNull();
   });
 
   it("clears the search box from the cross button", () => {
@@ -355,7 +367,7 @@ describe("DocsPage search", () => {
   it("says so when nothing matches", async () => {
     render(<DocsPage />);
     fireEvent.change(screen.getByLabelText("Search docs"), { target: { value: "zzz" } });
-    expect(await screen.findByText("No matches.")).toBeTruthy();
+    expect(await screen.findByText("No files or text match.")).toBeTruthy();
   });
 });
 

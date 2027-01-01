@@ -17,7 +17,7 @@ export function DocSearchResults({
     return (
       <p role="status" className="flex items-start gap-2.5 px-4 py-3 text-[13px] text-muted-foreground">
         <IndicatorLamp tone="off" className="mt-1.5" />
-        {pending ? "Searching…" : "No matches."}
+        {pending ? "Searching…" : "No files or text match."}
       </p>
     );
   }
@@ -34,14 +34,22 @@ export function DocSearchResults({
             }`}
           >
             <span className="truncate text-[13px] text-foreground">{h.title}</span>
-            {h.headingPath && (
-              <span className="truncate text-[12px] text-muted-foreground">{h.headingPath}</span>
-            )}
-            <span className="line-clamp-2 text-[12px] text-muted-foreground">{h.snippet}</span>
-            {h.more > 0 && (
-              <span className="text-[12px] tabular-nums text-muted-foreground">
-                +{h.more} more section{h.more === 1 ? "" : "s"}
-              </span>
+            {h.nameMatch ? (
+              h.snippet && (
+                <span className="truncate text-[12px] text-muted-foreground">{h.snippet}</span>
+              )
+            ) : (
+              <>
+                {h.headingPath && (
+                  <span className="truncate text-[12px] text-muted-foreground">{h.headingPath}</span>
+                )}
+                <span className="line-clamp-2 text-[12px] text-muted-foreground">{h.snippet}</span>
+                {h.more > 0 && (
+                  <span className="text-[12px] tabular-nums text-muted-foreground">
+                    +{h.more} more section{h.more === 1 ? "" : "s"}
+                  </span>
+                )}
+              </>
             )}
           </button>
         </li>
