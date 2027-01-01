@@ -150,6 +150,9 @@ fn build_http_client() -> Result<Client, String> {
         .no_proxy()
         .redirect(Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
+        // The runtime only runs during a request, so it can't see the server close
+        // an idle connection; reusing one after a pause would fail.
+        .pool_max_idle_per_host(0)
         .build()
         .map_err(|e| format!("http client: {e}"))
 }
@@ -335,6 +338,33 @@ impl Embedder for LlamaEmbedder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_after_a_pause_opens_a_new_connection() {
+        use std::io::{Read, Write};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        // Answers once per connection, then closes it without announcing that.
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut s, _) = listener.accept().unwrap();
+                let _ = s.read(&mut [0u8; 4096]);
+                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .unwrap();
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let http = build_http_client().unwrap();
+        for _ in 0..2 {
+            let send = http.post(&url).body("x").send();
+            rt.block_on(async { send.await.unwrap().text().await.unwrap() });
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        server.join().unwrap();
+    }
 
     #[test]
     fn split_batches_enforces_count_and_token_limits() {
