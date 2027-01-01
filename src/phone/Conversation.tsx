@@ -12,6 +12,8 @@ import {
 import {
   ActivitySteps,
   contextLine,
+  ContextRing,
+  type ContextUse,
   latestContext,
   type ActivityStep,
   type LiveActivity,
@@ -153,7 +155,7 @@ export interface ComposerProps {
   sending: boolean;
   firstLoad: boolean;
   sendError: string | null;
-  contextText: string | null;
+  context: ContextUse | null;
   wide?: boolean;
   onDraftChange: (channelId: number, value: string) => void;
   onClearSendError: () => void;
@@ -173,7 +175,7 @@ export const Composer = memo(function Composer({
   sending,
   firstLoad,
   sendError,
-  contextText,
+  context,
   wide = false,
   onDraftChange,
   onClearSendError,
@@ -274,7 +276,12 @@ export const Composer = memo(function Composer({
           </button>
         )}
       </form>
-      {contextText ? <p className="context-line">{contextText}</p> : null}
+      {context ? (
+        <p className="context-line">
+          <ContextRing context={context} />
+          {contextLine(context)}
+        </p>
+      ) : null}
     </div>
   );
 });
@@ -308,9 +315,9 @@ export function Conversation({
   const streamingHere = streaming !== null && streaming.channelId === channel.id;
   const streamingText = streamingHere ? streaming.text : "";
   const streamingSteps = (streamingHere ? streaming.activity?.steps : null) ?? NO_STEPS;
-  const contextText = contextLine(
-    (streamingHere ? streaming.activity?.context : null) ?? latestContext(messages),
-  );
+  const context =
+    (streamingHere ? streaming.activity?.context : null) ?? latestContext(messages);
+  const contextText = contextLine(context);
   const otherStreamChannelId =
     streaming !== null && streaming.channelId !== channel.id ? streaming.channelId : null;
   const otherStreamChannel = useMemo(
@@ -686,7 +693,7 @@ export function Conversation({
         sending={sending}
         firstLoad={firstLoad}
         sendError={sendError}
-        contextText={contextText}
+        context={context}
         wide={wide}
         onDraftChange={onDraftChange}
         onClearSendError={handleClearSendError}

@@ -81,6 +81,25 @@ export function contextLine(context: ContextUse | null): string | null {
   return `Context ${shortCount(used)} of ${shortCount(max)} · ${Math.round((used / max) * 100)}%`;
 }
 
+/** How full the context is, drawn as a ring. Nothing if the size is unknown. */
+export function ContextRing({ context }: { context: ContextUse | null }) {
+  if (!context?.max) return null;
+  const share = Math.min(context.used / context.max, 1);
+  const ring = { cx: 8, cy: 8, r: 6, fill: "none", strokeWidth: 2.5 };
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" style={{ flex: "none", transform: "rotate(-90deg)" }}>
+      <circle {...ring} stroke="currentColor" strokeOpacity="0.25" />
+      <circle
+        {...ring}
+        stroke={share >= 0.9 ? "var(--destructive)" : "var(--primary, var(--accent))"}
+        strokeLinecap="round"
+        pathLength={100}
+        strokeDasharray={`${share * 100} 100`}
+      />
+    </svg>
+  );
+}
+
 /** "search_mail" reads as "Search mail". */
 function toolName(name: string): string {
   const words = name.replace(/[_-]+/g, " ").trim() || "tool";
