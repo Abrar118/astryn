@@ -16,6 +16,7 @@ pub mod server;
 pub mod sessions;
 pub mod skills;
 pub mod store;
+pub mod tasks;
 pub mod tools;
 pub mod triage;
 pub mod week;

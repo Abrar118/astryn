@@ -8,6 +8,7 @@ import {
 } from "./api";
 import { formatDhakaDateTime } from "./events";
 import { Icon, Segmented, Sheet, StatusMark, type StatusKind } from "./ui";
+import { approvalKindLabel } from "../lib/approvalLabels";
 import { pageChange } from "../lib/lineDiff";
 
 const LONG_TEXT_CHARS = 240;
@@ -43,10 +44,6 @@ function isLongString(value: string): boolean {
 /** Direction overrides can make text read differently from what will be sent. */
 function showHidden(text: string): string {
   return text.replace(/[\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "\uFFFD");
-}
-
-function formatKindLabel(kind: string): string {
-  return kind.replace(/[_-]+/g, " ").trim() || "request";
 }
 
 function historyStatus(status: string): { label: string; kind: StatusKind } {
@@ -420,7 +417,7 @@ export function Approvals({
                 >
                   <div className="legend">
                     <StatusMark kind="wait" />
-                    Needs your OK · {formatKindLabel(approval.kind)}
+                    Needs your OK · {approvalKindLabel(approval.kind)}
                     {createdLabel ? (
                       <>
                         {" · "}

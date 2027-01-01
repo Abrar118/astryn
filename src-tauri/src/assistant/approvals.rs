@@ -15,7 +15,7 @@ use time::format_description::well_known::{Iso8601, Rfc3339};
 use time::{Date, Duration, OffsetDateTime, UtcOffset};
 
 use super::store::{self, ApprovalRow};
-use super::{engine, knowledge, pull_request, sessions, skills, tools};
+use super::{engine, knowledge, pull_request, sessions, skills, tasks, tools};
 use crate::agent_tools;
 use crate::agent_tools::tools::Gate;
 use crate::commands::AppState;
@@ -77,8 +77,8 @@ fn is_bidi(c: char) -> bool {
 }
 
 /// Put text on one line, drop control and bidi-override characters, and cut at
-/// 200 characters with an ellipsis.
-fn clean_text(s: &str) -> String {
+/// `max` characters with an ellipsis.
+pub(crate) fn clean_text_max(s: &str, max: usize) -> String {
     let mut out = String::with_capacity(s.len());
     let mut pending_space = false;
     for c in s.chars() {
@@ -100,16 +100,22 @@ fn clean_text(s: &str) -> String {
         }
         out.push(c);
     }
-    if out.chars().count() > MAX_SUMMARY_TEXT_CHARS {
+    if max > 0 && out.chars().count() > max {
         let cut = out
             .char_indices()
-            .nth(MAX_SUMMARY_TEXT_CHARS - 1)
+            .nth(max - 1)
             .map(|(i, _)| i)
             .unwrap_or(out.len());
         out.truncate(cut);
         out.push('…');
     }
     out
+}
+
+/// Put text on one line, drop control and bidi-override characters, and cut at
+/// 200 characters with an ellipsis.
+pub(crate) fn clean_text(s: &str) -> String {
+    clean_text_max(s, MAX_SUMMARY_TEXT_CHARS)
 }
 
 fn cut_chars(s: &str, max: usize) -> String {
@@ -410,7 +416,7 @@ fn short_month(m: time::Month) -> &'static str {
     }
 }
 
-fn format_short_date(d: Date) -> String {
+pub(crate) fn format_short_date(d: Date) -> String {
     format!(
         "{} {} {} {}",
         short_weekday(d.weekday()),
@@ -527,6 +533,88 @@ pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
             req_str(obj, "toStatus")?
         )),
         "reschedule_task" => summarize_reschedule_task(obj),
+        "create_task" => {
+            let req = tasks::validate_create_task(args)?;
+            let fallback_list = req.list_id.as_deref().map(|id| tasks::OptionItem {
+                id: id.to_string(),
+                name: id.to_string(),
+            });
+            let (_, summary) =
+                tasks::build_create_payload_and_summary(&req, None, fallback_list.as_ref())?;
+            Ok(summary)
+        }
+        "edit_task" => {
+            let req = tasks::validate_edit_task(args)?;
+            let placeholder = tasks::CachedTask {
+                source: req.source.clone(),
+                id: req.id.clone(),
+                identifier: req.id.clone(),
+                title: req.id.clone(),
+                description: None,
+                due_date: None,
+                priority: 0,
+                state_id: None,
+                state_name: None,
+                state_type: String::new(),
+                assignee_id: None,
+                assignee_name: None,
+                team_id: None,
+                team_key: None,
+                list_name: None,
+                project_id: None,
+                project_name: None,
+                labels: Vec::new(),
+                url: String::new(),
+            };
+            let (_, summary) = tasks::build_edit_payload_and_summary(&req, &placeholder, None)?;
+            Ok(summary)
+        }
+        "delete_task_item" => {
+            let req = tasks::validate_delete_task(args)?;
+            let placeholder = tasks::CachedTask {
+                source: req.source.clone(),
+                id: req.id.clone(),
+                identifier: req.id.clone(),
+                title: req.id.clone(),
+                description: None,
+                due_date: None,
+                priority: 0,
+                state_id: None,
+                state_name: None,
+                state_type: String::new(),
+                assignee_id: None,
+                assignee_name: None,
+                team_id: None,
+                team_key: None,
+                list_name: None,
+                project_id: None,
+                project_name: None,
+                labels: Vec::new(),
+                url: String::new(),
+            };
+            Ok(tasks::build_delete_summary(&placeholder))
+        }
+        "comment_on_linear_issue" => {
+            let req = tasks::validate_comment(args)?;
+            let verb = if req.reply_to.is_some() {
+                "Reply to comment on Linear"
+            } else {
+                "Comment on Linear"
+            };
+            Ok(format!(
+                "{verb} {}: {}",
+                clean_text(&req.id),
+                tasks::text_preview(&req.body)
+            ))
+        }
+        "complete_reminder" => {
+            let id = tasks::validate_reminder_id(args)?;
+            Ok(format!("Complete reminder #{id}"))
+        }
+        "delete_reminder" => {
+            let id = tasks::validate_reminder_id(args)?;
+            Ok(format!("Delete reminder #{id}"))
+        }
         "start_coding_session" => {
             let tool = req_str(obj, "tool")?;
             let project_id = obj
@@ -764,6 +852,26 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
         tools::validate_reschedule(args, now)?;
         return Ok(());
     }
+    if kind == "create_task" {
+        tasks::validate_create_task(args)?;
+        return Ok(());
+    }
+    if kind == "edit_task" {
+        tasks::validate_edit_task(args)?;
+        return Ok(());
+    }
+    if kind == "delete_task_item" {
+        tasks::validate_delete_task(args)?;
+        return Ok(());
+    }
+    if kind == "comment_on_linear_issue" {
+        tasks::validate_comment(args)?;
+        return Ok(());
+    }
+    if matches!(kind, "complete_reminder" | "delete_reminder") {
+        tasks::validate_reminder_id(args)?;
+        return Ok(());
+    }
     let tool = agent_tools::tools::TOOLS
         .iter()
         .find(|t| t.name == kind)
@@ -894,6 +1002,27 @@ async fn target_name(
     sqlx::query_scalar(sql).bind(id).fetch_optional(pool).await
 }
 
+/// Store a validated approval row and summary, reusing an identical pending row.
+pub(crate) async fn store_pending(
+    pool: &SqlitePool,
+    kind: &str,
+    args: &Value,
+    summary: String,
+    now: &str,
+) -> Result<(i64, String), String> {
+    let payload = serde_json::to_string(args).map_err(|_| "Invalid arguments.".to_string())?;
+    if let Some(existing) = find_pending(pool, kind, &payload)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+    {
+        return Ok(existing);
+    }
+    let id = store::add_approval(pool, kind, &payload, &summary, now)
+        .await
+        .map_err(|_| "Internal error.".to_string())?;
+    Ok((id, summary))
+}
+
 /// Validate, summarize, and store a pending approval. Reuses an existing
 /// pending row when `kind` and canonical JSON `payload` match.
 pub async fn propose(
@@ -904,6 +1033,66 @@ pub async fn propose(
 ) -> Result<(i64, String), String> {
     let now_dt = calendar::parse_instant(now).unwrap_or_else(OffsetDateTime::now_utc);
     validate_proposal(kind, args, now_dt)?;
+    if kind == "delete_task_item" {
+        let req = tasks::validate_delete_task(args)?;
+        let target = tasks::lookup_task(pool, &req.source, &req.id)
+            .await
+            .map_err(|_| "Internal error.".to_string())?
+            .ok_or_else(|| TASK_NOT_FOUND_MSG.to_string())?;
+        let payload = json!({ "source": target.source, "id": target.id });
+        let summary = tasks::build_delete_summary(&target);
+        return store_pending(pool, kind, &payload, summary, now).await;
+    }
+    if kind == "complete_reminder" {
+        let id = tasks::validate_reminder_id(args)?;
+        let rem = tasks::lookup_reminder(pool, id, true).await?;
+        let payload = json!({ "id": rem.id });
+        let summary = tasks::build_reminder_summary("Complete", &rem);
+        return store_pending(pool, kind, &payload, summary, now).await;
+    }
+    if kind == "delete_reminder" {
+        let id = tasks::validate_reminder_id(args)?;
+        let rem = tasks::lookup_reminder(pool, id, false).await?;
+        let payload = json!({ "id": rem.id });
+        let summary = tasks::build_reminder_summary("Delete", &rem);
+        return store_pending(pool, kind, &payload, summary, now).await;
+    }
+    if kind == "comment_on_linear_issue" {
+        let req = tasks::validate_comment(args)?;
+        let target = tasks::lookup_task(pool, "linear", &req.id)
+            .await
+            .map_err(|_| "Internal error.".to_string())?
+            .ok_or_else(|| TASK_NOT_FOUND_MSG.to_string())?;
+        let mut payload = Map::new();
+        payload.insert("id".into(), json!(target.id));
+        payload.insert("body".into(), json!(req.body));
+        if let Some(ref reply_to) = req.reply_to {
+            payload.insert("replyTo".into(), json!(reply_to));
+        }
+        let summary = tasks::build_comment_summary(&target, &req.body, req.reply_to.is_some());
+        return store_pending(pool, kind, &Value::Object(payload), summary, now).await;
+    }
+    if kind == "create_task" {
+        let req = tasks::validate_create_task(args)?;
+        let google_list = if req.source == "google-tasks" {
+            let lists = tasks::load_google_lists(pool).await?;
+            Some(tasks::check_google_list(&lists, req.list_id.as_deref())?.clone())
+        } else {
+            None
+        };
+        let (payload, summary) =
+            tasks::build_create_payload_and_summary(&req, None, google_list.as_ref())?;
+        return store_pending(pool, kind, &payload, summary, now).await;
+    }
+    if kind == "edit_task" {
+        let req = tasks::validate_edit_task(args)?;
+        let old = tasks::lookup_task(pool, &req.source, &req.id)
+            .await
+            .map_err(|_| "Internal error.".to_string())?
+            .ok_or_else(|| TASK_NOT_FOUND_MSG.to_string())?;
+        let (payload, summary) = tasks::build_edit_payload_and_summary(&req, &old, None)?;
+        return store_pending(pool, kind, &payload, summary, now).await;
+    }
     let parsed_cal = if kind == "create_calendar_event" {
         let ev = tools::validate_create_calendar_event(args, now_dt)?;
         check_writable_calendar(pool, &ev.account_id, &ev.calendar_id).await?;
@@ -1266,6 +1455,242 @@ where
     Ok(format!("Moved {} to {date_str}.", clean_text(&identifier)))
 }
 
+fn task_module_from_payload(payload: &str) -> Option<ModuleId> {
+    let val: Value = serde_json::from_str(payload).ok()?;
+    let source = val.get("source")?.as_str()?;
+    tasks::task_source_module(source)
+}
+
+pub(crate) async fn run_create_task<M, LO, LOF, GL, GLF, AL, ALF, AG, AGF>(
+    args: &Value,
+    source_active: M,
+    load_linear_opts: LO,
+    load_google_lists: GL,
+    apply_linear: AL,
+    apply_google: AG,
+) -> Result<String, String>
+where
+    M: FnOnce(ModuleId) -> bool,
+    LO: FnOnce() -> LOF,
+    LOF: Future<Output = Result<tasks::LinearOptionsData, String>>,
+    GL: FnOnce() -> GLF,
+    GLF: Future<Output = Result<Vec<tasks::OptionItem>, String>>,
+    AL: FnOnce(crate::linear::issues::CreateIssueInput) -> ALF,
+    ALF: Future<Output = Result<String, String>>,
+    AG: FnOnce(crate::commands::google_tasks::CreateTaskInput) -> AGF,
+    AGF: Future<Output = Result<String, String>>,
+{
+    let req = tasks::validate_create_task(args)?;
+    let module =
+        tasks::task_source_module(&req.source).ok_or_else(|| "Invalid arguments.".to_string())?;
+    if !source_active(module) {
+        return Err(MODULE_OFF_MSG.to_string());
+    }
+    match req.source.as_str() {
+        "linear" => {
+            let team_id = req
+                .team_id
+                .as_deref()
+                .ok_or_else(|| "Missing field \"teamId\".".to_string())?;
+            let opts = load_linear_opts().await?;
+            tasks::check_linear_team_fields(
+                &opts,
+                team_id,
+                req.state_id.as_deref(),
+                None,
+                req.assignee_id.as_deref(),
+                req.label_ids.as_deref(),
+                req.project_id.as_deref(),
+            )?;
+            let input = tasks::to_linear_create_input(&req)?;
+            let identifier = apply_linear(input).await?;
+            Ok(format!("Created Linear task {}.", clean_text(&identifier)))
+        }
+        "google-tasks" => {
+            let lists = load_google_lists().await?;
+            let list = tasks::check_google_list(&lists, req.list_id.as_deref())?;
+            let input = tasks::to_google_create_input(&req, list.id.clone());
+            let identifier = apply_google(input).await?;
+            Ok(format!(
+                "Created Google Tasks task {}.",
+                clean_text(&identifier)
+            ))
+        }
+        _ => Err("Invalid arguments.".to_string()),
+    }
+}
+
+pub(crate) async fn run_edit_task<M, LO, LOF, AL, ALF, AG, AGF>(
+    pool: &SqlitePool,
+    args: &Value,
+    source_active: M,
+    load_linear_opts: LO,
+    apply_linear: AL,
+    apply_google: AG,
+) -> Result<String, String>
+where
+    M: FnOnce(ModuleId) -> bool,
+    LO: FnOnce() -> LOF,
+    LOF: Future<Output = Result<tasks::LinearOptionsData, String>>,
+    AL: FnOnce(String, crate::linear::issues::UpdateIssuePatch) -> ALF,
+    ALF: Future<Output = Result<String, String>>,
+    AG: FnOnce(String, crate::google::tasks::TaskPatch) -> AGF,
+    AGF: Future<Output = Result<String, String>>,
+{
+    let req = tasks::validate_edit_task(args)?;
+    let module =
+        tasks::task_source_module(&req.source).ok_or_else(|| "Invalid arguments.".to_string())?;
+    if !source_active(module) {
+        return Err(MODULE_OFF_MSG.to_string());
+    }
+    let cached = tasks::lookup_task(pool, &req.source, &req.id)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .ok_or_else(|| TASK_NOT_FOUND_MSG.to_string())?;
+    match req.source.as_str() {
+        "linear" => {
+            let team_id = cached
+                .team_id
+                .as_deref()
+                .ok_or_else(|| TASK_NOT_FOUND_MSG.to_string())?;
+            let needs_opts = req.state_id.is_some()
+                || req.done.is_some()
+                || matches!(req.assignee_id, Some(Some(_)))
+                || req.label_ids.as_ref().is_some_and(|l| !l.is_empty())
+                || matches!(req.project_id, Some(Some(_)));
+            let resolved_state_id = if needs_opts {
+                let opts = load_linear_opts().await?;
+                let names = tasks::check_linear_team_fields(
+                    &opts,
+                    team_id,
+                    req.state_id.as_deref(),
+                    req.done,
+                    req.assignee_id.as_ref().and_then(|o| o.as_deref()),
+                    req.label_ids.as_deref(),
+                    req.project_id.as_ref().and_then(|o| o.as_deref()),
+                )?;
+                names.state_id
+            } else {
+                None
+            };
+            let patch = tasks::to_linear_update_patch(&req, resolved_state_id);
+            let identifier = apply_linear(cached.id, patch).await?;
+            Ok(format!("Updated Linear task {}.", clean_text(&identifier)))
+        }
+        "google-tasks" => {
+            let patch = tasks::to_google_update_patch(&req);
+            let identifier = apply_google(cached.id, patch).await?;
+            Ok(format!(
+                "Updated Google Tasks task {}.",
+                clean_text(&identifier)
+            ))
+        }
+        _ => Err("Invalid arguments.".to_string()),
+    }
+}
+
+pub(crate) async fn run_delete_task_item<M, F, Fut>(
+    pool: &SqlitePool,
+    args: &Value,
+    source_active: M,
+    apply: F,
+) -> Result<String, String>
+where
+    M: FnOnce(ModuleId) -> bool,
+    F: FnOnce(String, String) -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    let req = tasks::validate_delete_task(args)?;
+    let module =
+        tasks::task_source_module(&req.source).ok_or_else(|| "Invalid arguments.".to_string())?;
+    if !source_active(module) {
+        return Err(MODULE_OFF_MSG.to_string());
+    }
+    let cached = tasks::lookup_task(pool, &req.source, &req.id)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .ok_or_else(|| TASK_NOT_FOUND_MSG.to_string())?;
+    apply(cached.source.clone(), cached.id).await?;
+    Ok(format!(
+        "Deleted {} task {}.",
+        tasks::source_display_name(&cached.source),
+        clean_text(&cached.identifier)
+    ))
+}
+
+pub(crate) async fn run_comment_on_linear_issue<F, Fut>(
+    pool: &SqlitePool,
+    args: &Value,
+    linear_active: bool,
+    apply: F,
+) -> Result<String, String>
+where
+    F: FnOnce(String, String, Option<String>) -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    if !linear_active {
+        return Err(MODULE_OFF_MSG.to_string());
+    }
+    let req = tasks::validate_comment(args)?;
+    let cached = tasks::lookup_task(pool, "linear", &req.id)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .ok_or_else(|| TASK_NOT_FOUND_MSG.to_string())?;
+    apply(cached.id, req.body, req.reply_to).await?;
+    Ok(format!(
+        "Commented on Linear task {}.",
+        clean_text(&cached.identifier)
+    ))
+}
+
+pub(crate) async fn run_complete_reminder<F, Fut>(
+    pool: &SqlitePool,
+    args: &Value,
+    llm_active: bool,
+    apply: F,
+) -> Result<String, String>
+where
+    F: FnOnce(i64) -> Fut,
+    Fut: Future<Output = Result<bool, String>>,
+{
+    if !llm_active {
+        return Err(MODULE_OFF_MSG.to_string());
+    }
+    let id = tasks::validate_reminder_id(args)?;
+    let rem = tasks::lookup_reminder(pool, id, true).await?;
+    if !apply(rem.id).await? {
+        return Err(tasks::REMINDER_NOT_FOUND_MSG.to_string());
+    }
+    Ok(format!(
+        "Completed reminder #{}: \"{}\".",
+        rem.id,
+        clean_text(&rem.text)
+    ))
+}
+
+pub(crate) async fn run_delete_reminder<F, Fut>(
+    pool: &SqlitePool,
+    args: &Value,
+    llm_active: bool,
+    apply: F,
+) -> Result<String, String>
+where
+    F: FnOnce(i64) -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    if !llm_active {
+        return Err(MODULE_OFF_MSG.to_string());
+    }
+    let id = tasks::validate_reminder_id(args)?;
+    let rem = tasks::lookup_reminder(pool, id, false).await?;
+    apply(rem.id).await?;
+    Ok(format!(
+        "Deleted reminder #{}: \"{}\".",
+        rem.id,
+        clean_text(&rem.text)
+    ))
+}
+
 pub async fn approve(
     app: &AppHandle,
     id: i64,
@@ -1281,6 +1706,7 @@ pub async fn approve(
     let pool_for_session = state.pool.clone();
     let pool_for_pr = state.pool.clone();
     let pool_for_reschedule = state.pool.clone();
+    let pool_for_tasks = state.pool.clone();
     let pool_for_knowledge = state.pool.clone();
     let pool_for_skills = state.pool.clone();
     let now_for_mem = calendar::format_instant(now);
@@ -1289,6 +1715,20 @@ pub async fn approve(
         .is_ok_and(|s| s.calendar_write);
     let cal_enabled = state.module_active(ModuleId::GoogleCalendar) && calendar_write_on;
     let jira_ready = crate::commands::jira::jira_connected(&state).await;
+    let linear_on = state.module_active(ModuleId::Linear);
+    let google_tasks_on = state.module_active(ModuleId::GoogleTasks);
+    let llm_on = state.module_active(ModuleId::Llm);
+    let peeked_task_module = store::get_approval(&state.pool, id)
+        .await
+        .ok()
+        .flatten()
+        .filter(|r| {
+            matches!(
+                r.kind.as_str(),
+                "create_task" | "edit_task" | "delete_task_item"
+            )
+        })
+        .and_then(|r| task_module_from_payload(&r.payload));
     let digest_for_run = expected_digest.to_string();
     let res = approve_inner(
         &state.pool,
@@ -1304,6 +1744,13 @@ pub async fn approve(
             "save_skill" => true,
             "create_calendar_event" => cal_enabled,
             "add_jira_comment" | "move_jira_issue" => jira_ready,
+            "create_task" | "edit_task" | "delete_task_item" => match peeked_task_module {
+                Some(ModuleId::Linear) => linear_on,
+                Some(ModuleId::GoogleTasks) => google_tasks_on,
+                _ => false,
+            },
+            "comment_on_linear_issue" => linear_on,
+            "complete_reminder" | "delete_reminder" => llm_on,
             _ => agent_tools::tools::find(&state, kind).is_some(),
         },
         |kind, value| async move {
@@ -1497,6 +1944,190 @@ pub async fn approve(
                             }
                             _ => Err("Invalid arguments.".to_string()),
                         }
+                    },
+                )
+                .await?;
+                let _ = app_for_emit.emit("agent-data-changed", ());
+                Ok(msg)
+            } else if kind == "create_task" {
+                let app_for_emit = app_for_run.clone();
+                let app_for_opts = app_for_run.clone();
+                let app_for_linear = app_for_run.clone();
+                let app_for_google = app_for_run.clone();
+                let pool_for_google = pool_for_tasks.clone();
+                let msg = run_create_task(
+                    &value,
+                    |m| match m {
+                        ModuleId::Linear => linear_on,
+                        ModuleId::GoogleTasks => google_tasks_on,
+                        _ => false,
+                    },
+                    move || async move {
+                        let st = app_for_opts.state::<AppState>();
+                        tasks::load_linear_options(&st).await
+                    },
+                    move || async move { tasks::load_google_lists(&pool_for_google).await },
+                    move |input| async move {
+                        let created = crate::commands::create_issue(app_for_linear.state(), input)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        Ok(created.identifier)
+                    },
+                    move |input| async move {
+                        let created = crate::commands::google_tasks::create_google_task(
+                            app_for_google.state(),
+                            input,
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?;
+                        Ok(created.identifier)
+                    },
+                )
+                .await?;
+                let _ = app_for_emit.emit("agent-data-changed", ());
+                Ok(msg)
+            } else if kind == "edit_task" {
+                let app_for_emit = app_for_run.clone();
+                let app_for_opts = app_for_run.clone();
+                let app_for_linear = app_for_run.clone();
+                let app_for_google = app_for_run.clone();
+                let msg = run_edit_task(
+                    &pool_for_tasks,
+                    &value,
+                    |m| match m {
+                        ModuleId::Linear => linear_on,
+                        ModuleId::GoogleTasks => google_tasks_on,
+                        _ => false,
+                    },
+                    move || async move {
+                        let st = app_for_opts.state::<AppState>();
+                        tasks::load_linear_options(&st).await
+                    },
+                    move |task_id, patch| async move {
+                        let updated =
+                            crate::commands::update_issue(app_for_linear.state(), task_id, patch)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        Ok(updated.identifier)
+                    },
+                    move |task_id, patch| async move {
+                        let updated = crate::commands::google_tasks::update_google_task(
+                            app_for_google.state(),
+                            task_id,
+                            patch,
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?;
+                        Ok(updated.identifier)
+                    },
+                )
+                .await?;
+                let _ = app_for_emit.emit("agent-data-changed", ());
+                Ok(msg)
+            } else if kind == "delete_task_item" {
+                let app_for_emit = app_for_run.clone();
+                let app_for_apply = app_for_run.clone();
+                let msg = run_delete_task_item(
+                    &pool_for_tasks,
+                    &value,
+                    |m| match m {
+                        ModuleId::Linear => linear_on,
+                        ModuleId::GoogleTasks => google_tasks_on,
+                        _ => false,
+                    },
+                    move |source, task_id| async move {
+                        match source.as_str() {
+                            "linear" => {
+                                crate::commands::delete_issue(app_for_apply.state(), task_id)
+                                    .await
+                                    .map_err(|e| e.to_string())
+                            }
+                            "google-tasks" => crate::commands::google_tasks::delete_google_task(
+                                app_for_apply.state(),
+                                task_id,
+                            )
+                            .await
+                            .map_err(|e| e.to_string()),
+                            _ => Err("Invalid arguments.".to_string()),
+                        }
+                    },
+                )
+                .await?;
+                let _ = app_for_emit.emit("agent-data-changed", ());
+                Ok(msg)
+            } else if kind == "comment_on_linear_issue" {
+                let app_for_emit = app_for_run.clone();
+                let app_for_apply = app_for_run.clone();
+                let msg = run_comment_on_linear_issue(
+                    &pool_for_tasks,
+                    &value,
+                    linear_on,
+                    move |issue_id, body, reply_to| async move {
+                        if let Some(ref target_comment_id) = reply_to {
+                            let st = app_for_apply.state::<AppState>();
+                            match crate::commands::get_issue_detail_logic(
+                                st.credentials.clone(),
+                                st.linear.clone(),
+                                &st.pool,
+                                issue_id.clone(),
+                            )
+                            .await
+                            {
+                                Ok(crate::commands::IssueDetailResult::Live { detail }) => {
+                                    if !detail.comments.iter().any(|c| c.id == *target_comment_id) {
+                                        return Err(tasks::REPLY_NOT_FOUND_MSG.to_string());
+                                    }
+                                }
+                                Ok(crate::commands::IssueDetailResult::Cache { .. }) | Err(_) => {
+                                    return Err(tasks::REPLY_CHECK_FAILED_MSG.to_string());
+                                }
+                            }
+                        }
+                        crate::commands::create_comment(
+                            app_for_apply.state(),
+                            issue_id,
+                            body,
+                            reply_to,
+                        )
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                    },
+                )
+                .await?;
+                let _ = app_for_emit.emit("agent-data-changed", ());
+                Ok(msg)
+            } else if kind == "complete_reminder" {
+                let app_for_emit = app_for_run.clone();
+                let app_for_apply = app_for_run.clone();
+                let msg = run_complete_reminder(
+                    &pool_for_tasks,
+                    &value,
+                    llm_on,
+                    move |rem_id| async move {
+                        let st = app_for_apply.state::<AppState>();
+                        crate::commands::assistant::complete_assistant_reminder_logic(&st, rem_id)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                )
+                .await?;
+                let _ = app_for_emit.emit("agent-data-changed", ());
+                Ok(msg)
+            } else if kind == "delete_reminder" {
+                let app_for_emit = app_for_run.clone();
+                let app_for_apply = app_for_run.clone();
+                let msg = run_delete_reminder(
+                    &pool_for_tasks,
+                    &value,
+                    llm_on,
+                    move |rem_id| async move {
+                        crate::commands::assistant::delete_assistant_reminder(
+                            app_for_apply.state(),
+                            rem_id,
+                        )
+                        .await
+                        .map_err(|e| e.to_string())
                     },
                 )
                 .await?;
@@ -3682,5 +4313,368 @@ mod tests {
         let backup =
             knowledge::backups_dir(&saved_data).join("Skills/my-skill/SKILL.20261231-153900.md");
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), with_extra);
+    }
+
+    #[tokio::test]
+    async fn new_task_comment_and_reminder_approvals_run_once_and_refuse_bad_states() {
+        let (_d, pool) = temp_pool().await;
+        let now_str = "2026-12-30T10:00:00Z";
+        let now = calendar::parse_instant(now_str).unwrap();
+
+        // Seed one Linear issue + one Google Task + one reminder.
+        let rec = crate::db::issues::IssueRecord {
+            id: "i1".into(),
+            identifier: "ENG-1".into(),
+            title: "Fix login".into(),
+            description: Some("Old desc".into()),
+            due_date: Some("2027-01-01".into()),
+            started_at: None,
+            completed_at: None,
+            priority: 2,
+            url: "https://linear.app/i1".into(),
+            state_id: Some("s_todo".into()),
+            state_name: Some("Todo".into()),
+            state_type: Some("unstarted".into()),
+            state_color: Some("#aaa".into()),
+            assignee_id: Some("u1".into()),
+            assignee_name: Some("Ada".into()),
+            team_id: Some("t1".into()),
+            team_key: Some("ENG".into()),
+            project_id: Some("p1".into()),
+            project_name: Some("Alpha".into()),
+            parent_id: None,
+            estimate: None,
+            cycle_name: None,
+            cycle_number: None,
+            milestone_name: None,
+            link_count: 0,
+            pr_count: 0,
+            attachments_truncated: false,
+            created_at: "2026-12-01T00:00:00Z".into(),
+            updated_at: "2026-12-20T00:00:00Z".into(),
+            archived_at: None,
+            raw_json: "{}".into(),
+        };
+        let mut tx = pool.begin().await.unwrap();
+        crate::db::issues::upsert_issue(&mut tx, &rec)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        crate::db::google_tasks::upsert_lists(
+            &pool,
+            &[crate::google::tasks::ParsedList {
+                id: "L1".into(),
+                title: "Home".into(),
+            }],
+        )
+        .await
+        .unwrap();
+        let rem_id = store::add_reminder(&pool, "Call Sam", "2027-01-02T04:00:00Z", now_str)
+            .await
+            .unwrap();
+
+        let opts = tasks::LinearOptionsData {
+            teams: vec![
+                tasks::OptionItem {
+                    id: "t1".into(),
+                    name: "ENG".into(),
+                },
+                tasks::OptionItem {
+                    id: "t2".into(),
+                    name: "OPS".into(),
+                },
+            ],
+            projects: vec![tasks::OptionItem {
+                id: "p1".into(),
+                name: "Alpha".into(),
+            }],
+            states: vec![
+                crate::linear::issues::WorkflowState {
+                    id: "s_todo".into(),
+                    name: "Todo".into(),
+                    r#type: "unstarted".into(),
+                    color: "#aaa".into(),
+                    team_id: "t1".into(),
+                },
+                crate::linear::issues::WorkflowState {
+                    id: "s_done".into(),
+                    name: "Done".into(),
+                    r#type: "completed".into(),
+                    color: "#0a0".into(),
+                    team_id: "t1".into(),
+                },
+                crate::linear::issues::WorkflowState {
+                    id: "s_ops".into(),
+                    name: "OPS Todo".into(),
+                    r#type: "unstarted".into(),
+                    color: "#888".into(),
+                    team_id: "t2".into(),
+                },
+            ],
+            members: vec![crate::linear::issues::TeamOptionUser {
+                id: "u1".into(),
+                name: "Ada".into(),
+                team_ids: vec!["t1".into()],
+            }],
+            labels: vec![crate::linear::issues::TeamOptionLabel {
+                id: "l1".into(),
+                name: Some("bug".into()),
+                team_id: Some("t1".into()),
+            }],
+            cycles: Vec::new(),
+        };
+
+        // 1. Unknown task and reminder refused before approval.
+        assert_eq!(
+            propose(
+                &pool,
+                "edit_task",
+                &json!({ "source": "linear", "id": "ENG-999", "done": true }),
+                now_str,
+            )
+            .await
+            .unwrap_err(),
+            TASK_NOT_FOUND_MSG
+        );
+        assert_eq!(
+            propose(
+                &pool,
+                "delete_task_item",
+                &json!({ "source": "google-tasks", "id": "gt_missing" }),
+                now_str,
+            )
+            .await
+            .unwrap_err(),
+            TASK_NOT_FOUND_MSG
+        );
+        assert_eq!(
+            propose(
+                &pool,
+                "comment_on_linear_issue",
+                &json!({ "id": "ENG-999", "body": "Hi" }),
+                now_str,
+            )
+            .await
+            .unwrap_err(),
+            TASK_NOT_FOUND_MSG
+        );
+        assert_eq!(
+            propose(&pool, "complete_reminder", &json!({ "id": 999 }), now_str)
+                .await
+                .unwrap_err(),
+            tasks::REMINDER_NOT_FOUND_MSG
+        );
+        assert_eq!(
+            propose(&pool, "delete_reminder", &json!({ "id": 999 }), now_str)
+                .await
+                .unwrap_err(),
+            tasks::REMINDER_NOT_FOUND_MSG
+        );
+
+        // 2. create_task (google-tasks without listId resolves default list, approves once, second approve refused).
+        let (gt_id, gt_sum) = propose(
+            &pool,
+            "create_task",
+            &json!({ "source": "google-tasks", "title": "Buy milk" }),
+            now_str,
+        )
+        .await
+        .unwrap();
+        assert!(gt_sum.contains("in list Home"), "{gt_sum}");
+        let gt_row = store::get_approval(&pool, gt_id).await.unwrap().unwrap();
+        let gt_digest = digest(&gt_row.kind, &gt_row.payload);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let done = approve_inner(
+            &pool,
+            gt_id,
+            &gt_digest,
+            now,
+            |_| true,
+            |_, v| async move {
+                run_create_task(
+                    &v,
+                    |_| true,
+                    || async { panic!("not linear") },
+                    || async {
+                        Ok(vec![tasks::OptionItem {
+                            id: "gt_L1".into(),
+                            name: "Home".into(),
+                        }])
+                    },
+                    |_| async { panic!("not linear") },
+                    |input| async move {
+                        assert_eq!(input.list_id, "gt_L1");
+                        assert_eq!(input.title, "Buy milk");
+                        c.fetch_add(1, Ordering::SeqCst);
+                        Ok("GT-1".into())
+                    },
+                )
+                .await
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(done.status, "done");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let second = approve_inner(
+            &pool,
+            gt_id,
+            &gt_digest,
+            now,
+            |_| true,
+            |_, _| async move { panic!("must not run twice") },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(second, ALREADY_HANDLED_MSG);
+
+        // 3. edit_task (Linear done=true resolves first completed state; null clears fields).
+        let opts_c = opts.clone();
+        let msg = run_edit_task(
+            &pool,
+            &json!({
+                "source": "linear",
+                "id": "ENG-1",
+                "done": true,
+                "dueDate": null,
+                "description": null,
+                "assigneeId": null,
+                "projectId": null,
+            }),
+            |m| m == ModuleId::Linear,
+            || async move { Ok(opts_c) },
+            |id, patch| async move {
+                assert_eq!(id, "i1");
+                assert_eq!(patch.state_id.as_deref(), Some("s_done"));
+                assert_eq!(patch.due_date, Some(None));
+                assert_eq!(patch.description, Some(None));
+                assert_eq!(patch.assignee_id, Some(None));
+                assert_eq!(patch.project_id, Some(None));
+                Ok("ENG-1".into())
+            },
+            |_, _| async { panic!("not google") },
+        )
+        .await
+        .unwrap();
+        assert_eq!(msg, "Updated Linear task ENG-1.");
+
+        // 4. Cross-team state refused on approve.
+        let opts_c = opts.clone();
+        let cross = run_edit_task(
+            &pool,
+            &json!({
+                "source": "linear",
+                "id": "ENG-1",
+                "stateId": "s_ops",
+            }),
+            |_| true,
+            || async move { Ok(opts_c) },
+            |_, _| async { panic!("must refuse cross-team state") },
+            |_, _| async { panic!("not google") },
+        )
+        .await
+        .unwrap_err();
+        assert!(cross.contains("does not belong"), "{cross}");
+
+        // 5. Module off refused on approve without running.
+        let err = run_comment_on_linear_issue(
+            &pool,
+            &json!({ "id": "ENG-1", "body": "Hi" }),
+            false,
+            |_, _, _| async { panic!("must not run when module off") },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, MODULE_OFF_MSG);
+
+        // 6. delete_task_item on missing row at approve time returns TASK_NOT_FOUND_MSG.
+        let (del_id, del_sum) = propose(
+            &pool,
+            "delete_task_item",
+            &json!({ "source": "linear", "id": "ENG-1" }),
+            now_str,
+        )
+        .await
+        .unwrap();
+        assert!(del_sum.contains("Delete Linear task ENG-1"), "{del_sum}");
+        assert!(
+            del_sum.contains("Linear keeps it in the trash for 30 days."),
+            "{del_sum}"
+        );
+        sqlx::query("DELETE FROM issues WHERE id = 'i1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let del_row = store::get_approval(&pool, del_id).await.unwrap().unwrap();
+        let del_err = run_delete_task_item(
+            &pool,
+            &serde_json::from_str::<Value>(&del_row.payload).unwrap(),
+            |_| true,
+            |_, _| async { panic!("must not delete missing task") },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(del_err, TASK_NOT_FOUND_MSG);
+
+        // 7. Reminder complete & delete (found -> succeeds once; deleted -> REMINDER_NOT_FOUND_MSG).
+        let (cr_id, cr_sum) = propose(
+            &pool,
+            "complete_reminder",
+            &json!({ "id": rem_id }),
+            now_str,
+        )
+        .await
+        .unwrap();
+        assert!(cr_sum.contains("Complete reminder"), "{cr_sum}");
+        assert!(cr_sum.contains("Call Sam"), "{cr_sum}");
+        let p = pool.clone();
+        let cr_msg = run_complete_reminder(
+            &pool,
+            &json!({ "id": rem_id }),
+            true,
+            move |id| async move {
+                store::complete_reminder(&p, id, now_str)
+                    .await
+                    .map_err(|_| "Internal error.".to_string())
+            },
+        )
+        .await
+        .unwrap();
+        assert!(cr_msg.contains("Completed reminder"), "{cr_msg}");
+        // Completing an already-done reminder is refused.
+        assert_eq!(
+            run_complete_reminder(&pool, &json!({ "id": rem_id }), true, |_| async {
+                panic!("already done")
+            })
+            .await
+            .unwrap_err(),
+            tasks::REMINDER_NOT_FOUND_MSG
+        );
+        let _ = cr_id;
+
+        let p2 = pool.clone();
+        run_delete_reminder(
+            &pool,
+            &json!({ "id": rem_id }),
+            true,
+            move |id| async move {
+                store::delete_reminder(&p2, id)
+                    .await
+                    .map(|_| ())
+                    .map_err(|_| "Internal error.".to_string())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            run_delete_reminder(&pool, &json!({ "id": rem_id }), true, |_| async {
+                panic!("already deleted")
+            })
+            .await
+            .unwrap_err(),
+            tasks::REMINDER_NOT_FOUND_MSG
+        );
     }
 }
