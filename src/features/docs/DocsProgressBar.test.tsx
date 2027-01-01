@@ -19,6 +19,12 @@ describe("DocsProgressBar", () => {
     );
   });
 
+  it("describes downloading with and without a known total", () => {
+    expect(progressLabel({ phase: "downloading", done: 0, total: 0 })).toBe("Downloading files…");
+    expect(progressLabel({ phase: "downloading", done: 12, total: 0 })).toBe("Downloading files: 12 so far");
+    expect(progressLabel({ phase: "downloading", done: 3, total: 40 })).toBe("Downloading files: 3 of 40 · 8%");
+  });
+
   it("has no percentage until the total is known, and renders nothing when idle", () => {
     const { rerender } = render(<DocsProgressBar progress={{ phase: "reading", done: 0, total: 0 }} />);
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBeNull();

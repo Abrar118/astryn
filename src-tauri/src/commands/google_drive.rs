@@ -5,7 +5,7 @@
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use tauri::State;
 
 use super::docs::DocsSyncResult;
@@ -310,10 +310,12 @@ where
 
 /// Sync with the live Drive API using the source's own Google account handle.
 /// Never uses another account's token. The caller holds `drive_lock`.
+/// `on_file` gets the number of files fetched so far, after each one.
 pub async fn sync_live(
     g: &GoogleState,
     pool: &SqlitePool,
     source: &ddb::DocsSource,
+    on_file: &(dyn Fn(usize) + Send + Sync),
 ) -> Result<DocsSyncResult, CmdError> {
     let account_id = source
         .account_id
@@ -331,6 +333,7 @@ pub async fn sync_live(
         .as_deref()
         .and_then(Root::parse)
         .ok_or(CmdError::Internal)?;
+    let fetched = AtomicUsize::new(0);
     sync_drive_logic(
         pool,
         &g.drive_generation,
@@ -343,7 +346,12 @@ pub async fn sync_live(
         },
         |url| {
             let h = handle.clone();
-            async move { h.get_text(&url, drive::MAX_FETCH_BYTES).await }
+            let fetched = &fetched;
+            async move {
+                let text = h.get_text(&url, drive::MAX_FETCH_BYTES).await?;
+                on_file(fetched.fetch_add(1, Ordering::SeqCst) + 1);
+                Ok(text)
+            }
         },
     )
     .await

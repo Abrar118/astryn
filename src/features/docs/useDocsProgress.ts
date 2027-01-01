@@ -4,8 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import { gooeyToast } from "goey-toast";
 
 export type DocsProgress = {
-  /** `reading`: files split into searchable sections. `embedding`: meaning vectors. */
-  phase: "reading" | "embedding";
+  /** `downloading`: files fetched from the source. `reading`: files split into searchable sections. `embedding`: meaning vectors. */
+  phase: "downloading" | "reading" | "embedding";
   done: number;
   /** 0 while the total is not known yet. */
   total: number;

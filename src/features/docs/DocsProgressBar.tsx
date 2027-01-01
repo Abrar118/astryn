@@ -2,6 +2,10 @@ import type { DocsProgress } from "./useDocsProgress";
 
 /** What the bar says for each phase of indexing. */
 export function progressLabel(p: DocsProgress): string {
+  if (p.phase === "downloading") {
+    if (p.total > 0) return `Downloading files: ${p.done} of ${p.total} · ${Math.round((p.done / p.total) * 100)}%`;
+    return p.done > 0 ? `Downloading files: ${p.done} so far` : "Downloading files…";
+  }
   const what = p.phase === "reading" ? "Reading files" : "Preparing meaning-based search";
   if (p.total === 0) return `${what}…`;
   const unit = p.phase === "reading" ? "files" : "sections";

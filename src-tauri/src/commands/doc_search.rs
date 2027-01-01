@@ -171,8 +171,9 @@ pub(crate) fn active(state: &AppState) -> ActiveProviders {
     }
 }
 
-/// Indexing progress for the UI (`docs:progress`). `phase` is `reading` (files
-/// split into searchable sections) or `embedding` (meaning vectors).
+/// Indexing progress for the UI (`docs:progress`). `phase` is `downloading`
+/// (files fetched from the source), `reading` (files split into searchable
+/// sections) or `embedding` (meaning vectors).
 #[derive(Clone, Serialize)]
 struct DocsProgress {
     phase: &'static str,
@@ -182,7 +183,7 @@ struct DocsProgress {
     failed: bool,
 }
 
-fn emit_progress(
+pub(crate) fn emit_progress(
     app: &AppHandle,
     phase: &'static str,
     done: usize,
@@ -326,7 +327,7 @@ pub async fn resync_docs_source(
     source_id: String,
 ) -> Result<IndexStats, CmdError> {
     state.require(ModuleId::Docs)?;
-    super::docs::sync_source(&state, &source_id).await?;
+    super::docs::sync_source(&app, &state, &source_id).await?;
     emit_progress(&app, "reading", 0, 0, true, false);
     let stats = reindex_docs_logic(
         &state.pool,
