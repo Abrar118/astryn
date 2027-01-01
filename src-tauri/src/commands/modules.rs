@@ -185,6 +185,10 @@ pub async fn remove_module_data_logic(
             .await?;
         }
         ModuleId::Llm => {
+            crate::assistant::trace::forget();
+            crate::assistant::trace::delete_settings(pool)
+                .await
+                .map_err(db_err)?;
             crate::assistant::knowledge::clear_data_dir(pool)
                 .await
                 .map_err(|_| CmdError::Internal)?;
@@ -200,7 +204,8 @@ pub async fn remove_module_data_logic(
             keychain(&store, |s| {
                 [LLM_API_KEY_ACCOUNT, crate::phone::push::KEY_ACCOUNT]
                     .iter()
-                    .try_for_each(|a| s.delete(a))
+                    .try_for_each(|a| s.delete(a))?;
+                crate::assistant::trace::delete_keys(s)
             })
             .await?;
         }

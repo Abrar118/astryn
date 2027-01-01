@@ -17,6 +17,7 @@ use super::engine;
 use super::items::{self, Item};
 use super::notices;
 use super::store::{self, BriefRow, ReminderRow};
+use super::trace;
 use super::triage::{self, RankedItem};
 use crate::commands::AppState;
 use crate::db;
@@ -262,6 +263,21 @@ async fn rank_items(state: &AppState, items: Vec<Item>) -> Result<Vec<RankedItem
 }
 
 pub(crate) async fn run_brief_with(
+    state: &AppState,
+    manual: bool,
+    replace: bool,
+    now: OffsetDateTime,
+    on_stored: impl FnOnce(),
+) -> Result<BriefRow, String> {
+    let work = make_brief(state, manual, replace, now, on_stored);
+    let task = "Write the daily brief.".to_string();
+    trace::run("daily-brief", None, task, work, |brief| {
+        brief.content.clone()
+    })
+    .await
+}
+
+async fn make_brief(
     state: &AppState,
     manual: bool,
     replace: bool,

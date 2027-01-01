@@ -15,6 +15,7 @@ import {
 import { ASSISTANT_KEYS } from "@/lib/assistantQueries";
 import { SectionHeader } from "../SectionHeader";
 import { AssistantPanel } from "./AssistantPanel";
+import { LangfusePanel } from "./LangfusePanel";
 import { ModelServerPanel } from "./ModelServerPanel";
 import { PhonePanel } from "./PhonePanel";
 import { ProjectsPanel } from "./ProjectsPanel";
@@ -219,6 +220,7 @@ export function AiSection() {
       <AssistantPanel />
       <PhonePanel />
       <ProjectsPanel />
+      <LangfusePanel />
       {connectionPanel}
     </>
   );

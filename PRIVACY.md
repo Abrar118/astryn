@@ -35,6 +35,7 @@ Your data is never sold, used for advertising, or used by the developer to train
 - **Your phone or other computers:** if you turn on phone access, they reach Astryn over your own private Tailscale network. Push notifications go through your browser's push service and carry no message content.
 - **Link previews:** if turned on, Astryn contacts the linked website to fetch its preview.
 - **News:** with News on, Astryn downloads the public feeds of the listed news sites and Google News every 30 minutes, and pictures of the stories shown. Those sites see this computer's IP address. Stories are deleted after 7 days unless saved, and summaries are written by the local model on your computer.
+- **Langfuse tracing:** off unless you turn it on and add your own keys. It then sends the assistant's prompts, thinking, answers and tool results, which can include mail, messages, calendar and work data, to the Langfuse server you entered, under that service's terms. Passwords and access tokens are blanked where Astryn recognises them.
 
 The assistant and reports use an AI model server running on your own computer. Astryn refuses model server addresses on other computers.
 

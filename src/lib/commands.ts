@@ -1619,6 +1619,25 @@ export const unloadServerModel = (model: string): Promise<ModelServerStatus> =>
 export const setAssistantModel = (model: string): Promise<ModelServerStatus> =>
   invoke("set_assistant_model", { model });
 
+export type LangfuseStatus = {
+  enabled: boolean;
+  host: string;
+  publicKey: string;
+  hasSecretKey: boolean;
+  lastError: string | null;
+};
+
+export const getLangfuseSettings = (): Promise<LangfuseStatus> => invoke("get_langfuse_settings");
+/** An empty key keeps the stored one. */
+export const setLangfuseSettings = (settings: {
+  enabled: boolean;
+  host: string;
+  publicKey: string;
+  secretKey: string;
+}): Promise<LangfuseStatus> => invoke("set_langfuse_settings", settings);
+export const sendLangfuseTestTrace = (): Promise<string> => invoke("send_langfuse_test_trace");
+export const removeLangfuseKeys = (): Promise<LangfuseStatus> => invoke("remove_langfuse_keys");
+
 export type AssistantSettings = {
   enabled: boolean;
   briefTimes: string[];

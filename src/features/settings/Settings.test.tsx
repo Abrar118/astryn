@@ -57,6 +57,7 @@ const cmd = vi.hoisted(() => ({
   getKnowledgeStatus: vi.fn(),
   listAssistantProjects: vi.fn().mockResolvedValue([]),
   getPhoneStatus: vi.fn(() => Promise.resolve(null)),
+  getLangfuseSettings: vi.fn(() => Promise.resolve(null)),
   listPhones: vi.fn(() => Promise.resolve([])),
   setLlmConfig: vi.fn().mockResolvedValue({ baseUrl: "http://127.0.0.1:8080", model: "qwen4-35b-a3b", hasApiKey: false }),
   clearLlmConfig: vi.fn(),
