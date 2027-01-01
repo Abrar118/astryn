@@ -7,6 +7,7 @@ pub mod chat;
 pub mod engine;
 pub mod items;
 pub mod knowledge;
+pub mod notices;
 pub mod projects;
 pub mod pull_request;
 pub mod router;

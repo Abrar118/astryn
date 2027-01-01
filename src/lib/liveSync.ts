@@ -10,7 +10,16 @@ import { gooeyToast } from "goey-toast";
 export const MINUTE = 60_000;
 
 /** The syncs behind the Dashboard and notifications. */
-const LIVE_KEYS = new Set<unknown>(["github-sync", "gitlab-sync", "jira-sync", "google-chat-sync", "google-calendar-sync"]);
+const LIVE_KEYS = new Set<unknown>([
+  "github-sync",
+  "gitlab-sync",
+  "jira-sync",
+  "google-chat-sync",
+  "google-calendar-sync",
+  "gmail-sync",
+  "slack-sync",
+  "teams-sync",
+]);
 
 /**
  * Sync what is older than a minute when the window gets focus. TanStack's own

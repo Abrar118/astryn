@@ -92,16 +92,11 @@ describe("ModulesSection", () => {
     renderIt();
     const screens = await screen.findByRole("list", { name: /linear screens/i });
     const labels = within(screens).getAllByRole("switch").map((s) => s.getAttribute("aria-label"));
-    expect(labels).toEqual(["Tickets for Linear", "Inbox for Linear"]);
+    expect(labels).toEqual(["Tickets for Linear"]);
     expect((within(screens).getByRole("switch", { name: "Tickets for Linear" }) as HTMLInputElement).checked).toBe(false);
     expect(screen.queryByRole("switch", { name: "Calendar" })).toBeNull();
-    fireEvent.click(within(screens).getByRole("switch", { name: "Inbox for Linear" }));
-    await waitFor(() =>
-      expect(commands.setDisabledScreens).toHaveBeenCalledWith([
-        { module: "linear", screen: "list" },
-        { module: "linear", screen: "inbox" },
-      ]),
-    );
+    fireEvent.click(within(screens).getByRole("switch", { name: "Tickets for Linear" }));
+    await waitFor(() => expect(commands.setDisabledScreens).toHaveBeenCalledWith([]));
     expect(commands.setEnabledModules).not.toHaveBeenCalled();
   });
 
@@ -120,12 +115,12 @@ describe("ModulesSection", () => {
   });
 
   it("keeps disabled screen pairs for modules that are currently off", async () => {
-    view = { ...mk(["linear", "jira"]), disabledScreens: [{ module: "slack", screen: "inbox" }] };
+    view = { ...mk(["linear", "jira"]), disabledScreens: [{ module: "local-tasks", screen: "list" }] };
     renderIt();
     fireEvent.click(await screen.findByRole("switch", { name: "Tickets for Linear" }));
     await waitFor(() =>
       expect(commands.setDisabledScreens).toHaveBeenCalledWith([
-        { module: "slack", screen: "inbox" },
+        { module: "local-tasks", screen: "list" },
         { module: "linear", screen: "list" },
       ]),
     );
@@ -136,7 +131,7 @@ describe("ModulesSection", () => {
     renderIt();
     await screen.findByRole("switch", { name: "Slack" });
     expect(screen.queryByRole("list", { name: /linear screens/i })).toBeNull();
-    expect(screen.queryByRole("switch", { name: /inbox for linear/i })).toBeNull();
+    expect(screen.queryByRole("switch", { name: /tickets for linear/i })).toBeNull();
   });
 
   it("offers a retry when modules fail to load", async () => {

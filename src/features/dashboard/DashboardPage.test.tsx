@@ -21,6 +21,10 @@ const labelAttentionMock = vi.hoisted(() => vi.fn());
 const runAssistantBriefMock = vi.hoisted(() => vi.fn());
 const listAttentionMock = vi.hoisted(() => vi.fn());
 const askAssistant = vi.hoisted(() => vi.fn());
+const openGmailThreadMock = vi.hoisted(() => vi.fn((..._args: unknown[]) => Promise.resolve()));
+const openGoogleChatMessageMock = vi.hoisted(() => vi.fn((..._args: unknown[]) => Promise.resolve()));
+const openSlackMessageMock = vi.hoisted(() => vi.fn((..._args: unknown[]) => Promise.resolve()));
+const openTeamsMessageMock = vi.hoisted(() => vi.fn((..._args: unknown[]) => Promise.resolve()));
 const moduleOn = vi.hoisted(() => ({ current: (_id: string): boolean => true }));
 const screensOff = vi.hoisted(() => ({ current: [] as ScreenSwitch[] }));
 
@@ -323,6 +327,14 @@ vi.mock("@/lib/assistantPanel", () => ({
   }),
 }));
 
+vi.mock("./openMessage", async (orig) => ({
+  ...(await orig<typeof import("./openMessage")>()),
+  openGmailThread: (...args: unknown[]) => openGmailThreadMock(...args),
+  openGoogleChatMessage: (...args: unknown[]) => openGoogleChatMessageMock(...args),
+  openSlackMessage: (...args: unknown[]) => openSlackMessageMock(...args),
+  openTeamsMessage: (...args: unknown[]) => openTeamsMessageMock(...args),
+}));
+
 vi.mock("@/lib/modules", async (orig) => ({
   ...(await orig<typeof import("@/lib/modules")>()),
   useModules: () => ({ isActive: (id: string) => moduleOn.current(id), hasCapability: () => true, disabledScreens: screensOff.current, ready: true }),
@@ -370,6 +382,10 @@ beforeEach(() => {
   runAssistantBriefMock.mockReset();
   listAttentionMock.mockReset();
   askAssistant.mockReset();
+  openGmailThreadMock.mockClear();
+  openGoogleChatMessageMock.mockClear();
+  openSlackMessageMock.mockClear();
+  openTeamsMessageMock.mockClear();
   assistantState.status = {
     data: {
       enabled: false,
@@ -405,12 +421,11 @@ describe("DashboardPage module gating", () => {
     expect(readout("Overdue")).toBeNull();
   });
 
-  it("drops the Inbox readout and items while the Inbox screen is off", () => {
-    screensOff.current = [{ module: "linear", screen: "inbox" }];
+  it("drops the Inbox readout and items while Linear is off", () => {
+    moduleOn.current = (id) => id !== "linear" && !LATER.includes(id);
     render(<DashboardPage />);
     expect(readout("Inbox")).toBeNull();
     expect(readout("Mentions")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Open inbox/ })).toBeNull();
     expect(useNotificationsCall).toHaveBeenCalledWith({ enabled: false });
   });
 
@@ -420,8 +435,7 @@ describe("DashboardPage module gating", () => {
     const { unmount } = render(<DashboardPage />);
     expect(labels()).toEqual(["Reviews", "Inbox", "Mentions"]);
     unmount();
-    screensOff.current = [{ module: "linear", screen: "inbox" }];
-    moduleOn.current = (id) => id !== "slack";
+    moduleOn.current = (id) => id === "github";
     render(<DashboardPage />);
     expect(labels()).toEqual(["Reviews"]);
   });
@@ -482,8 +496,17 @@ describe("DashboardPage", () => {
       isError: false,
     };
     render(<DashboardPage />);
-    const inbox = screen.getByRole("button", { name: "Inbox: not cached. Open inbox" });
+    const inbox = screen.getByRole("button", { name: "Inbox: not cached. Ask the assistant what needs an answer" });
     expect(within(inbox).getByText("—")).toBeTruthy();
+  });
+
+  it("opens the assistant with the unanswered question when clicking the Inbox or Mentions readout", () => {
+    render(<DashboardPage />);
+    fireEvent.click(readout("Inbox")!);
+    expect(askAssistant).toHaveBeenCalledWith("What do I need to answer?");
+    askAssistant.mockReset();
+    fireEvent.click(readout("Mentions")!);
+    expect(askAssistant).toHaveBeenCalledWith("What do I need to answer?");
   });
 
   it("offers setup instead of a zero when GitHub or Slack is not connected", () => {
@@ -507,7 +530,7 @@ describe("DashboardPage", () => {
   it("asks to set up Linear instead of showing an empty Inbox count", () => {
     queryState.connectionStatus = { data: { state: "not_configured" }, isLoading: false, isError: false };
     render(<DashboardPage />);
-    const inbox = screen.getByRole("button", { name: "Inbox: not connected. Open inbox" });
+    const inbox = screen.getByRole("button", { name: "Inbox: not connected. Set up Linear" });
     expect(within(inbox).getByText("set up")).toBeTruthy();
     fireEvent.click(inbox);
     expect(setActiveView).toHaveBeenCalledWith("settings");
@@ -839,10 +862,9 @@ describe("DashboardPage assistant integration", () => {
     expect(screen.getByText("j / k to move · enter to open · x to dismiss · u / n to label")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Open mail Ada" }));
-    expect(localStorage.getItem("astryn.inbox.source")).toBe("gmail");
-    expect(setActiveView).toHaveBeenCalledWith("inbox");
+    expect(openGmailThreadMock).toHaveBeenCalledWith("acct1", "thread-1");
+    expect(setActiveView).not.toHaveBeenCalled();
 
-    setActiveView.mockReset();
     fireEvent.click(screen.getByRole("button", { name: "Open bitbucket ws/repo #7" }));
     expect(setActiveView).toHaveBeenCalledWith("bitbucket-prs");
   });

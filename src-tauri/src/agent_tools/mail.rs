@@ -1,19 +1,26 @@
 //! Read-only tools over the Gmail cache: unread inbox threads, unanswered
-//! threads, and one thread's messages. They answer with a picked set of fields
-//! and bounded sizes so one call stays small and no extra column is exposed.
+//! threads, search across cached mail, and one thread's messages. They answer
+//! with a picked set of fields and bounded sizes so one call stays small and no
+//! extra column is exposed.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager};
 
 use super::tools::{parse, R};
-use crate::commands;
 use crate::commands::gmail::MailMessage;
-use crate::google::gmail::MailThread;
+use crate::commands::{self, AppState};
+use crate::db::gmail as mdb;
+use crate::google::gmail::{AccountMail, MailThread};
 
 const MAX_THREADS: usize = 50;
 const MAX_MESSAGES: usize = 10;
 const MAX_BODY_CHARS: usize = 6_000;
+const MAX_SEARCH_LIMIT: i64 = 20;
+const DEFAULT_SEARCH_LIMIT: i64 = 10;
+const MAX_SEARCH_QUERY_CHARS: usize = 300;
+const MAX_SEARCH_WORDS: usize = 12;
+const MAX_SEARCH_SNIPPET_CHARS: usize = 300;
 
 const THREAD_FIELDS: &[&str] = &[
     "accountId",
@@ -98,6 +105,90 @@ pub async fn list_unanswered_mail(app: &AppHandle) -> R {
         .await
         .map_err(|e| e.to_string())?;
     Ok(json!(format_threads(&threads)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchArgs {
+    query: String,
+    account_id: Option<String>,
+    limit: Option<i64>,
+}
+
+fn validate_search(args: Value) -> Result<(Vec<String>, Option<String>, i64), String> {
+    let a = parse::<SearchArgs>(args)?;
+    let trimmed = a.query.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > MAX_SEARCH_QUERY_CHARS {
+        return Err("Query must be 1 to 300 characters.".to_string());
+    }
+    let words: Vec<String> = trimmed
+        .split_whitespace()
+        .take(MAX_SEARCH_WORDS)
+        .map(str::to_string)
+        .collect();
+    if words.is_empty() {
+        return Err("Query must be 1 to 300 characters.".to_string());
+    }
+    let limit = a.limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
+    if !(1..=MAX_SEARCH_LIMIT).contains(&limit) {
+        return Err("limit must be between 1 and 20.".to_string());
+    }
+    let account_id = match a.account_id {
+        Some(aid) if !aid.is_empty() => {
+            if !crate::google::valid_account_id(&aid) {
+                return Err("Invalid accountId.".to_string());
+            }
+            Some(aid)
+        }
+        _ => None,
+    };
+    Ok((words, account_id, limit))
+}
+
+pub(super) fn check_search_args(args: Value) -> Result<(), String> {
+    validate_search(args).map(|_| ())
+}
+
+fn format_search_hits(hits: &[AccountMail]) -> Vec<Value> {
+    hits.iter()
+        .map(|h| {
+            let m = &h.mail;
+            let raw_text = m
+                .body_text
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&m.snippet);
+            let mut row = Map::new();
+            row.insert("accountId".into(), json!(h.account_id));
+            if let Some(email) = &h.account_email {
+                row.insert("accountEmail".into(), json!(email));
+            }
+            row.insert("threadId".into(), json!(m.thread_id));
+            if let Some(name) = &m.from_name {
+                row.insert("fromName".into(), json!(name));
+            }
+            if let Some(addr) = &m.from_addr {
+                row.insert("fromAddr".into(), json!(addr));
+            }
+            row.insert("subject".into(), json!(m.subject));
+            row.insert(
+                "snippet".into(),
+                json!(cut_chars(raw_text, MAX_SEARCH_SNIPPET_CHARS)),
+            );
+            row.insert("dateMs".into(), json!(m.date_ms));
+            row.insert("unread".into(), json!(m.unread));
+            row.insert("sent".into(), json!(m.sent));
+            Value::Object(row)
+        })
+        .collect()
+}
+
+pub async fn search_mail(state: &AppState, args: Value) -> R {
+    let (words, account_id, limit) = validate_search(args)?;
+    let hits = mdb::search_mails(&state.pool, &words, account_id.as_deref(), limit)
+        .await
+        .map_err(|_| "Internal error.".to_string())?;
+    Ok(json!(format_search_hits(&hits)))
 }
 
 pub async fn get_mail_thread(app: &AppHandle, args: Value) -> R {
@@ -193,5 +284,61 @@ mod tests {
         assert!(!obj.contains_key("ccAddrs"));
         assert!(!obj.contains_key("snippet"));
         assert!(!obj.contains_key("unread"));
+    }
+
+    #[test]
+    fn search_mail_validates_query_and_limit() {
+        assert!(check_search_args(json!({ "query": "invoice" })).is_ok());
+        assert!(check_search_args(json!({ "query": "invoice", "limit": 20 })).is_ok());
+        assert!(check_search_args(json!({ "query": "  " })).is_err());
+        assert!(check_search_args(json!({ "query": "x".repeat(301) })).is_err());
+        assert!(check_search_args(json!({ "query": "ok", "limit": 0 })).is_err());
+        assert!(check_search_args(json!({ "query": "ok", "limit": 21 })).is_err());
+        assert!(check_search_args(json!({ "query": "ok", "accountId": "bad/id" })).is_err());
+    }
+
+    #[tokio::test]
+    async fn search_mail_finds_read_and_unread_and_escapes_like() {
+        let (_d, state) = crate::commands::test_state(&[crate::modules::ModuleId::Gmail]).await;
+        crate::db::google::upsert_account(&state.pool, "a1", Some("me@corp.example"), &[], "t")
+            .await
+            .unwrap();
+        let mut read_m = crate::google::gmail::ParsedMail {
+            id: "m1".into(),
+            thread_id: "t1".into(),
+            from_name: Some("Bob".into()),
+            from_addr: Some("bob@x.example".into()),
+            subject: "50% quota_report".into(),
+            snippet: "old snippet".into(),
+            date_ms: 100,
+            category: "primary".into(),
+            unread: false,
+            in_inbox: true,
+            ..Default::default()
+        };
+        read_m.body_text = Some(format!("50% quota_report {}", "b".repeat(400)));
+        mdb::replace_all(&state.pool, "a1", &[read_m], Some("1"), "now")
+            .await
+            .unwrap();
+
+        let res = search_mail(&state, json!({ "query": "50% quota_report" }))
+            .await
+            .unwrap();
+        let arr = res.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["threadId"], "t1");
+        assert_eq!(arr[0]["unread"], false);
+        assert_eq!(arr[0]["snippet"].as_str().unwrap().chars().count(), 300);
+
+        // Unescaped `_` would match `quotaXreport`; escaped must return empty.
+        let miss = search_mail(&state, json!({ "query": "quotaXreport" }))
+            .await
+            .unwrap();
+        assert_eq!(miss.as_array().unwrap().len(), 0);
+
+        // `load_thread` also returns read mail.
+        let thread = mdb::load_thread(&state.pool, "a1", "t1").await.unwrap();
+        assert_eq!(thread.len(), 1);
+        assert!(!thread[0].unread);
     }
 }

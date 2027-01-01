@@ -12,6 +12,7 @@ use crate::commands::AppState;
 use crate::db::{
     self, code_host as ch, gmail as gmail_db, google as google_db, google_chat as gchat_db,
     google_tasks as gtasks_db, issues as issues_db, jira as jira_db, slack as slack_db,
+    teams as teams_db,
 };
 use crate::google::calendar;
 use crate::google::gmail::{self, MailThread};
@@ -622,6 +623,63 @@ pub async fn collect(state: &AppState, now: OffsetDateTime) -> Result<Vec<Item>,
         }
         for (conv_id, entry) in by_conv {
             push_unique(chat_item("slack", &conv_id, entry));
+        }
+    }
+
+    if state.module_active(ModuleId::Teams) {
+        let mut by_conv: HashMap<String, ChatEntry> = HashMap::new();
+        for c in teams_db::list_conversations(pool).await.map_err(db_err)? {
+            if c.kind == "channel" || c.unread_count == 0 {
+                continue;
+            }
+            let ts = c.latest_ts.unwrap_or_default();
+            by_conv.insert(
+                c.id,
+                ChatEntry {
+                    context: c.name.unwrap_or_else(|| "Direct message".to_string()),
+                    title: c
+                        .latest_snippet
+                        .unwrap_or_else(|| "New message".to_string()),
+                    detail: "Direct message",
+                    sort_at: ts.clone(),
+                    version_ts: ts,
+                },
+            );
+        }
+        let mut mentions = teams_db::list_mentions(pool, include_tracker)
+            .await
+            .map_err(db_err)?;
+        mentions.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.ts.cmp(&b.ts))
+        });
+        for m in mentions {
+            let text = m
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("You were mentioned")
+                .to_string();
+            let version_ts = if m.ts.is_empty() {
+                m.created_at.clone()
+            } else {
+                m.ts
+            };
+            by_conv.insert(
+                m.conversation_id,
+                ChatEntry {
+                    context: m.user_name.unwrap_or_else(|| "Teams".to_string()),
+                    title: text,
+                    detail: "Mention",
+                    sort_at: m.created_at,
+                    version_ts,
+                },
+            );
+        }
+        for (conv_id, entry) in by_conv {
+            push_unique(chat_item("teams", &conv_id, entry));
         }
     }
 

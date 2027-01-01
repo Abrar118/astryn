@@ -8,7 +8,8 @@ import {
 import type { Pane, WorkspaceState } from "./paneModel";
 
 describe("VIEWS", () => {
-  it("no longer has slack or teams views (they live in the inbox)", () => {
+  it("no longer has inbox, slack or teams views", () => {
+    expect(VIEWS).not.toContain("inbox");
     expect(VIEWS).not.toContain("slack");
     expect(VIEWS).not.toContain("teams");
   });
@@ -62,13 +63,17 @@ describe("parsePersisted", () => {
     expect(state.panes[0].tabs[0].view).toBe("dashboard");
   });
 
-  it("loads retired slack and teams tabs as the inbox", () => {
-    const layout = { id: "pane-0", tabs: [{ id: "tab-0", view: "slack" }, { id: "tab-1", view: "teams" }], activeTabId: "tab-1" };
-    const state = parsePersisted(JSON.stringify({ panes: [layout], focusedPaneId: "pane-0", ratio: 0.5, seq: 2 }));
-    expect(state.panes[0].tabs.map((t) => t.view)).toEqual(["inbox", "inbox"]);
-    expect(state.panes[0].activeTabId).toBe("tab-1");
-    const old = parsePersisted(JSON.stringify({ tabs: layout.tabs, activeId: "tab-0", seq: 2 }));
-    expect(old.panes[0].tabs.map((t) => t.view)).toEqual(["inbox", "inbox"]);
+  it("loads retired inbox, slack and teams tabs as the dashboard", () => {
+    const layout = {
+      id: "pane-0",
+      tabs: [{ id: "tab-0", view: "inbox" }, { id: "tab-1", view: "slack" }, { id: "tab-2", view: "teams" }],
+      activeTabId: "tab-2",
+    };
+    const state = parsePersisted(JSON.stringify({ panes: [layout], focusedPaneId: "pane-0", ratio: 0.5, seq: 3 }));
+    expect(state.panes[0].tabs.map((t) => t.view)).toEqual(["dashboard", "dashboard", "dashboard"]);
+    expect(state.panes[0].activeTabId).toBe("tab-2");
+    const old = parsePersisted(JSON.stringify({ tabs: layout.tabs, activeId: "tab-0", seq: 3 }));
+    expect(old.panes[0].tabs.map((t) => t.view)).toEqual(["dashboard", "dashboard", "dashboard"]);
   });
 
   it("loads the retired tasks tab as the issues list", () => {
@@ -196,7 +201,7 @@ describe("splitTabRight", () => {
 describe("moveTabToOtherPane", () => {
   it("moves between panes and selects a source neighbor", () => {
     const base = split();
-    base.panes[0].tabs.push({ id: "tab-2", view: "inbox" });
+    base.panes[0].tabs.push({ id: "tab-2", view: "docs" });
     base.panes[0].activeTabId = "tab-0";
     const s = moveTabToOtherPane(base, "tab-0");
     expect(s.panes[0].tabs.map((t) => t.id)).toEqual(["tab-2"]);
@@ -213,7 +218,7 @@ describe("moveTab", () => {
     base.panes[0].tabs = [
       { id: "tab-0", view: "calendar" },
       { id: "tab-1", view: "list" },
-      { id: "tab-2", view: "inbox" },
+      { id: "tab-2", view: "docs" },
     ];
     base.panes[0].activeTabId = "tab-0";
     const s = moveTab(base, "tab-2", "pane-0", 0); // move tab-2 to the front
@@ -223,7 +228,7 @@ describe("moveTab", () => {
   });
   it("inserts across panes at a precise index", () => {
     const base = split();
-    base.panes[1].tabs = [{ id: "tab-1", view: "list" }, { id: "tab-2", view: "inbox" }];
+    base.panes[1].tabs = [{ id: "tab-1", view: "list" }, { id: "tab-2", view: "docs" }];
     const s = moveTab(base, "tab-0", "pane-1", 1); // pane-0's only tab → pane-1 index 1
     // pane-0 emptied → collapses; survivor is pane-1 with tab-0 inserted at index 1
     expect(s.panes).toHaveLength(1);
@@ -261,8 +266,8 @@ describe("closeTabIn", () => {
 
 describe("addTabIn / selectTabIn / swapPanes", () => {
   it("adds a tab to the named pane and focuses it", () => {
-    const s = addTabIn(split(), "pane-1", "inbox");
-    expect(s.panes[1].tabs.map((t) => t.view)).toEqual(["list", "inbox"]);
+    const s = addTabIn(split(), "pane-1", "docs");
+    expect(s.panes[1].tabs.map((t) => t.view)).toEqual(["list", "docs"]);
     expect(s.panes[1].activeTabId).toBe("tab-2");
     expect(s.focusedPaneId).toBe("pane-1");
     expect(s.seq).toBe(3);

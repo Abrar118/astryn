@@ -277,7 +277,14 @@ pub fn run() {
                     .await;
             });
             let push_handle = app.handle().clone();
-            assistant::schedule::start(app.handle().clone(), move |_kind| {
+            assistant::schedule::start(app.handle().clone(), move |kind| {
+                // Web Push wake-ups are strictly content-free (empty POST body);
+                // desktop notifications already showed the full title/body.
+                match kind {
+                    assistant::schedule::ScheduledPush::Brief
+                    | assistant::schedule::ScheduledPush::Reminder
+                    | assistant::schedule::ScheduledPush::Notice { .. } => {}
+                }
                 let app = push_handle.clone();
                 tauri::async_runtime::spawn(async move {
                     let state = app.state::<AppState>();

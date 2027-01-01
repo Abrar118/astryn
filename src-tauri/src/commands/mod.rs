@@ -1047,10 +1047,6 @@ pub async fn list_users(state: State<'_, AppState>) -> Result<Vec<ParsedUser>, C
 #[tauri::command]
 pub async fn list_notifications(state: State<'_, AppState>) -> Result<NotificationsPage, CmdError> {
     state.require(crate::modules::ModuleId::Linear)?;
-    state.require_screen(
-        crate::modules::ModuleId::Linear,
-        crate::modules::screens::ScreenId::Inbox,
-    )?;
     let c = state.credentials.clone();
     let auth = tokio::task::spawn_blocking(move || c.authorization())
         .await
@@ -1414,7 +1410,7 @@ pub async fn get_me(state: State<'_, AppState>) -> Result<Option<Me>, CmdError> 
         }))
 }
 
-async fn authed(state: &State<'_, AppState>) -> Result<String, CmdError> {
+pub(crate) async fn authed(state: &AppState) -> Result<String, CmdError> {
     let c = state.credentials.clone();
     tokio::task::spawn_blocking(move || c.authorization())
         .await

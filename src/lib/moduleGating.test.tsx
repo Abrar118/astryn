@@ -74,22 +74,14 @@ afterEach(() => {
 });
 
 describe("screen gating", () => {
-  it("does not fetch notifications while Inbox is off, even with Linear on", async () => {
-    active.ids = new Set(["linear"]);
-    active.screensOff = [{ module: "linear", screen: "inbox" }];
-    renderHook(() => useNotifications(), { wrapper });
-    await act(async () => {});
-    expect(cmd.listNotifications).not.toHaveBeenCalled();
-  });
-
-  it("fetches notifications while Inbox is on", async () => {
+  it("fetches Linear notifications while Linear is on", async () => {
     active.ids = new Set(["linear"]);
     cmd.listNotifications.mockResolvedValue({ notifications: [] });
     renderHook(() => useNotifications(), { wrapper });
     await waitFor(() => expect(cmd.listNotifications).toHaveBeenCalled());
   });
 
-  it("does not fetch Linear notifications when only Slack keeps Inbox visible", async () => {
+  it("does not fetch Linear notifications when only Slack is on", async () => {
     active.ids = new Set(["slack"]);
     renderHook(() => useNotifications(), { wrapper });
     await act(async () => {});

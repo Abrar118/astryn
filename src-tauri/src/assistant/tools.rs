@@ -1452,8 +1452,12 @@ mod tests {
             .collect();
         assert!(names.contains(&"list_local_tasks"));
         assert!(names.contains(&"delete_local_task"));
-        assert!(names.contains(&"list_chat_mentions"));
+        assert!(names.contains(&"list_chats"));
+        assert!(names.contains(&"get_chat"));
         assert!(names.contains(&"list_mail"));
+        assert!(names.contains(&"search_mail"));
+        assert!(!names.contains(&"list_chat_mentions"));
+        assert!(!names.contains(&"list_linear_inbox"));
         assert!(names.contains(&"get_report"));
         assert!(!names.contains(&"generate_report"));
         assert!(names.contains(&"list_attention"));

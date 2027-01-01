@@ -54,6 +54,7 @@ const baseSettings: AssistantSettings = {
   briefTimes: [],
   idleMinutes: 5,
   calendarWrite: false,
+  checkMinutes: 0,
 };
 
 function renderPanel() {
@@ -183,6 +184,7 @@ describe("AssistantPanel", () => {
       briefTimes: ["08:30", "17:00"],
       idleMinutes: 15,
       calendarWrite: false,
+      checkMinutes: 0,
     };
     commands.assistantStatus.mockResolvedValue({ ...baseStatus, enabled: false, router: "off" });
     commands.getAssistantSettings.mockResolvedValue(initial);
@@ -202,6 +204,7 @@ describe("AssistantPanel", () => {
       briefTimes: ["08:30", "17:00"],
       idleMinutes: 15,
       calendarWrite: false,
+      checkMinutes: 0,
     });
   });
 
@@ -211,6 +214,7 @@ describe("AssistantPanel", () => {
       briefTimes: ["08:30"],
       idleMinutes: 10,
       calendarWrite: false,
+      checkMinutes: 0,
     };
     commands.getAssistantSettings.mockResolvedValue(initial);
     commands.setAssistantSettings.mockResolvedValue({ ...initial, calendarWrite: true });
@@ -230,6 +234,7 @@ describe("AssistantPanel", () => {
         briefTimes: ["08:30"],
         idleMinutes: 10,
         calendarWrite: true,
+        checkMinutes: 0,
       });
     });
   });
@@ -290,6 +295,7 @@ describe("AssistantPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove brief time 4" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove brief time 3" }));
 
+    fireEvent.change(screen.getByLabelText("Check new mail and messages"), { target: { value: "30" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(commands.setAssistantSettings).toHaveBeenCalledWith({
@@ -297,6 +303,7 @@ describe("AssistantPanel", () => {
         briefTimes: ["09:00", "18:00"],
         idleMinutes: 5,
         calendarWrite: false,
+        checkMinutes: 30,
       });
     });
   });

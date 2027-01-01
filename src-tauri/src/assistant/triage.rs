@@ -221,6 +221,30 @@ pub async fn run(
     now: &str,
     keep_going: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<usize, RouterError> {
+    run_inner(router, model, pool, items, now, keep_going, true).await
+}
+
+/// Triage a subset of items without pruning stored triage rows for other items.
+pub(crate) async fn run_subset(
+    router: &Router,
+    model: &str,
+    pool: &SqlitePool,
+    items: &[Item],
+    now: &str,
+    keep_going: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<usize, RouterError> {
+    run_inner(router, model, pool, items, now, keep_going, false).await
+}
+
+async fn run_inner(
+    router: &Router,
+    model: &str,
+    pool: &SqlitePool,
+    items: &[Item],
+    now: &str,
+    keep_going: &(dyn Fn() -> bool + Send + Sync),
+    prune: bool,
+) -> Result<usize, RouterError> {
     let done = store::load_triage(pool)
         .await
         .map_err(|_| RouterError::Bad)?;
@@ -250,10 +274,12 @@ pub async fn run(
         }
     }
 
-    let keep: Vec<String> = items.iter().map(|i| i.key.clone()).collect();
-    store::prune_triage(pool, &keep)
-        .await
-        .map_err(|_| RouterError::Bad)?;
+    if prune {
+        let keep: Vec<String> = items.iter().map(|i| i.key.clone()).collect();
+        store::prune_triage(pool, &keep)
+            .await
+            .map_err(|_| RouterError::Bad)?;
+    }
     Ok(saved)
 }
 

@@ -11,9 +11,6 @@ const CalendarPage = lazy(() =>
 const IssuesView = lazy(() =>
   import("@/features/issues/IssuesView").then((m) => ({ default: m.IssuesView })),
 );
-const InboxPage = lazy(() =>
-  import("@/features/inbox/InboxPage").then((m) => ({ default: m.InboxPage })),
-);
 const PrsPage = lazy(() =>
   import("@/features/prs/PrsPage").then((m) => ({ default: m.PrsPage })),
 );
@@ -69,8 +66,6 @@ function PaneView({ tab }: { tab: Tab }) {
       return <IssuesView />;
     case "google-tasks":
       return <IssuesView lockedSource="google-tasks" />;
-    case "inbox":
-      return <InboxPage />;
     case "prs":
       return <PrsPage />;
     case "bitbucket-prs":

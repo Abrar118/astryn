@@ -79,7 +79,7 @@ export function SlackSection() {
 
   return (
     <>
-      <SectionHeader title="Slack" description="Read-only catch-up on your Slack conversations." />
+      <SectionHeader title="Slack" description="Read by the assistant and notifications." />
       <SettingsPanel label="Slack connection">
         <ConnectionReadout
           state={slackStatus?.state}

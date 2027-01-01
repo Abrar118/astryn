@@ -56,15 +56,16 @@ describe("fromAssistant", () => {
 
     const { items, ignored } = fromAssistant(rows, []);
     expect(ignored).toEqual([]);
-    expect(items.map((i) => [i.source, i.target, i.entityId])).toEqual([
-      ["task", "issue", "iss:12:34"],
-      ["github", "prs", "org/repo:42"],
-      ["gitlab", "gitlab-mrs", "grp/proj:99"],
-      ["bitbucket", "bitbucket-prs", "ws/repo:7"],
-      ["meeting", "calendar", "evt:sub:1"],
-      ["chat", "chat", "spaces/A:threads/B"],
-      ["slack", "inbox", "C123:1700.001"],
-      ["mail", "inbox", "thread:99"],
+    expect(items.map((i) => [i.source, i.target, i.entityId, i.accountId])).toEqual([
+      ["task", "issue", "iss:12:34", undefined],
+      ["github", "prs", "org/repo:42", undefined],
+      ["gitlab", "gitlab-mrs", "grp/proj:99", undefined],
+      ["bitbucket", "bitbucket-prs", "ws/repo:7", undefined],
+      ["meeting", "calendar", "evt:sub:1", undefined],
+      ["chat", "chat", "spaces/A:threads/B", undefined],
+      ["slack", "chat", "C123:1700.001", undefined],
+      ["mail", "mail", "thread:99", "acct1"],
+      ["teams", "chat", "123", undefined],
     ]);
     expect(items.every((i) => i.assistantKey === i.key)).toBe(true);
   });
@@ -126,7 +127,7 @@ describe("fromAssistant", () => {
     const fixed: AttentionItem[] = [
       fixedItem({ key: "task:1", source: "task", target: "issue" }),
       fixedItem({ key: "github:1", source: "github", target: "prs" }),
-      fixedItem({ key: "inbox:n1", source: "inbox", target: "inbox" }),
+      fixedItem({ key: "inbox:n1", source: "inbox", target: "issue" }),
     ];
 
     const { items } = fromAssistant(rows, fixed);

@@ -98,14 +98,13 @@ describe("sidebarEntries & navigation coverage", () => {
     expect(githubOnly.map((e) => e.place.id)).toEqual(["today", "work", "settings"]);
     expect(githubOnly.find((e) => e.place.id === "work")?.views).toEqual(["prs"]);
 
-    const linearNoWorkOrInbox = sidebarEntries(
+    const linearNoWork = sidebarEntries(
       visibleViews((id) => id === "linear", [
         { module: "linear", screen: "list" },
-        { module: "linear", screen: "inbox" },
       ]),
     );
-    expect(linearNoWorkOrInbox.map((e) => e.place.id)).toEqual(["today", "calendar", "settings"]);
-    expect(linearNoWorkOrInbox.find((e) => e.place.id === "calendar")?.views).toEqual(["calendar"]);
+    expect(linearNoWork.map((e) => e.place.id)).toEqual(["today", "calendar", "settings"]);
+    expect(linearNoWork.find((e) => e.place.id === "calendar")?.views).toEqual(["calendar"]);
   });
 
   it("keeps Tickets in the sidebar until every active tracker has it off", () => {
@@ -126,7 +125,7 @@ describe("Sidebar", () => {
   it("renders the active places plus Refresh and Settings", () => {
     render(<Sidebar isSyncing={false} refresh={() => {}} />);
     const labels = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
-    expect(labels).toEqual(["Collapse sidebar", "Today", "Inbox", "Work", "Calendar", "News", "Docs", "Refresh", "Settings"]);
+    expect(labels).toEqual(["Collapse sidebar", "Today", "Work", "Calendar", "News", "Docs", "Refresh", "Settings"]);
   });
 
   it("shows Assistant above Refresh with pending approval count only when llm and assistant are on", () => {
@@ -137,7 +136,6 @@ describe("Sidebar", () => {
     expect(labels).toEqual([
       "Collapse sidebar",
       "Today",
-      "Inbox",
       "Work",
       "Calendar",
       "News",
@@ -271,7 +269,7 @@ describe("PaneGroupTabs", () => {
     expect(screen.queryByRole("tablist")).toBeNull();
 
     moduleOn.current = () => true;
-    rerender(<PaneGroupTabs paneId="pane-0" activeView="inbox" panelId="pane-panel-pane-0" onSelect={onSelect} />);
+    rerender(<PaneGroupTabs paneId="pane-0" activeView="docs" panelId="pane-panel-pane-0" onSelect={onSelect} />);
     expect(screen.queryByRole("tablist")).toBeNull();
 
     rerender(<PaneGroupTabs paneId="pane-0" activeView="issue" panelId="pane-panel-pane-0" onSelect={onSelect} />);

@@ -48,7 +48,6 @@ vi.mock("./PaneTabStrip", () => ({
 }));
 vi.mock("@/features/calendar/CalendarPage", () => ({ CalendarPage: () => <div>cal</div> }));
 vi.mock("@/features/issues/IssuesView", () => ({ IssuesView: () => <div>list</div> }));
-vi.mock("@/features/inbox/InboxView", () => ({ InboxView: () => <div>inbox</div> }));
 vi.mock("@/features/settings/Settings", () => ({ Settings: () => <div>settings</div> }));
 vi.mock("@/features/drawer/IssuePage", () => ({ IssuePage: () => <div>issue</div> }));
 

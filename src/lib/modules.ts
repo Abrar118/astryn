@@ -20,7 +20,6 @@ import {
   BrainCircuit,
   Calendar,
   GraduationCap,
-  Inbox,
   LayoutDashboard,
   Link2,
   List,
@@ -57,7 +56,6 @@ export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; mo
   calendar: { label: "Calendar", icon: Calendar, module: PLANNER },
   list: { label: "Tickets", icon: List, module: TRACKER },
   "google-tasks": { label: "Google Tasks", icon: GoogleTasksIcon, module: "google-tasks" },
-  inbox: { label: "Inbox", icon: Inbox, module: { anyOf: ["notifications", "chat", "mail"] } },
   prs: { label: "GitHub PRs", icon: GitHubIcon, module: "github" },
   "bitbucket-prs": { label: "Bitbucket PRs", icon: BitbucketIcon, module: "bitbucket" },
   "gitlab-mrs": { label: "GitLab MRs", icon: GitLabIcon, module: "gitlab" },
@@ -70,7 +68,7 @@ export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; mo
 export const NAV_VIEWS = Object.keys(VIEW_META) as NavView[];
 
 /** Screens the owner can switch off on top of their module. Calendar, Dashboard and Settings always stay on. */
-export const SWITCHABLE_SCREENS: ScreenId[] = ["list", "inbox"];
+export const SWITCHABLE_SCREENS: ScreenId[] = ["list"];
 
 export type IsActive = (id: ModuleId) => boolean;
 
@@ -81,7 +79,7 @@ export function ownerActive(owner: ViewOwner, isActive: IsActive): boolean {
   return MODULE_IDS.some((id) => isActive(id) && MODULES[id].provides.some((c) => owner.anyOf.includes(c)));
 }
 
-export type NavPlaceId = "today" | "inbox" | "work" | "calendar" | "news" | "docs" | "settings";
+export type NavPlaceId = "today" | "work" | "calendar" | "news" | "docs" | "settings";
 
 /** One of the six sidebar places: a named group of navigable screens. */
 export type NavPlace = {
@@ -96,7 +94,6 @@ export type NavPlace = {
 /** The one navigation table: every navigable screen belongs to one sidebar place. */
 export const NAV_PLACES: readonly NavPlace[] = [
   { id: "today", label: "Today", icon: LayoutDashboard, views: ["dashboard", "reports"], section: "main" },
-  { id: "inbox", label: "Inbox", icon: Inbox, views: ["inbox"], section: "main" },
   { id: "work", label: "Work", icon: SquareCheck, views: ["list", "google-tasks", "prs", "gitlab-mrs", "bitbucket-prs"], section: "main" },
   { id: "calendar", label: "Calendar", icon: Calendar, views: ["calendar"], section: "main" },
   { id: "news", label: "News", icon: Newspaper, views: ["news"], section: "main" },
@@ -183,9 +180,9 @@ type ModuleDef = {
  * capabilities) plus its user-facing name, icon and copy. Order is display order.
  */
 export const MODULES: Record<ModuleId, ModuleDef> = {
-  linear: { kind: "provider", provides: ["tracker", "notifications"], requires: [], optional: [], name: "Linear", icon: LinearIcon, description: "Issues, calendar and inbox.", removes: ["Linear API key", "cached issues"] },
+  linear: { kind: "provider", provides: ["tracker", "notifications"], requires: [], optional: [], name: "Linear", icon: LinearIcon, description: "Issues and calendar; the assistant also reads your Linear notifications.", removes: ["Linear API key", "cached issues"] },
   github: { kind: "provider", provides: ["code-host", "docs-source"], requires: [], optional: [], name: "GitHub", icon: GitHubIcon, description: "Pull requests and repository documentation.", removes: ["GitHub token", "favorite repositories", "cached pull requests", "cached docs files"] },
-  slack: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Slack", icon: SlackIcon, description: "Messages and mentions from your workspace.", removes: ["Slack token and cookie", "cached Slack messages"] },
+  slack: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Slack", icon: SlackIcon, description: "Read by the assistant and notifications: messages and mentions from your workspace.", removes: ["Slack token and cookie", "cached Slack messages"] },
   llm: {
     kind: "provider",
     provides: ["llm"],
@@ -229,12 +226,12 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   bitbucket: { kind: "provider", provides: ["code-host"], requires: [], optional: [], name: "Bitbucket", icon: BitbucketIcon, description: "Pull requests from Bitbucket Cloud.", removes: ["Bitbucket email and API token", "favorite repositories", "cached pull requests"] },
   gitlab: { kind: "provider", provides: ["code-host"], requires: [], optional: [], name: "GitLab", icon: GitLabIcon, description: "Merge requests from GitLab.", removes: ["GitLab token", "favorite repositories", "cached merge requests", "the saved GitLab host"] },
   clickup: { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "ClickUp", icon: ClickUpIcon, description: "ClickUp Docs as a documentation source.", removes: ["ClickUp token", "cached ClickUp Doc pages"] },
-  teams: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Microsoft Teams", icon: TeamsIcon, description: "Unread chats and mentions from Teams.", removes: ["Teams sign-in", "app registration settings", "cached Teams messages"] },
+  teams: { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Microsoft Teams", icon: TeamsIcon, description: "Read by the assistant and notifications: unread chats and mentions from Teams.", removes: ["Teams sign-in", "app registration settings", "cached Teams messages"] },
   "google-tasks": { kind: "provider", provides: ["tracker"], requires: [], optional: [], name: "Google Tasks", icon: GoogleTasksIcon, description: "Your Google Tasks lists as an editable tracker: Issues and Calendar.", removes: ["cached task lists and tasks (they stay in Google; your Google sign-in is kept, sign out in Settings, Google)"] },
   "google-calendar": { kind: "provider", provides: ["calendar"], requires: [], optional: [], name: "Google Calendar", icon: GoogleCalendarIcon, description: "Your Google Calendar events beside tasks on Calendar.", removes: ["cached events", "which calendars are shown (your Google sign-in is kept; sign out in Settings, Google)"] },
   "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "Google Drive", icon: GoogleDriveIcon, description: "Google Docs, Slides, Markdown and text files in the Drive folders you pick, as a documentation source. Slides give their text only, no pictures.", removes: ["cached Google Docs and their search index (the folders you picked stay; your Google sign-in is kept)"] },
-  "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Google Chat", icon: GoogleChatIcon, description: "Unread spaces, DMs, mentions and threads from Google Chat.", removes: ["cached Google Chat messages (your Google sign-in is kept; sign out in Settings, Google)"] },
-  gmail: { kind: "provider", provides: ["mail"], requires: [], optional: [], name: "Gmail", icon: GmailIcon, description: "Your unread inbox, grouped by category. Keeps the text of the last 30 days of inbox and sent mail on this computer.", removes: ["cached mail, including the message text of the last 30 days (your Google sign-in is kept; sign out in Settings, Google)"] },
+  "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Google Chat", icon: GoogleChatIcon, description: "Read by the assistant and notifications: unread spaces, DMs, mentions and threads from Google Chat.", removes: ["cached Google Chat messages (your Google sign-in is kept; sign out in Settings, Google)"] },
+  gmail: { kind: "provider", provides: ["mail"], requires: [], optional: [], name: "Gmail", icon: GmailIcon, description: "Read by the assistant and notifications. Keeps the text of the last 30 days of inbox and sent mail on this computer.", removes: ["cached mail, including the message text of the last 30 days (your Google sign-in is kept; sign out in Settings, Google)"] },
   "google-classroom": { kind: "provider", provides: [], requires: [], optional: [], name: "Google Classroom", icon: GraduationCap, description: "Lets the assistant read your classes, work, due dates, grades and announcements. Read-only, fetched when you ask.", removes: [] },
 };
 

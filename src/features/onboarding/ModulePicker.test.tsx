@@ -88,17 +88,17 @@ describe("ModulePicker", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /^linear/i }));
     const group = screen.getByRole("group", { name: /linear screens/i });
     const boxes = within(group).getAllByRole("checkbox") as HTMLInputElement[];
-    expect(boxes.map((b) => b.closest("label")?.textContent)).toEqual(["Tickets", "Inbox"]);
+    expect(boxes.map((b) => b.closest("label")?.textContent)).toEqual(["Tickets"]);
     expect(boxes.every((b) => b.checked)).toBe(true);
   });
 
   it("saves switched-off screens before the modules", async () => {
     renderIt();
     fireEvent.click(await screen.findByRole("checkbox", { name: /^linear/i }));
-    fireEvent.click(screen.getByRole("checkbox", { name: /^inbox/i }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Tickets for Linear" }));
     fireEvent.click(screen.getByRole("button", { name: /continue/i }));
     await waitFor(() => expect(commands.setEnabledModules).toHaveBeenCalledWith(["linear"]));
-    expect(commands.setDisabledScreens).toHaveBeenCalledWith([{ module: "linear", screen: "inbox" }]);
+    expect(commands.setDisabledScreens).toHaveBeenCalledWith([{ module: "linear", screen: "list" }]);
     const order = (fn: unknown) => vi.mocked(fn as () => void).mock.invocationCallOrder[0];
     expect(order(commands.setDisabledScreens)).toBeLessThan(order(commands.setEnabledModules));
   });
@@ -121,7 +121,7 @@ describe("ModulePicker", () => {
   it("drops screen choices of a module that ends up unselected", async () => {
     renderIt();
     fireEvent.click(await screen.findByRole("checkbox", { name: /^linear/i }));
-    fireEvent.click(screen.getByRole("checkbox", { name: /^inbox/i }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Tickets for Linear" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /^linear/i }));
     fireEvent.click(screen.getByRole("button", { name: /continue/i }));
     await waitFor(() => expect(commands.setEnabledModules).toHaveBeenCalledWith([]));

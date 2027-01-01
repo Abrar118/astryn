@@ -48,8 +48,8 @@ On first run, a picker lets you choose which modules and screens to turn on.
 
 ### Live updates and notifications
 
-- **Background sync while the app runs** — Google Chat every minute; GitHub, GitLab and Jira every two; Linear and Google Calendar every five. Astryn has no server, so this is polling, not push.
-- **Desktop notifications** for new review requests, changes requested, failed pipelines, Chat mentions and direct messages, newly assigned Jira or Linear tickets, and meetings starting within ten minutes. Nothing is sent while the app is not running.
+- **Background sync while the app runs** — Google Chat every minute; GitHub, GitLab and Jira every two; Linear, Slack, Teams, Gmail (every 65 s while catching up), and Google Calendar every five. Astryn has no server, so this is polling, not push.
+- **Desktop and phone notifications** from Rust for new review requests, changes requested, failed pipelines, Chat/Slack/Teams mentions and direct messages, newly assigned Jira or Linear tickets, meetings starting within ten minutes, and (when enabled in Assistant settings) mail or messages ranked urgent by the local model. Nothing is sent while the app is not running.
 - **Tray icon** — closing the window keeps Astryn syncing and notifying; open or quit it from the tray. Settings → Appearance changes this (off by default on Linux, where not every desktop has a tray).
 - **Jira tickets linked to code** — a ticket key in a branch name or title links the merge request, its pipeline and the ticket, both ways.
 - **Agent access (MCP)** — Removed on 2026-12-31 at the owner's request.
@@ -138,19 +138,16 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 - **Cached-first Overview and Diff drawer**, shared with the GitHub workspace.
 - **Atlassian API token and account email** stored in the OS keychain. Not yet verified against a live Bitbucket account.
 
-### Chat catch-up
+### Chat and mail (read by the assistant)
+
+Slack, Microsoft Teams, Google Chat, Gmail, and Linear notifications stay connected and sync in the background. There are no desktop Inbox pages; the local assistant reads these sources and notifications alert you to what needs attention.
 
 #### Slack
 
-- **Catch-up board** of what you missed: unread **conversations** (channels, DMs, and group DMs) with unread and unread-thread counts, a **mentions** feed, and a **threads** list, each flagged when it mentions you.
-- **Inline reader** for a conversation's messages without leaving the app.
-- **Linear cross-links** — a Slack message carrying an issue identifier resolves to that issue and opens it in Astryn.
-- **Deep links** back into Slack proper, resolving to both the desktop app (`slack://`) and web URL.
 - **Credential auto-detection** from a local Slack install where supported, or paste them manually; stored in the OS keychain with an explicit connected / unverified / not-configured status.
 
 #### Microsoft Teams
 
-- **Catch-up board** for unread Teams chats and @mentions, on the same board as Slack.
 - **Device-code sign-in** through Microsoft Graph, using your own app registration's client ID. Not yet verified against a live tenant.
 
 ### Documentation browser
@@ -173,18 +170,18 @@ Reach your local assistant's brief, chat, approvals, and reminders from your iPh
 
 ### Inbox
 
-- **Linear notifications, chat and mail** in the sidebar under Inbox, in a master-detail layout that reuses the shared issue detail for inline viewing, with explicit error and "all caught up" states.
+Removed on 2027-01-01: Linear notifications, chat (Slack, Teams, Google Chat), and Gmail stay connected and keep syncing in the background; the assistant reads them and Rust sends desktop/phone notices instead.
 
 ### Workspace & navigation
 
-- **Slim left sidebar** with six places — **Today** (Today + Reports), **Inbox**, **Work** (Tickets, Google Tasks, Dependencies, GitHub PRs, GitLab MRs, Bitbucket PRs), **Calendar**, **Docs**, and **Settings** (beside Refresh in the footer). Places with no active screens are hidden; clicking a place reopens its last-used screen, and a compact tab row at the top of the pane switches between screens when a place has more than one active. The sidebar collapses to icons with tooltips (remembered) and auto-collapses in narrow windows.
+- **Slim left sidebar** with five places — **Today** (Today + Reports), **Work** (Tickets, Google Tasks, GitHub PRs, GitLab MRs, Bitbucket PRs), **Calendar**, **News**, **Docs**, and **Settings** (beside Refresh in the footer). Places with no active screens are hidden; clicking a place reopens its last-used screen, and a compact tab row at the top of the pane switches between screens when a place has more than one active. The sidebar collapses to icons with tooltips (remembered) and auto-collapses in narrow windows.
 - **On-demand workspace tabs and two-pane split view** — the workspace tab strip stays hidden while there is one pane with one tab, and appears as soon as you open extra tabs (`⌘/Ctrl + T`, right-click "Open in new tab", command palette) or split into two independent panes with a resizable divider (pointer and keyboard), pane swapping, and drag-to-split.
 - **Ways to fill the right pane**: right-click a sidebar place, group tab, or workspace tab to open in right split, drag a tab across, or use the issue context menu / command palette ("Split pane right" or "Open issue in right split").
 - **Drag-and-drop on @dnd-kit** for both tabs (reorder, move across panes, drag-to-split) and board cards — pointer **and** keyboard accessible.
 - **Command palette** (`⌘/Ctrl + K`) for issue search, creation, go-to navigation across every view, resync actions, and opening a selected issue directly in the right split.
 - **Keyboard shortcuts**: `⌘/Ctrl + T` new tab, `⌘/Ctrl + W` close tab, `⌘/Ctrl + [` back, `⌘/Ctrl + R` resync, `⌘/Ctrl + Shift + R` full resync, and `C` to create an issue.
 - **Appearance controls** — four finishes (Graphite and Charcoal dark, Paper and Stone light), plus independent app zoom, icon scale, and editor text scale.
-- **Modules and screen switches** — turn any integration or feature on or off in Settings → Modules, or switch off Tickets and Inbox per integration (a screen disappears only when every active integration that owns it has it off). Disabling keeps tokens and cache; "Remove module data" deletes them.
+- **Modules and screen switches** — turn any integration or feature on or off in Settings → Modules, or switch off Tickets per integration (a screen disappears only when every active integration that owns it has it off). Disabling keeps tokens and cache; "Remove module data" deletes them.
 
 ### Foundation
 
