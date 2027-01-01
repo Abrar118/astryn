@@ -596,7 +596,11 @@ pub async fn send(
 ) -> Result<MessageRow, String> {
     let state = app.state::<AppState>();
     let runner = AppToolRunner { app };
-    send_with_state(&state, channel_id, text, replace, &runner, on_event).await
+    // Boxed so the command's future stays small: see `send_future_stays_small`.
+    Box::pin(send_with_state(
+        &state, channel_id, text, replace, &runner, on_event,
+    ))
+    .await
 }
 
 #[cfg(test)]
@@ -1450,5 +1454,16 @@ Prefers short replies.";
                 .len(),
             3
         );
+    }
+
+    // The Windows main thread has 1 MB of stack and Tauri copies a command's
+    // future across it several times, so a large one crashes the app on send.
+    #[test]
+    fn send_future_stays_small() {
+        fn size_of_future<A, B, C, D, E, F>(_: fn(A, B, C, D, E) -> F) -> usize {
+            std::mem::size_of::<F>()
+        }
+        let size = size_of_future(send);
+        assert!(size < 4 * 1024, "send future is {size} bytes");
     }
 }
