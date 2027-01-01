@@ -33,11 +33,11 @@ impl From<LtError> for CmdError {
 
 /// `<app data>/backups`, where daily and safety snapshots live.
 pub(crate) fn backups_dir(app: &AppHandle) -> Result<PathBuf, CmdError> {
-    Ok(app
-        .path()
-        .app_data_dir()
-        .map_err(|_| CmdError::Internal)?
-        .join("backups"))
+    let data_dir = match crate::check_dir() {
+        Some(dir) => dir,
+        None => app.path().app_data_dir().map_err(|_| CmdError::Internal)?,
+    };
+    Ok(data_dir.join("backups"))
 }
 
 #[derive(Serialize)]
