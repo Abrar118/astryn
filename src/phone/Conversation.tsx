@@ -13,6 +13,7 @@ import {
   ActivitySteps,
   contextLine,
   ContextRing,
+  noLookup,
   type ContextUse,
   latestContext,
   type ActivityStep,
@@ -119,6 +120,7 @@ export const MessageList = memo(function MessageList({
                 <span className="sr">Astryn: </span>
                 <ActivitySteps steps={msg.activity ?? NO_STEPS} live={false} />
                 {msg.content}
+                {noLookup(msg) ? <span className="no-lookup">No lookup made</span> : null}
               </div>
             )}
           </Fragment>

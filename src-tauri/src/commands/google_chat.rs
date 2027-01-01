@@ -218,6 +218,105 @@ async fn space_unread<A: ChatApi>(
     }))
 }
 
+const LIVE_SPACES: usize = 25;
+const LIVE_PEEK: usize = 15;
+
+pub struct LiveConversation {
+    pub id: String,
+    pub kind: &'static str,
+    pub name: String,
+    pub time: Option<String>,
+    pub snippet: Option<String>,
+}
+
+fn who(m: &ParsedMessage, me: Option<&str>) -> String {
+    if chat::is_mine(m, me) {
+        "Me (the owner)".to_string()
+    } else {
+        m.sender_name
+            .clone()
+            .unwrap_or_else(|| "Someone".to_string())
+    }
+}
+
+/// The newest conversations as Chat has them now, direct messages included,
+/// read or not. The sync cache only holds unread ones. Nothing is stored.
+pub async fn live_conversations<A: ChatApi>(
+    api: &A,
+    me: Option<&str>,
+) -> Result<Vec<LiveConversation>, CmdError> {
+    let mut spaces = chat::parse_spaces(&api.spaces().await.map_err(map_google_err)?);
+    spaces.sort_by_key(|s| std::cmp::Reverse(s.last_active));
+    spaces.truncate(LIVE_SPACES);
+    stream::iter(spaces.into_iter().map(|space| async move {
+        let mut messages = match api.messages(&space.id, "", LIVE_PEEK).await {
+            Ok(items) => chat::parse_messages(&items),
+            Err(e) if skippable(&e) => Vec::new(),
+            Err(e) => return Err(map_google_err(e)),
+        };
+        messages.sort_by_key(|m| std::cmp::Reverse(m.created));
+        let others: Vec<&ParsedMessage> =
+            messages.iter().filter(|m| !chat::is_mine(m, me)).collect();
+        Ok(LiveConversation {
+            name: chat::conversation_name(&space, &others),
+            kind: space.kind.as_str(),
+            time: space.last_active.map(format_instant),
+            snippet: messages
+                .first()
+                .map(|m| format!("{}: {}", who(m, me), m.text)),
+            id: space.id,
+        })
+    }))
+    .buffered(PARALLEL_SPACES)
+    .try_collect()
+    .await
+}
+
+/// `(who, text, time, mentions me)` for the newest messages, oldest first.
+pub async fn live_messages<A: ChatApi>(
+    api: &A,
+    space_id: &str,
+    me: Option<&str>,
+    max: usize,
+) -> Result<Vec<(Option<String>, Option<String>, String, bool)>, CmdError> {
+    if !chat::valid_id(space_id) {
+        return Err(CmdError::Internal);
+    }
+    let items = api
+        .messages(space_id, "", max)
+        .await
+        .map_err(map_google_err)?;
+    let mut messages = chat::parse_messages(&items);
+    messages.sort_by_key(|m| m.created);
+    Ok(messages
+        .iter()
+        .map(|m| {
+            (
+                Some(who(m, me)),
+                Some(m.text.clone()),
+                m.created_at.clone(),
+                chat::mentions_me(m, me),
+            )
+        })
+        .collect())
+}
+
+/// The connected account and the viewer's own Chat id, if a sync has found it.
+pub async fn live_account(
+    state: &AppState,
+) -> Result<(std::sync::Arc<GoogleAccountHandle>, Option<String>), CmdError> {
+    let acct = gdb::accounts_for_service(&state.pool, ModuleId::GoogleChat)
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .into_iter()
+        .next()
+        .ok_or(CmdError::GoogleNotConfigured)?;
+    let me = gdb::load_sync_value(&state.pool, &acct.id, cdb::USER_ID_KEY)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok((state.google.account(&acct.id), me))
+}
+
 fn message_row(space_id: &str, m: &ParsedMessage, me: Option<&str>) -> cdb::MessageInsert {
     cdb::MessageInsert {
         space_id: space_id.to_string(),
@@ -528,6 +627,28 @@ mod tests {
             "name": format!("spaces/{space}/messages/{id}"), "createTime": at, "text": text,
             "sender": {"name": from, "displayName": name}
         })
+    }
+
+    #[tokio::test]
+    async fn live_reading_keeps_read_and_own_messages_and_names_direct_messages() {
+        let mut fake = scenario();
+        fake.spaces = vec![json!({"name":"spaces/D","spaceType":"DIRECT_MESSAGE"})];
+        fake.messages.insert(
+            "D".to_string(),
+            Ok(vec![
+                msg("D", "2", "2026-12-11T08:31:00Z", "users/me", "Me", "reply"),
+                msg("D", "1", "2026-12-11T08:30:00Z", "users/2", "Nur", "hello"),
+            ]),
+        );
+        let list = live_conversations(&fake, Some("users/me")).await.unwrap();
+        assert_eq!((list[0].name.as_str(), list[0].kind), ("Nur", "dm"));
+        assert_eq!(list[0].snippet.as_deref(), Some("Me (the owner): reply"));
+        let rows = live_messages(&fake, "D", Some("users/me"), 40)
+            .await
+            .unwrap();
+        assert_eq!(rows[0].1.as_deref(), Some("hello"));
+        assert_eq!(rows[1].0.as_deref(), Some("Me (the owner)"));
+        assert!(live_messages(&fake, "D/../x", None, 40).await.is_err());
     }
 
     fn scenario() -> Fake {

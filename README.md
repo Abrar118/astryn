@@ -241,6 +241,8 @@ npm run tauri dev
 
 `npm run tauri dev` is the primary loop: it launches the desktop app and runs Vite for you, so the Rust commands, SQLite cache, and keychain integration are all available. (`npm run dev` starts only the web frontend and cannot reach the Rust backend.)
 
+The assistant reads Google Chat live when you ask about it, including direct messages; those results are not stored with the chat. Answers written without any lookup are marked **No lookup made**.
+
 ## Building installers
 
 Astryn packages to native installers for each platform via Tauri.
