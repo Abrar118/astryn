@@ -449,6 +449,32 @@ pub async fn list_messages(
     .await
 }
 
+/// The channel's newest messages for the prompt, at most `limit`. Older ones
+/// drop `step` at a time, so the first one stays the same for several turns.
+pub async fn prompt_history(
+    pool: &SqlitePool,
+    channel_id: i64,
+    limit: i64,
+    step: i64,
+) -> Result<Vec<MessageRow>, sqlx::Error> {
+    sqlx::query_as::<_, MessageRow>(
+        "SELECT id, role, content, created_at, activity, context_used, context_max
+         FROM assistant_messages
+         WHERE channel_id = ?1
+         ORDER BY id ASC
+         LIMIT -1 OFFSET (
+           SELECT (MAX(COUNT(*) - ?2, 0) + ?3 - 1) / ?3 * ?3
+           FROM assistant_messages
+           WHERE channel_id = ?1
+         )",
+    )
+    .bind(channel_id)
+    .bind(limit)
+    .bind(step)
+    .fetch_all(pool)
+    .await
+}
+
 pub async fn clear_messages(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM assistant_messages")
@@ -703,6 +729,22 @@ mod tests {
             model: "local".into(),
             created_at: "2026-12-30T09:00:00Z".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn prompt_history_drops_old_messages_in_steps() {
+        let (_d, pool) = pool().await;
+        let main = crate::assistant::channels::MAIN_ID;
+        let mut firsts = Vec::new();
+        for i in 1..=16 {
+            add_message(&pool, main, "user", &i.to_string(), "2026-12-30T09:00:00Z")
+                .await
+                .unwrap();
+            let rows = prompt_history(&pool, main, 10, 4).await.unwrap();
+            assert!(rows.len() <= 10 && rows.len() >= i.min(7));
+            firsts.push(rows[0].content.clone());
+        }
+        assert_eq!(firsts[10..].join(","), "5,5,5,5,9,9");
     }
 
     #[tokio::test]
