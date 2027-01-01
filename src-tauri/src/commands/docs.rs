@@ -1,11 +1,12 @@
 use serde::Serialize;
 use sqlx::SqlitePool;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use tauri::State;
 
 use super::clickup::{clickup_auth, CLICKUP_TOKEN_ACCOUNT};
+use super::doc_search::emit_progress;
 use super::{AppState, CmdError, GITHUB_TOKEN_ACCOUNT};
 use crate::clickup::{docs as cdocs, ClickUpCredentialProvider, ClickUpError};
 use crate::db::docs::{self as ddb, DocsSourceKind};
@@ -532,13 +533,14 @@ pub async fn sync_docs(
     source_id: String,
 ) -> Result<DocsSyncResult, CmdError> {
     state.require(crate::modules::ModuleId::Docs)?;
-    let result = sync_source(&state, &source_id).await?;
+    let result = sync_source(&app, &state, &source_id).await?;
     super::doc_search::index_after_sync(&app, &state.pool, &source_id).await;
     super::doc_search::spawn_embedding(&app);
     Ok(result)
 }
 
 pub(super) async fn sync_source(
+    app: &tauri::AppHandle,
     state: &AppState,
     source_id: &str,
 ) -> Result<DocsSyncResult, CmdError> {
@@ -549,7 +551,8 @@ pub(super) async fn sync_source(
             state.require(crate::modules::ModuleId::Clickup)?;
             let _g = state.clickup_lock.lock().await;
             let client = state.clickup.clone();
-            return sync_clickup_logic(
+            emit_progress(app, "downloading", 0, 0, true, false);
+            let result = sync_clickup_logic(
                 state.clickup_credentials.clone(),
                 &state.pool,
                 &state.clickup_generation,
@@ -558,13 +561,22 @@ pub(super) async fn sync_source(
                 move |auth, path| async move { client.get(&auth, &path).await },
             )
             .await;
+            emit_progress(app, "downloading", 0, 0, false, false);
+            return result;
         }
         DocsSourceKind::Gdrive => {
             state.require(crate::modules::ModuleId::GoogleDrive)?;
             let _g = state.google.drive_lock.lock().await;
             // It may have been turned off while this waited for the lock.
             state.require(crate::modules::ModuleId::GoogleDrive)?;
-            return super::google_drive::sync_live(&state.google, &state.pool, &source).await;
+            emit_progress(app, "downloading", 0, 0, true, false);
+            let result =
+                super::google_drive::sync_live(&state.google, &state.pool, &source, &|n| {
+                    emit_progress(app, "downloading", n, 0, true, false)
+                })
+                .await;
+            emit_progress(app, "downloading", 0, 0, false, false);
+            return result;
         }
         DocsSourceKind::Github => {}
     }
@@ -581,7 +593,13 @@ pub(super) async fn sync_source(
     let client = state.github.clone();
     let client2 = client.clone();
     let origin2 = origin.clone();
-    sync_docs_logic(
+    // Markdown files in the tree, and how many of them have arrived.
+    let total = Arc::new(AtomicUsize::new(0));
+    let total2 = total.clone();
+    let done = Arc::new(AtomicUsize::new(0));
+    let app2 = app.clone();
+    emit_progress(app, "downloading", 0, 0, true, false);
+    let result = sync_docs_logic(
         state.github_credentials.clone(),
         &state.pool,
         &state.github_generation,
@@ -590,23 +608,38 @@ pub(super) async fn sync_source(
         move |auth| {
             let client = client.clone();
             let origin = origin.clone();
+            let total = total.clone();
             async move {
                 let v = client.rest_get(&auth, &gdocs::tree_path(&origin)).await?;
-                gdocs::parse_tree(&v)
+                let tree = gdocs::parse_tree(&v)?;
+                let markdown = tree
+                    .0
+                    .iter()
+                    .filter(|e| e.kind == "blob" && gdocs::is_markdown(&e.path))
+                    .count();
+                total.store(markdown, Ordering::SeqCst);
+                Ok::<_, GitHubError>(tree)
             }
         },
         move |auth, path| {
             let client = client2.clone();
             let origin = origin2.clone();
+            let (app, total, done) = (app2.clone(), total2.clone(), done.clone());
             async move {
                 let data = client
                     .graphql(&auth, gdocs::content_query_body(&origin, &path))
                     .await?;
-                gdocs::parse_blob_text(&data)
+                let text = gdocs::parse_blob_text(&data)?;
+                let n = done.fetch_add(1, Ordering::SeqCst) + 1;
+                let total = total.load(Ordering::SeqCst);
+                emit_progress(&app, "downloading", n, total, true, false);
+                Ok(text)
             }
         },
     )
-    .await
+    .await;
+    emit_progress(app, "downloading", 0, 0, false, false);
+    result
 }
 
 #[tauri::command]
