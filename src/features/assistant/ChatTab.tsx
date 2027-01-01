@@ -39,6 +39,7 @@ import {
   NO_ACTIVITY,
   addChatEvents,
   contextLine,
+  ContextRing,
   latestContext,
   type ChatEvent,
   type LiveActivity,
@@ -287,9 +288,8 @@ export function ChatTab({
     }
   }, [channelId, history.length, isRunningHere, liveAnswer, liveActivity, pendingUser]);
 
-  const contextText = contextLine(
-    (isRunningHere ? liveActivity.context : null) ?? latestContext(history),
-  );
+  const context = (isRunningHere ? liveActivity.context : null) ?? latestContext(history);
+  const contextText = contextLine(context);
 
   const count = charCount(draft);
   const trimmedCount = charCount(draft.trim());
@@ -673,20 +673,23 @@ export function ChatTab({
           )}
         </div>
 
-        <span
-          className={`block text-center text-[11px] tabular-nums ${tooLong ? "text-destructive" : "text-muted-foreground"}`}
+        <div
+          className={`flex flex-wrap items-center gap-x-3 px-3 text-[11px] tabular-nums text-muted-foreground ${contextText ? "justify-between" : "justify-center"}`}
         >
-          {tooLong
-            ? `Too long (${count.toLocaleString()} / 8,000)`
-            : count >= 7_000
-              ? `${count.toLocaleString()} / 8,000`
-              : "Enter to send · Shift+Enter for new line"}
-        </span>
-        {contextText && (
-          <span className="-mt-1.5 block text-center text-[11px] tabular-nums text-muted-foreground">
-            {contextText}
+          <span className={tooLong ? "text-destructive" : undefined}>
+            {tooLong
+              ? `Too long (${count.toLocaleString()} / 8,000)`
+              : count >= 7_000
+                ? `${count.toLocaleString()} / 8,000`
+                : "Enter to send · Shift+Enter for new line"}
           </span>
-        )}
+          {contextText && (
+            <span className="ml-auto flex items-center gap-1.5 whitespace-nowrap">
+              <ContextRing context={context} />
+              {contextText}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

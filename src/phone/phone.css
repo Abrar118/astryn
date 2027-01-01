@@ -1355,6 +1355,9 @@ button.row:hover {
 }
 
 .context-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   align-self: center;
   margin-top: -4px;
   padding: 1px 10px;
