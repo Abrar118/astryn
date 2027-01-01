@@ -7,6 +7,7 @@ use sqlx::SqlitePool;
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 
+use super::classify;
 use super::group;
 use super::outlets::{self, Topic};
 use crate::doc_search::embedder::{from_blob, to_blob, MODEL_NAME};
@@ -367,6 +368,7 @@ pub async fn prune(pool: &SqlitePool, now: OffsetDateTime) -> Result<usize, sqlx
 }
 
 fn build_story(row: RawStoryRow, mut articles: Vec<ArticleRow>) -> Option<Story> {
+    articles.retain(|a| !classify::is_advert(&a.title, &a.url));
     if articles.is_empty() {
         return None;
     }
@@ -385,20 +387,11 @@ fn build_story(row: RawStoryRow, mut articles: Vec<ArticleRow>) -> Option<Story>
         .title
         .clone();
 
-    let mut counts = [0usize; 4];
-    for a in &articles {
-        counts[topic_index(a.topic)] += 1;
-    }
-    let topic = Topic::ALL
-        .into_iter()
-        .enumerate()
-        .max_by(|(i, _), (j, _)| counts[*i].cmp(&counts[*j]).then_with(|| j.cmp(i)))
-        .map(|(_, t)| t)
-        .unwrap_or(articles[0].topic);
-    let topics: Vec<Topic> = Topic::ALL
-        .into_iter()
-        .filter(|&t| counts[topic_index(t)] > 0)
+    let parts: Vec<_> = articles
+        .iter()
+        .map(|a| (a.topic, a.outlet.as_str(), a.url.as_str(), a.title.as_str()))
         .collect();
+    let (topic, topics) = classify::story_topics(&parts);
 
     let mut seen_outlets = HashSet::new();
     let mut outlet_ids = Vec::new();
@@ -431,15 +424,6 @@ fn build_story(row: RawStoryRow, mut articles: Vec<ArticleRow>) -> Option<Story>
         summary: row.summary,
         summary_current,
     })
-}
-
-fn topic_index(topic: Topic) -> usize {
-    match topic {
-        Topic::Bangladesh => 0,
-        Topic::World => 1,
-        Topic::Technology => 2,
-        Topic::Business => 3,
-    }
 }
 
 async fn load_stories_by_ids(pool: &SqlitePool, ids: &[i64]) -> Result<Vec<Story>, sqlx::Error> {
@@ -504,7 +488,8 @@ pub async fn list(
 
     let mut stories = load_stories_by_ids(pool, &ids).await?;
     if let Some(t) = topic {
-        stories.retain(|s| s.topics.contains(&t));
+        // The tag shown on the story, so a filter never lists differently tagged ones.
+        stories.retain(|s| s.topic == t);
     }
     let rank = |s: &Story| -> f64 {
         let age_hours = ((now_ms - s.published_ms) as f64) / 3_600_000.0;
@@ -810,7 +795,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_ranks_multi_outlet_stories_higher_and_filters_by_any_article_topic() {
+    async fn list_ranks_multi_outlet_stories_higher_and_filters_by_the_shown_tag() {
         let (_d, pool) = pool().await;
         let t_old = now() - Duration::hours(5);
         let t_new = now() - Duration::hours(1);
@@ -841,11 +826,15 @@ mod tests {
         assert_eq!(ranked[0].topic, Topic::World);
         assert_eq!(ranked[0].topics, vec![Topic::World, Topic::Business]);
 
-        let biz = list(&pool, Some(Topic::Business), false, 0, 10, now())
+        let filtered = |t| list(&pool, Some(t), false, 0, 10, now());
+        let world = filtered(Topic::World).await.unwrap();
+        assert_eq!(world[0].id, ranked[0].id);
+        // Tagged World, so not listed under Business although one source is.
+        assert!(filtered(Topic::Business)
             .await
-            .unwrap();
-        assert_eq!(biz.len(), 1);
-        assert_eq!(biz[0].id, ranked[0].id);
+            .unwrap()
+            .iter()
+            .all(|s| s.id != ranked[0].id));
     }
 
     #[tokio::test]

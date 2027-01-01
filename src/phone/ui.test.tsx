@@ -98,3 +98,27 @@ describe("phone shared ui", () => {
     expect(screen.getByRole("button", { name: "News" })).toHaveAttribute("aria-current", "page");
   });
 });
+
+describe("Sheet drag", () => {
+  afterEach(cleanup);
+
+  it("closes when pulled down far enough, not on a small pull", () => {
+    const onClose = vi.fn();
+    render(
+      <Sheet open onClose={onClose} title="Summary">
+        body
+      </Sheet>,
+    );
+    const head = screen.getByRole("heading", { name: "Summary" });
+    const pull = (to: number) => {
+      fireEvent.touchStart(head, { touches: [{ clientY: 100 }] });
+      fireEvent.touchMove(head, { touches: [{ clientY: to }] });
+      fireEvent.touchEnd(head, { changedTouches: [{ clientY: to }] });
+    };
+    pull(130);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog").style.transform).toBe("");
+    pull(220);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

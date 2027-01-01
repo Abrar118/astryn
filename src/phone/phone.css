@@ -34,6 +34,8 @@
   --safe-l: env(safe-area-inset-left, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
   --kb: 0px;
+  /* How far the floating bar sits above the bottom edge. */
+  --dock-b: max(10px, calc(var(--safe-b) - 12px), calc(var(--kb) + 6px));
   color-scheme: light;
 }
 
@@ -278,21 +280,35 @@ textarea:focus-visible {
   line-height: 1.45;
 }
 
+/* Added to the iPhone home screen, iOS sizes fixed boxes short of the screen,
+   leaving a dead strip under the bar. `100vh` is the whole screen there. */
+@media (display-mode: standalone) {
+  html,
+  body {
+    height: 100vh;
+  }
+
+  .app-shell {
+    bottom: auto;
+    height: 100vh;
+  }
+}
+
 .layer {
   position: absolute;
   inset: 0;
   --top-h: calc(var(--safe-t) + 66px);
-  --bot-h: calc(max(10px, var(--safe-b), calc(var(--kb) + 6px)) + 74px);
+  --bot-h: calc(var(--dock-b) + 74px);
 }
 
 .layer.in-channel {
   --top-h: calc(var(--safe-t) + 60px);
   --context-h: 0px;
-  --bot-h: calc(max(10px, var(--safe-b), calc(var(--kb) + 6px)) + 64px + var(--context-h));
+  --bot-h: calc(var(--dock-b) + 64px + var(--context-h));
 }
 
 .layer.in-channel.has-note {
-  --bot-h: calc(max(10px, var(--safe-b), calc(var(--kb) + 6px)) + 122px + var(--context-h));
+  --bot-h: calc(var(--dock-b) + 122px + var(--context-h));
 }
 
 .layer.in-channel.has-context {
@@ -342,7 +358,7 @@ textarea:focus-visible {
   position: absolute;
   left: calc(10px + var(--safe-l));
   right: calc(10px + var(--safe-r));
-  bottom: max(10px, var(--safe-b), calc(var(--kb) + 6px));
+  bottom: var(--dock-b);
   z-index: 2;
   display: flex;
   flex-direction: column;
@@ -1558,6 +1574,24 @@ button.row:hover {
   background: color-mix(in srgb, var(--glass-solid) 90%, transparent);
 }
 
+.sheet-drag {
+  flex: none;
+  touch-action: none;
+}
+
+.sheet-grip {
+  width: 38px;
+  height: 5px;
+  margin: 8px auto 0;
+  border-radius: 999px;
+  background: var(--muted-fg);
+  opacity: 0.45;
+}
+
+.sheet {
+  transition: transform 0.18s ease-out;
+}
+
 .sheet-head {
   display: flex;
   align-items: center;
@@ -1939,7 +1973,7 @@ input.field.code[aria-invalid="true"] {
   position: absolute;
   left: calc(10px + var(--safe-l));
   right: calc(10px + var(--safe-r));
-  bottom: calc(max(10px, var(--safe-b), calc(var(--kb) + 6px)) + 76px);
+  bottom: calc(var(--dock-b) + 76px);
   z-index: 8;
   display: flex;
   align-items: center;
@@ -2478,7 +2512,6 @@ input.field.code[aria-invalid="true"] {
 .news-page {
   position: absolute;
   inset: 0;
-  height: 100dvh;
   overflow: hidden;
   background: var(--ground);
 }
@@ -2583,11 +2616,7 @@ input.field.code[aria-invalid="true"] {
 
 .news-scroller {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: var(--bot-h);
-  height: calc(100dvh - var(--bot-h));
+  inset: 0;
   overflow-y: auto;
   scroll-snap-type: y mandatory;
   overscroll-behavior: contain;
@@ -2598,82 +2627,71 @@ input.field.code[aria-invalid="true"] {
   display: none;
 }
 
+/* One story fills the screen, and stays dark in both themes like a video. The
+   floating bar sits over its blurred backdrop. */
 .news-card {
+  --fg: #f4f4f6;
+  --muted-fg: rgb(244 244 246 / 0.74);
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 100%;
-  height: 100%;
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
-  background: var(--ground);
-  padding: 0 var(--safe-r) 0 var(--safe-l);
-}
-
-.news-card-inner {
-  display: flex;
-  flex-direction: column;
+  justify-content: flex-end;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--card);
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  background: #121118;
+  color: var(--fg);
+  padding: calc(var(--safe-t) + 66px) var(--safe-r) calc(var(--bot-h) + 10px) var(--safe-l);
+}
+
+.news-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(42px) brightness(0.42) saturate(1.3);
+  transform: scale(1.2);
 }
 
 .news-media {
   position: relative;
-  flex: 0 0 56%;
-  width: 100%;
-  max-height: 60%;
+  flex: 1 1 0;
+  min-height: 0;
   overflow: hidden;
-  background: var(--raised);
 }
 
 .news-media.no-img {
-  flex: 0 0 28%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding-top: calc(var(--safe-t) + 52px);
   color: var(--muted-fg);
 }
 
 .news-media.no-img svg.i {
-  width: 36px;
-  height: 36px;
-  opacity: 0.7;
+  width: 56px;
+  height: 56px;
+  opacity: 0.55;
 }
 
 .news-media-img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: center;
+  object-fit: contain;
 }
 
+/* Leaves the right side to the actions. */
 .news-panel {
   position: relative;
-  z-index: 1;
-  flex: 1 1 auto;
-  min-height: 0;
-  margin-top: -28px;
-  border-radius: 26px 26px 0 0;
-  border: 0;
-  padding: 18px 18px 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  overflow: hidden;
-  box-shadow: 0 -8px 24px var(--shadow);
-}
-
-.news-panel.no-overlap {
-  margin-top: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: var(--card);
+  gap: 9px;
+  padding: 10px 82px 0 16px;
 }
 
 .news-meta {
@@ -2690,8 +2708,8 @@ input.field.code[aria-invalid="true"] {
   gap: 5px;
   padding: 3px 9px;
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  background: var(--accent);
+  color: var(--on-accent);
   font-size: 12px;
   font-weight: 600;
 }
@@ -2703,105 +2721,93 @@ input.field.code[aria-invalid="true"] {
 
 .news-title {
   flex: none;
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 600;
-  line-height: 1.24;
+  line-height: 1.25;
   letter-spacing: -0.025em;
   color: var(--fg);
   display: -webkit-box;
   -webkit-line-clamp: 5;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  text-wrap: balance;
 }
 
 .news-snippet {
-  font-size: 14.5px;
-  line-height: 1.48;
+  font-size: 14px;
+  line-height: 1.45;
   color: var(--muted-fg);
   display: -webkit-box;
-  -webkit-line-clamp: 4;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
   text-wrap: pretty;
-}
-
-/* Small phones: a smaller picture, so the headline is never squeezed. */
-@media (max-height: 640px) {
-  .news-media {
-    flex-basis: 36%;
-  }
-
-  .news-title {
-    font-size: 18px;
-    -webkit-line-clamp: 4;
-  }
-
-  .news-snippet {
-    -webkit-line-clamp: 2;
-  }
-
-  .news-page .news-card.no-img .news-snippet {
-    -webkit-line-clamp: 4;
-  }
 }
 
 .news-card.no-img .news-snippet {
   -webkit-line-clamp: 7;
 }
 
+@media (max-height: 640px) {
+  .news-title {
+    font-size: 18px;
+    -webkit-line-clamp: 4;
+  }
+
+  .news-snippet,
+  .news-card.no-img .news-snippet {
+    -webkit-line-clamp: 2;
+  }
+}
+
 .news-outlets-btn {
   align-self: flex-start;
   min-height: 36px;
-  padding: 4px 10px;
+  padding: 4px 12px;
   border-radius: 999px;
-  background: var(--field);
+  background: rgb(255 255 255 / 0.13);
   color: var(--fg);
   font-size: 13px;
   font-weight: 500;
+  text-align: left;
 }
 
-.news-outlets-btn:hover {
-  background: var(--hover);
-}
-
-.news-actions {
-  margin-top: auto;
+.news-rail {
+  position: absolute;
+  right: calc(8px + var(--safe-r));
+  bottom: calc(var(--bot-h) + 10px);
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-top: 4px;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .news-action {
-  flex: 1 1 0;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 4px 6px;
-  border-radius: 12px;
-  background: var(--field);
-  color: var(--fg);
+  width: 62px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 2px;
+  gap: 4px;
+  color: var(--fg);
   font-size: 11px;
   font-weight: 500;
-  text-align: center;
+}
+
+.news-action-dot {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.14);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
 }
 
 .news-action svg.i {
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
 }
 
-.news-action[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-
-.news-action.primary {
+.news-action[aria-pressed="true"] .news-action-dot {
   background: var(--accent);
   color: var(--on-accent);
 }
@@ -3012,20 +3018,14 @@ input.field.code[aria-invalid="true"] {
 }
 
 @media (min-width: 800px) {
+  /* A wide screen keeps the story a readable column. */
   .news-card {
-    align-items: center;
-    padding: 0 24px;
+    padding-left: max(24px, calc(50% - 360px));
+    padding-right: max(24px, calc(50% - 360px));
   }
 
-  .news-card-inner {
-    max-width: 720px;
-    border-radius: 20px;
-    margin: 12px 0;
-    height: calc(100% - 24px);
-  }
-
-  .news-media {
-    max-height: 60%;
+  .news-rail {
+    right: max(32px, calc(50% - 352px));
   }
 
   .news-title {

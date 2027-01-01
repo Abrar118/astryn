@@ -225,7 +225,7 @@ mod tests {
         assert!(list_news_logic(&pool, None, false, 0, Some(&too_long), now)
             .await
             .is_err());
-        assert!(list_news_logic(&pool, Some("sports"), false, 0, None, now)
+        assert!(list_news_logic(&pool, Some("cooking"), false, 0, None, now)
             .await
             .is_err());
     }

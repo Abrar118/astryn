@@ -83,7 +83,7 @@ pub async fn list_news(state: &AppState, args: Value) -> R {
                 .await
                 .map_err(|_| "Internal error.".to_string())?;
             if let Some(t) = topic {
-                rows.retain(|s| s.topics.contains(&t));
+                rows.retain(|s| s.topic == t);
             }
             rows.truncate(limit);
             rows
@@ -214,6 +214,6 @@ mod tests {
 
         assert!(check_list_args(json!({ "limit": 0 })).is_err());
         assert!(check_list_args(json!({ "limit": 21 })).is_err());
-        assert!(check_list_args(json!({ "topic": "sports" })).is_err());
+        assert!(check_list_args(json!({ "topic": "cooking" })).is_err());
     }
 }
