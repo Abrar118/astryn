@@ -20,6 +20,8 @@ const MAX_TOOL_CALLS: usize = 16;
 const MAX_ARGS_BYTES: usize = 64 * 1024;
 const MAX_TEXT_BYTES: usize = 256 * 1024;
 const MAX_LINE_BYTES: usize = 1024 * 1024;
+/// Thinking past this is no longer passed on; the answer still arrives.
+const MAX_THINKING_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum RouterError {
@@ -57,6 +59,8 @@ pub enum ModelState {
 pub struct ModelInfo {
     pub id: String,
     pub state: ModelState,
+    /// The context window of one request, when the server says.
+    pub context_length: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,6 +74,35 @@ pub struct ToolCall {
 pub struct Reply {
     pub text: String,
     pub tool_calls: Vec<ToolCall>,
+    /// Tokens in the context after this call, when the server says.
+    pub used: Option<u64>,
+}
+
+/// What the assistant is doing while it answers. The router only sends `Text`
+/// and `Thinking`; the chat loop adds the rest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ChatEvent {
+    Text {
+        delta: String,
+    },
+    Thinking {
+        delta: String,
+    },
+    Tool {
+        id: String,
+        name: String,
+        args: String,
+    },
+    ToolResult {
+        id: String,
+        ok: bool,
+        result: String,
+    },
+    Context {
+        used: u64,
+        max: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -267,13 +300,17 @@ impl Router {
         body: Value,
         limit: Duration,
         keep_going: &(dyn Fn() -> bool + Send + Sync),
-        on_text: &mut (dyn FnMut(&str) + Send),
+        on_event: &mut (dyn FnMut(ChatEvent) + Send),
     ) -> Result<Reply, RouterError> {
         let Value::Object(mut map) = body else {
             return Err(RouterError::Bad);
         };
         map.insert("model".to_string(), Value::String(model.to_string()));
         map.insert("stream".to_string(), Value::Bool(true));
+        map.insert(
+            "stream_options".to_string(),
+            serde_json::json!({ "include_usage": true }),
+        );
         let payload = Value::Object(map);
 
         let deadline = Instant::now() + limit;
@@ -304,6 +341,8 @@ impl Router {
         let mut text = String::new();
         let mut tool_calls: BTreeMap<usize, ToolCall> = BTreeMap::new();
         let mut total_args_bytes: usize = 0;
+        let mut thinking_room = MAX_THINKING_BYTES;
+        let mut used = None;
 
         loop {
             let chunk_res = {
@@ -351,6 +390,28 @@ impl Router {
                 if v.get("error").is_some_and(|e| !e.is_null()) {
                     return Err(RouterError::Bad);
                 }
+                used = tokens_used(&v).or(used);
+
+                if let Some(thought) = v
+                    .pointer("/choices/0/delta/reasoning_content")
+                    .and_then(Value::as_str)
+                {
+                    let mut end = thought.len().min(thinking_room);
+                    while !thought.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    // Once something is cut off, nothing later is passed on.
+                    thinking_room = if end < thought.len() {
+                        0
+                    } else {
+                        thinking_room - end
+                    };
+                    if end > 0 {
+                        on_event(ChatEvent::Thinking {
+                            delta: thought[..end].to_string(),
+                        });
+                    }
+                }
 
                 if let Some(content) = v
                     .pointer("/choices/0/delta/content")
@@ -362,8 +423,8 @@ impl Router {
                             if text.len().saturating_add(visible.len()) > MAX_TEXT_BYTES {
                                 return Err(RouterError::Bad);
                             }
-                            on_text(&visible);
                             text.push_str(&visible);
+                            on_event(ChatEvent::Text { delta: visible });
                         }
                     }
                 }
@@ -418,8 +479,8 @@ impl Router {
             if text.len().saturating_add(tail.len()) > MAX_TEXT_BYTES {
                 return Err(RouterError::Bad);
             }
-            on_text(&tail);
             text.push_str(&tail);
+            on_event(ChatEvent::Text { delta: tail });
         }
 
         let text = text.trim().to_string();
@@ -433,6 +494,7 @@ impl Router {
         Ok(Reply {
             text,
             tool_calls: calls,
+            used,
         })
     }
 
@@ -538,9 +600,29 @@ fn parse_models(v: &Value) -> Result<Vec<ModelInfo>, RouterError> {
         out.push(ModelInfo {
             id: id.to_string(),
             state,
+            context_length: item
+                .get("context_length")
+                .and_then(Value::as_u64)
+                .filter(|&n| n > 0),
         });
     }
     Ok(out)
+}
+
+/// Tokens in the context after this call: llama.cpp `timings`, else OpenAI `usage`.
+fn tokens_used(v: &Value) -> Option<u64> {
+    let count = |part: &str, key: &str| v.get(part)?.get(key)?.as_u64();
+    let timings = || {
+        Some(
+            count("timings", "prompt_n")?
+                .saturating_add(count("timings", "cache_n").unwrap_or(0))
+                .saturating_add(count("timings", "predicted_n")?),
+        )
+    };
+    let usage = || {
+        Some(count("usage", "prompt_tokens")?.saturating_add(count("usage", "completion_tokens")?))
+    };
+    timings().or_else(usage)
 }
 
 fn take_line(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
@@ -981,7 +1063,11 @@ pub(crate) mod tests {
                 json!({ "messages": [{ "role": "user", "content": "hi" }] }),
                 Duration::from_secs(5),
                 &always,
-                &mut |s| seen.push_str(s),
+                &mut |e| {
+                    if let ChatEvent::Text { delta } = e {
+                        seen.push_str(&delta);
+                    }
+                },
             )
             .await
             .unwrap();
@@ -994,10 +1080,12 @@ pub(crate) mod tests {
         let sent: Value = serde_json::from_str(&log[0].body).unwrap();
         assert_eq!(sent["model"], "q");
         assert_eq!(sent["stream"], true);
+        assert_eq!(sent["stream_options"]["include_usage"], true);
+        assert_eq!(reply.used, None);
     }
 
     #[tokio::test]
-    async fn chat_hides_think_and_ignores_reasoning_content() {
+    async fn chat_hides_think_and_keeps_reasoning_content_apart() {
         let frames = vec![
             (
                 Duration::ZERO,
@@ -1027,18 +1115,115 @@ pub(crate) mod tests {
         let (base, _) = serve(vec![Scripted::sse(frames)], None).await;
         let r = Router::new(&base, None).unwrap();
         let mut seen = String::new();
+        let mut thought = String::new();
         let reply = r
             .chat(
                 "q",
                 json!({ "messages": [] }),
                 Duration::from_secs(5),
                 &always,
-                &mut |s| seen.push_str(s),
+                &mut |e| match e {
+                    ChatEvent::Text { delta } => seen.push_str(&delta),
+                    ChatEvent::Thinking { delta } => thought.push_str(&delta),
+                    other => panic!("unexpected event {other:?}"),
+                },
             )
             .await
             .unwrap();
         assert_eq!(reply.text, "Hello");
         assert_eq!(seen, "Hello");
+        assert_eq!(thought, "secret");
+    }
+
+    async fn one_chat(frames: &[Value]) -> (Reply, Vec<ChatEvent>) {
+        let mut body: String = frames.iter().map(|f| format!("data: {f}\n\n")).collect();
+        body.push_str("data: [DONE]\n\n");
+        let (base, _) = serve(
+            vec![Scripted::sse(vec![(Duration::ZERO, body.into_bytes())])],
+            None,
+        )
+        .await;
+        let r = Router::new(&base, None).unwrap();
+        let mut events = Vec::new();
+        let reply = r
+            .chat(
+                "q",
+                json!({ "messages": [] }),
+                Duration::from_secs(5),
+                &always,
+                &mut |e| events.push(e),
+            )
+            .await
+            .unwrap();
+        (reply, events)
+    }
+
+    #[tokio::test]
+    async fn chat_reads_token_counts_from_timings_or_usage() {
+        let text = json!({ "choices": [{ "delta": { "content": "ok" } }], "usage": null });
+        let usage = json!({ "prompt_tokens": 100, "completion_tokens": 20 });
+
+        let (reply, _) = one_chat(&[
+            text.clone(),
+            json!({
+                "choices": [],
+                "usage": usage,
+                "timings": { "prompt_n": 7, "cache_n": 90, "predicted_n": 5 },
+            }),
+        ])
+        .await;
+        assert_eq!(reply.used, Some(102));
+
+        let (reply, _) = one_chat(&[text.clone(), json!({ "choices": [], "usage": usage })]).await;
+        assert_eq!(reply.used, Some(120));
+
+        let (reply, _) = one_chat(&[
+            text,
+            json!({ "choices": [], "usage": { "prompt_tokens": "?" }, "timings": {} }),
+        ])
+        .await;
+        assert_eq!(reply.used, None);
+    }
+
+    #[tokio::test]
+    async fn chat_stops_passing_on_thinking_at_its_cap() {
+        let think =
+            |text: String| json!({ "choices": [{ "delta": { "reasoning_content": text } }] });
+        // Two bytes a character, so the cap falls inside one.
+        let (reply, events) = one_chat(&[
+            think(format!("a{}", "é".repeat(MAX_THINKING_BYTES / 2))),
+            think("more".to_string()),
+            json!({ "choices": [{ "delta": { "content": "done" } }] }),
+        ])
+        .await;
+        assert_eq!(reply.text, "done");
+        let thought: Vec<&String> = events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::Thinking { delta } => Some(delta),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(thought.len(), 1);
+        assert_eq!(thought[0].len(), MAX_THINKING_BYTES - 1);
+    }
+
+    #[tokio::test]
+    async fn models_reads_the_context_length_when_present() {
+        let (base, _) = serve(
+            vec![Scripted::json(
+                "200 OK",
+                json!({ "data": [
+                    { "id": "a", "status": { "value": "loaded" }, "context_length": 131072 },
+                    { "id": "b", "status": { "value": "unloaded" }, "context_length": "big" },
+                ] }),
+            )],
+            None,
+        )
+        .await;
+        let list = Router::new(&base, None).unwrap().models().await.unwrap();
+        assert_eq!(list[0].context_length, Some(131072));
+        assert_eq!(list[1].context_length, None);
     }
 
     #[tokio::test]

@@ -387,6 +387,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
+    use crate::assistant::router::ChatEvent;
     use crate::assistant::store as assistant_store;
     use crate::assistant::triage::RankedItem;
     use crate::commands::assistant::{
@@ -475,7 +476,7 @@ mod tests {
             &self,
             _channel_id: i64,
             _text: String,
-            _on_text: Box<dyn FnMut(&str) + Send>,
+            _on_event: Box<dyn FnMut(ChatEvent) + Send>,
         ) -> BoxFuture<'static, Result<assistant_store::MessageRow, String>> {
             Box::pin(async { Err("The assistant is off.".to_string()) })
         }

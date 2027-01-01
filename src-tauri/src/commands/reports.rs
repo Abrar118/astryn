@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use super::{AppState, CmdError, LLM_API_KEY_ACCOUNT};
 use crate::assistant::engine;
-use crate::assistant::router::{Router, RouterError};
+use crate::assistant::router::{ChatEvent, Router, RouterError};
 use crate::db;
 use crate::generators::facts::{self, FactScope, ReportKind, WindowArgs};
 use crate::generators::sections::{self, SectionInfo};
@@ -387,7 +387,11 @@ pub(crate) async fn generate_report_logic(
     let keep_going = || state.llm_generation.load(Ordering::SeqCst) == gen_id;
     let keep_ref: &(dyn Fn() -> bool + Send + Sync) = &keep_going;
     let result = engine::with_model(state, false, keep_ref, |router, model| async move {
-        let mut sink = |token: &str| on_token(token);
+        let mut sink = |event: ChatEvent| {
+            if let ChatEvent::Text { delta } = event {
+                on_token(&delta);
+            }
+        };
         let reply = router
             .chat(&model, body, REPORT_LIMIT, keep_ref, &mut sink)
             .await

@@ -79,6 +79,25 @@ pub struct MessageRow {
     pub role: String,
     pub content: String,
     pub created_at: String,
+    /// The steps behind an answer, stored as JSON text.
+    #[serde(serialize_with = "as_json")]
+    pub activity: Option<String>,
+    pub context_used: Option<i64>,
+    pub context_max: Option<i64>,
+}
+
+fn as_json<S: serde::Serializer>(text: &Option<String>, out: S) -> Result<S::Ok, S::Error> {
+    text.as_deref()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+        .serialize(out)
+}
+
+/// What is saved beside an answer's text.
+#[derive(Debug, Default)]
+pub struct Activity {
+    pub steps: Option<String>,
+    pub context_used: Option<i64>,
+    pub context_max: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -373,6 +392,7 @@ pub async fn add_exchange(
     user_at: &str,
     answer: &str,
     answer_at: &str,
+    activity: &Activity,
 ) -> Result<Option<i64>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     // The write comes first: a read first could lose the answer to another writer.
@@ -389,12 +409,16 @@ pub async fn add_exchange(
         return Ok(None);
     }
     let res = sqlx::query(
-        "INSERT INTO assistant_messages (channel_id, role, content, created_at)
-         VALUES (?1, 'assistant', ?2, ?3)",
+        "INSERT INTO assistant_messages
+           (channel_id, role, content, created_at, activity, context_used, context_max)
+         VALUES (?1, 'assistant', ?2, ?3, ?4, ?5, ?6)",
     )
     .bind(channel_id)
     .bind(answer)
     .bind(answer_at)
+    .bind(&activity.steps)
+    .bind(activity.context_used)
+    .bind(activity.context_max)
     .execute(&mut *tx)
     .await?;
     let answer_id = res.last_insert_rowid();
@@ -409,9 +433,9 @@ pub async fn list_messages(
     limit: i64,
 ) -> Result<Vec<MessageRow>, sqlx::Error> {
     sqlx::query_as::<_, MessageRow>(
-        "SELECT id, role, content, created_at
+        "SELECT id, role, content, created_at, activity, context_used, context_max
          FROM (
-           SELECT id, role, content, created_at
+           SELECT id, role, content, created_at, activity, context_used, context_max
            FROM assistant_messages
            WHERE channel_id = ?1
            ORDER BY id DESC
@@ -874,7 +898,7 @@ mod tests {
             .await
             .unwrap();
 
-        let saved = add_exchange(&pool, ch.id, "hi", now, "hello", now)
+        let saved = add_exchange(&pool, ch.id, "hi", now, "hello", now, &Activity::default())
             .await
             .unwrap();
         assert_eq!(saved, None);

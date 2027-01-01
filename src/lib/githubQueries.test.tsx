@@ -33,6 +33,7 @@ vi.mock("goey-toast", () => ({
 
 import {
   clearGithubQueries,
+  describeSyncFailures,
   useGithubPrDiff,
   useGithubPrDetail,
   useGithubRepositories,
@@ -172,6 +173,30 @@ describe("GitHub query hooks", () => {
       ]),
     );
     expect(listGithubRepositories).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("describeSyncFailures", () => {
+  it("shows a reason shared by every scope once and otherwise names the scopes", () => {
+    expect(
+      describeSyncFailures([
+        { bucket: "mine", ok: false, reason: "rate limited" },
+        { bucket: "assigned", ok: false, reason: "rate limited" },
+      ]),
+    ).toBe("rate limited");
+    expect(
+      describeSyncFailures([
+        { bucket: "mine", ok: true, reason: null },
+        { bucket: "repo:acme/web", ok: false, reason: "GitHub server error" },
+      ]),
+    ).toBe("acme/web — GitHub server error");
+    expect(
+      describeSyncFailures([
+        { bucket: "mine", ok: false, reason: "rate limited" },
+        { bucket: "repo:acme/web", ok: false, reason: "GitHub server error" },
+        { bucket: "assigned", ok: false, reason: "rate limited" },
+      ]),
+    ).toBe("mine, assigned — rate limited; acme/web — GitHub server error");
   });
 });
 

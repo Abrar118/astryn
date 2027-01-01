@@ -578,7 +578,9 @@ describe("phone App", () => {
 
     act(() => {
       const es = FakeEventSource.instances[0];
+      es.emit("chat-activity", '{"channelId":1,"event":{"type":"thinking","delta":"Greet "}}');
       es.emit("chat-text", '{"channelId":1,"delta":"Hello "}');
+      es.emit("chat-activity", '{"channelId":1,"event":{"type":"thinking","delta":"them."}}');
       es.emit("chat-text", '{"channelId":1,"delta":"world"}');
       es.emit("chat-text", '{"channelId":1,"delta":"!"}');
     });
@@ -594,6 +596,7 @@ describe("phone App", () => {
       }
     });
     expect(screen.getByText("Hello world!")).toBeInTheDocument();
+    expect(screen.getByText("Greet them.")).toBeInTheDocument();
 
     done = true;
     await act(async () => {

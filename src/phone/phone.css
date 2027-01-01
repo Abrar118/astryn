@@ -287,11 +287,16 @@ textarea:focus-visible {
 
 .layer.in-channel {
   --top-h: calc(var(--safe-t) + 60px);
-  --bot-h: calc(max(10px, var(--safe-b), calc(var(--kb) + 6px)) + 64px);
+  --context-h: 0px;
+  --bot-h: calc(max(10px, var(--safe-b), calc(var(--kb) + 6px)) + 64px + var(--context-h));
 }
 
 .layer.in-channel.has-note {
-  --bot-h: calc(max(10px, var(--safe-b), calc(var(--kb) + 6px)) + 122px);
+  --bot-h: calc(max(10px, var(--safe-b), calc(var(--kb) + 6px)) + 122px + var(--context-h));
+}
+
+.layer.in-channel.has-context {
+  --context-h: 22px;
 }
 
 .sheet-layer {
@@ -883,6 +888,23 @@ button.row:hover {
   color: var(--muted-fg);
 }
 
+.brief ul,
+.brief ol {
+  margin: 10px 0;
+  padding-left: 22px;
+  color: var(--muted-fg);
+  font-size: 16.5px;
+  line-height: 1.55;
+}
+
+.brief ul {
+  list-style: disc;
+}
+
+.brief ol {
+  list-style: decimal;
+}
+
 .brief .legend {
   margin-bottom: 10px;
 }
@@ -1252,6 +1274,95 @@ button.row:hover {
   margin-top: 4px;
   font-size: 12.5px;
   color: var(--muted-fg);
+}
+
+/* Thinking and tool calls above an answer. */
+.activity {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted-fg);
+}
+
+.activity-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 4px;
+  border-radius: 10px;
+}
+
+.activity-chevron {
+  display: inline-block;
+  width: 8px;
+}
+
+.activity-toggle[aria-expanded="true"] > .activity-chevron {
+  transform: rotate(90deg);
+}
+
+.activity-name {
+  min-width: 0;
+  color: var(--fg);
+}
+
+.activity-state {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.activity-state.failed {
+  color: var(--destructive);
+}
+
+.activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.activity-thinking {
+  padding: 2px 4px;
+}
+
+.activity-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 4px 8px 20px;
+}
+
+.activity-detail pre {
+  max-height: 200px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--field);
+  color: var(--fg);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.context-line {
+  align-self: center;
+  margin-top: -4px;
+  padding: 1px 10px;
+  border-radius: 999px;
+  background: var(--glass);
+  color: var(--glass-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .cursor {

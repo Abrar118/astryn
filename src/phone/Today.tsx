@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { BriefText } from "../lib/BriefText";
 import { SignedOut, labelAttention, type BriefRow, type RankedItem } from "./api";
 import {
   dhakaDayKey,
@@ -68,13 +69,6 @@ export function Today({
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [labelError, setLabelError] = useState<string | null>(null);
 
-  const briefParagraphs = brief
-    ? brief.content
-        .split(/\n{2,}/)
-        .map((part) => part.trim())
-        .filter((part) => part.length > 0)
-    : [];
-
   const handleUrgency = async (item: RankedItem, nextValue: "urgent" | "normal") => {
     const nextUrgent = nextValue === "urgent";
     if (savingKey === item.key) {
@@ -125,8 +119,8 @@ export function Today({
           <time dateTime={brief.createdAt}>{formatBriefTimestamp(brief.createdAt)}</time>
         ) : null}
       </div>
-      {briefParagraphs.length > 0 ? (
-        briefParagraphs.map((paragraph, idx) => <p key={idx}>{paragraph}</p>)
+      {brief?.content.trim() ? (
+        <BriefText content={brief.content} />
       ) : (
         <p className="placeholder-note">No brief yet today.</p>
       )}

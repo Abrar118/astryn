@@ -1,4 +1,5 @@
 import { invoke, type Channel } from "@tauri-apps/api/core";
+import type { ActivityStep, ChatEvent } from "./chatActivity";
 import type { NewsPage, StoryView } from "./newsTypes";
 
 export type { NewsPage, StoryView };
@@ -1672,6 +1673,9 @@ export type AssistantMessage = {
   role: string;
   content: string;
   createdAt: string;
+  activity?: ActivityStep[] | null;
+  contextUsed?: number | null;
+  contextMax?: number | null;
 };
 
 export type AssistantMemory = {
@@ -1717,8 +1721,8 @@ export const assistantSend = (
   channelId: number,
   text: string,
   replace: boolean,
-  onText: Channel<string>,
-): Promise<AssistantMessage> => invoke("assistant_send", { channelId, text, replace, onText });
+  onEvent: Channel<ChatEvent>,
+): Promise<AssistantMessage> => invoke("assistant_send", { channelId, text, replace, onEvent });
 export const assistantCancel = (): Promise<void> => invoke("assistant_cancel");
 export const assistantHistory = (channelId: number): Promise<AssistantMessage[]> =>
   invoke("assistant_history", { channelId });

@@ -1,4 +1,4 @@
-import {
+import { memo,
   useCallback,
   useEffect,
   useMemo,
@@ -34,6 +34,15 @@ import {
   markAssistantChannelRead,
   startModelServer,
 } from "@/lib/commands";
+import {
+  ActivitySteps,
+  NO_ACTIVITY,
+  addChatEvents,
+  contextLine,
+  latestContext,
+  type ChatEvent,
+  type LiveActivity,
+} from "@/lib/chatActivity";
 import { formatDhakaTime } from "@/features/dashboard/assistantItems";
 import { ChannelBar } from "./ChannelBar";
 
@@ -73,7 +82,8 @@ function charCount(text: string): number {
   return [...text].length;
 }
 
-function AssistantMarkdown({ content }: { content: string }) {
+// Memoized: live thinking re-renders the tab often, and history doesn't change.
+const AssistantMarkdown = memo(function AssistantMarkdown({ content }: { content: string }) {
   const components = useMemo<Components>(
     () => ({
       a: ({ href, children }) => {
@@ -112,7 +122,7 @@ function AssistantMarkdown({ content }: { content: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});
 
 export function ChatTab({
   inputRef,
@@ -139,6 +149,7 @@ export function ChatTab({
   const [runningChannelId, setRunningChannelId] = useState<number | null>(null);
   const [pendingUser, setPendingUser] = useState<string | null>(null);
   const [liveAnswer, setLiveAnswer] = useState("");
+  const [liveActivity, setLiveActivity] = useState<LiveActivity>(NO_ACTIVITY);
   const [errors, setErrors] = useState<Record<number, ChatError | undefined>>({});
   const [startingServer, setStartingServer] = useState(false);
   const [otherModels, setOtherModels] = useState<Record<number, { name: string; text: string } | undefined>>({});
@@ -149,6 +160,7 @@ export function ChatTab({
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
   const bufferRef = useRef("");
+  const eventsRef = useRef<ChatEvent[]>([]);
   const rafRef = useRef<number | null>(null);
   const markedUnreadRef = useRef<Set<number>>(new Set());
 
@@ -226,10 +238,13 @@ export function ChatTab({
 
   const flushBuffer = useCallback(() => {
     rafRef.current = null;
-    if (!mountedRef.current || !bufferRef.current) return;
+    if (!mountedRef.current) return;
     const chunk = bufferRef.current;
+    const events = eventsRef.current;
     bufferRef.current = "";
-    setLiveAnswer((prev) => prev + chunk);
+    eventsRef.current = [];
+    if (chunk) setLiveAnswer((prev) => prev + chunk);
+    if (events.length > 0) setLiveActivity((prev) => addChatEvents(prev, events));
   }, []);
 
   const scheduleFlush = useCallback(() => {
@@ -243,6 +258,7 @@ export function ChatTab({
       rafRef.current = null;
     }
     bufferRef.current = "";
+    eventsRef.current = [];
   }, []);
 
   useEffect(() => {
@@ -269,7 +285,11 @@ export function ChatTab({
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [channelId, history.length, isRunningHere, liveAnswer, pendingUser]);
+  }, [channelId, history.length, isRunningHere, liveAnswer, liveActivity, pendingUser]);
+
+  const contextText = contextLine(
+    (isRunningHere ? liveActivity.context : null) ?? latestContext(history),
+  );
 
   const count = charCount(draft);
   const trimmedCount = charCount(draft.trim());
@@ -301,12 +321,16 @@ export function ChatTab({
     setDraftFor(targetChannelId, "");
     setPendingUser(trimmed);
     setLiveAnswer("");
+    setLiveActivity(NO_ACTIVITY);
     clearPendingStream();
     atBottomRef.current = true;
 
-    const channel = new Channel<string>((chunk) => {
-      if (!chunk) return;
-      bufferRef.current += chunk;
+    const channel = new Channel<ChatEvent>((event) => {
+      if (event.type === "text") {
+        bufferRef.current += event.delta;
+      } else {
+        eventsRef.current.push(event);
+      }
       scheduleFlush();
     });
 
@@ -323,6 +347,7 @@ export function ChatTab({
       if (mountedRef.current) {
         setPendingUser(null);
         setLiveAnswer("");
+        setLiveActivity(NO_ACTIVITY);
         setAnnouncement("Answer ready");
       }
     } catch (err) {
@@ -330,6 +355,7 @@ export function ChatTab({
       if (mountedRef.current) {
         setPendingUser(null);
         setLiveAnswer("");
+        setLiveActivity(NO_ACTIVITY);
         setDraftFor(targetChannelId, text);
         const other = otherModelName(err);
         if (other) {
@@ -453,6 +479,7 @@ export function ChatTab({
               <span className="text-[11.5px] font-medium text-muted-foreground">
                 Assistant{time ? ` · ${time}` : ""}
               </span>
+              <ActivitySteps steps={msg.activity ?? []} live={false} />
               <AssistantMarkdown content={msg.content} />
             </div>
           );
@@ -469,6 +496,7 @@ export function ChatTab({
         {isRunningHere && (
           <div className="mr-4 flex flex-col gap-1">
             <span className="text-[11.5px] font-medium text-muted-foreground">Assistant</span>
+            <ActivitySteps steps={liveActivity.steps} live />
             {liveAnswer ? (
               <AssistantMarkdown content={liveAnswer} />
             ) : (
@@ -654,6 +682,11 @@ export function ChatTab({
               ? `${count.toLocaleString()} / 8,000`
               : "Enter to send · Shift+Enter for new line"}
         </span>
+        {contextText && (
+          <span className="-mt-1.5 block text-center text-[11px] tabular-nums text-muted-foreground">
+            {contextText}
+          </span>
+        )}
       </div>
     </div>
   );

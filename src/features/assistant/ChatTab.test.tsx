@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AssistantChannel, AssistantMessage, ModelServerStatus } from "@/lib/commands";
+import type { ChatEvent } from "@/lib/chatActivity";
 
 const isActiveMock = vi.hoisted(() => vi.fn<(id: string) => boolean>());
 const openUrlMock = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)));
@@ -54,7 +55,7 @@ vi.mock("@/lib/commands", () => commands);
 
 import { ChatTab } from "./ChatTab";
 
-type TestChannel = { onmessage?: (chunk: string) => void };
+type TestChannel = { onmessage?: (event: ChatEvent) => void };
 
 const MAIN_CHANNEL: AssistantChannel = {
   id: 1,
@@ -214,8 +215,8 @@ describe("ChatTab", () => {
     const stopBtn = await screen.findByRole("button", { name: "Stop" });
 
     act(() => {
-      capturedChannel?.onmessage?.("Part 1 ");
-      capturedChannel?.onmessage?.("Part 2");
+      capturedChannel?.onmessage?.({ type: "text", delta: "Part 1 " });
+      capturedChannel?.onmessage?.({ type: "text", delta: "Part 2" });
     });
     // Not updated yet until animation frame runs, and live region is still quiet.
     expect(screen.queryByText("Part 1 Part 2")).toBeNull();
@@ -243,6 +244,72 @@ describe("ChatTab", () => {
     await waitFor(() => {
       expect(live?.textContent).toBe("Answer ready");
     });
+  });
+
+  it("shows an answer's steps live and then folded, with the context use as plain text", async () => {
+    const saved: AssistantMessage = {
+      id: 10,
+      role: "assistant",
+      content: "Found it.",
+      createdAt: "2026-12-30T10:02:00Z",
+      activity: [
+        { kind: "thinking", text: "<img src=x> **hmm**" },
+        { kind: "tool", name: "search_mail", args: '{"q":"x"}', ok: false, result: "[a](https://e.vil)" },
+      ],
+      contextUsed: 12_400,
+      contextMax: 131_072,
+    };
+    let resolveSend: ((msg: AssistantMessage) => void) | null = null;
+    let capturedChannel: TestChannel | null = null;
+    commands.assistantSend.mockImplementation(
+      (_channelId: number, _text: string, _replace: boolean, ch: TestChannel) => {
+        capturedChannel = ch;
+        return new Promise<AssistantMessage>((resolve) => {
+          resolveSend = resolve;
+        });
+      },
+    );
+
+    const { container } = renderChat();
+    const textarea = await screen.findByRole("textbox", { name: "Message" });
+    expect(screen.queryByText(/^Context /)).toBeNull();
+    fireEvent.change(textarea, { target: { value: "Find it" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    await waitFor(() => expect(capturedChannel).not.toBeNull());
+
+    act(() => {
+      capturedChannel?.onmessage?.({ type: "thinking", delta: "Let me " });
+      capturedChannel?.onmessage?.({ type: "thinking", delta: "look." });
+      capturedChannel?.onmessage?.({ type: "tool", id: "a", name: "search_mail", args: '{"q":"x"}' });
+      capturedChannel?.onmessage?.({ type: "context", used: 900, max: null });
+    });
+    expect(await screen.findByText("Let me look.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Thought · 1 tool/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /Search mail Running/ })).toBeInTheDocument();
+    expect(screen.getByText("Context 900 tokens")).toBeInTheDocument();
+
+    act(() => {
+      capturedChannel?.onmessage?.({ type: "toolResult", id: "a", ok: true, result: "one mail" });
+    });
+    const row = await screen.findByRole("button", { name: /Search mail Done/ });
+    fireEvent.click(row);
+    expect(screen.getByText("one mail")).toBeInTheDocument();
+
+    commands.assistantHistory.mockResolvedValue([saved]);
+    await act(async () => {
+      resolveSend?.(saved);
+    });
+
+    const summary = await screen.findByRole("button", { name: /Thought · 1 tool/ });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("<img src=x> **hmm**")).toBeNull();
+    expect(screen.getByText("Context 12.4k of 131k · 9%")).toBeInTheDocument();
+
+    fireEvent.click(summary);
+    fireEvent.click(screen.getByRole("button", { name: /Search mail Failed/ }));
+    expect(screen.getByText("<img src=x> **hmm**")).toBeInTheDocument();
+    expect(screen.getByText("[a](https://e.vil)")).toBeInTheDocument();
+    expect(container.querySelector(".activity img, .activity a")).toBeNull();
   });
 
   it("keeps the text in the box on failure and offers to set up or start the server", async () => {

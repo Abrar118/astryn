@@ -63,6 +63,7 @@ import {
   type IssueDetailResult,
   type IssueFilters,
   type Me,
+  type BucketSyncResult,
 } from "./commands";
 import {
   addComment,
@@ -518,6 +519,21 @@ export function useSetGithubRepoFavorite() {
   });
 }
 
+/** One line for the failed buckets. A reason shared by every scope is shown once; otherwise names are grouped by reason. */
+export function describeSyncFailures(results: Pick<BucketSyncResult, "bucket" | "ok" | "reason">[]) {
+  const failed = results.filter((result) => !result.ok);
+  const groups = new Map<string, string[]>();
+  for (const { bucket, reason } of failed) {
+    const key = reason ?? "";
+    groups.set(key, [...(groups.get(key) ?? []), bucket.replace(/^repo:/, "")]);
+  }
+  const [first] = groups.keys();
+  if (groups.size === 1 && first && failed.length === results.length) return first;
+  return [...groups]
+    .map(([reason, names]) => (reason ? `${names.join(", ")} — ${reason}` : names.join(", ")))
+    .join("; ");
+}
+
 /**
  * Background GitHub sync: runs on mount + every 5 minutes while a token is
  * present, then invalidates the cached list so fresh rows render. Disabled
@@ -536,15 +552,7 @@ export function useGithubSync(enabled: boolean) {
         await qc.invalidateQueries({ queryKey: ["github-prs"] });
         const failed = results.filter((result) => !result.ok);
         if (failed.length > 0) {
-          // Name the cause, not just the scope — "needs_review" alone gives the
-          // user nothing to act on.
-          const scopes = failed
-            .map((result) => {
-              const scope = result.bucket.replace(/^repo:/, "");
-              return result.reason ? `${scope} — ${result.reason}` : scope;
-            })
-            .join(", ");
-          syncFailed("github", "Some pull request scopes couldn't refresh", scopes);
+          syncFailed("github", "Some pull request scopes couldn't refresh", describeSyncFailures(results));
         } else {
           syncOk("github");
         }

@@ -16,6 +16,7 @@ use time::OffsetDateTime;
 use tokio::sync::{broadcast, watch};
 
 use super::{push, store};
+use crate::assistant::router::ChatEvent;
 
 pub const MAX_STREAMS_PER_SESSION: usize = 4;
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(25);
@@ -24,9 +25,22 @@ const GONE_CAPACITY: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PhoneEvent {
-    ChatText { channel_id: i64, delta: String },
-    ChatDone { channel_id: i64 },
-    ChatError { channel_id: i64, error: String },
+    ChatText {
+        channel_id: i64,
+        delta: String,
+    },
+    /// Everything but the answer's text: thinking, tool calls, context use.
+    ChatActivity {
+        channel_id: i64,
+        event: ChatEvent,
+    },
+    ChatDone {
+        channel_id: i64,
+    },
+    ChatError {
+        channel_id: i64,
+        error: String,
+    },
     Approvals,
     Brief,
     News,
@@ -119,6 +133,9 @@ fn to_sse_event(ev: PhoneEvent) -> Event {
         PhoneEvent::ChatText { channel_id, delta } => Event::default()
             .event("chat-text")
             .data(json!({ "channelId": channel_id, "delta": delta }).to_string()),
+        PhoneEvent::ChatActivity { channel_id, event } => Event::default()
+            .event("chat-activity")
+            .data(json!({ "channelId": channel_id, "event": event }).to_string()),
         PhoneEvent::ChatDone { channel_id } => Event::default()
             .event("chat-done")
             .data(json!({ "channelId": channel_id }).to_string()),
@@ -491,6 +508,23 @@ mod tests {
         assert!(text.contains("channelId"));
         assert!(text.contains(":2"));
         assert!(text.contains("hi"));
+
+        let activity = format!(
+            "{:?}",
+            to_sse_event(PhoneEvent::ChatActivity {
+                channel_id: 2,
+                event: ChatEvent::Tool {
+                    id: "c1".to_string(),
+                    name: "search_mail".to_string(),
+                    args: "{}".to_string(),
+                },
+            })
+        )
+        .replace('\\', "");
+        assert!(activity.contains("chat-activity"));
+        assert!(activity.contains(r#""channelId":2"#));
+        assert!(activity.contains(r#""type":"tool""#));
+        assert!(activity.contains(r#""name":"search_mail""#));
 
         let done = format!("{:?}", to_sse_event(PhoneEvent::ChatDone { channel_id: 3 }));
         assert!(done.contains("chat-done"));

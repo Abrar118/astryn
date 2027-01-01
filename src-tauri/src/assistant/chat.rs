@@ -5,13 +5,14 @@ use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 use time::{OffsetDateTime, UtcOffset};
 
 use super::channels::{self, ChannelRow};
 use super::engine;
-use super::router::{Reply, Router, RouterError};
+use super::router::{ChatEvent, Reply, Router, RouterError};
 use super::skills::{self, SkillInfo};
 use super::store::{self, MemoryRow, MessageRow};
 use super::tools::{self, Outcome};
@@ -24,6 +25,11 @@ const MAX_HISTORY_CHARS: usize = 48_000;
 const MAX_ROUNDS: usize = 8;
 /// All tool results of one answer together, so they fit the model's context.
 const MAX_TOOL_CHARS: usize = 200_000;
+/// What is kept of an answer's steps, to show them later.
+const MAX_STEP_THINKING_CHARS: usize = 20_000;
+const MAX_STEP_ARGS_CHARS: usize = 2_000;
+const MAX_STEP_RESULT_CHARS: usize = 4_000;
+const MAX_STEPS_CHARS: usize = 64_000;
 const CALL_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 pub trait ChatClient {
@@ -32,7 +38,7 @@ pub trait ChatClient {
         messages: &[Value],
         with_tools: bool,
         keep_going: &(dyn Fn() -> bool + Send + Sync),
-        on_text: &mut (dyn FnMut(&str) + Send),
+        on_event: &mut (dyn FnMut(ChatEvent) + Send),
     ) -> impl Future<Output = Result<Reply, RouterError>> + Send;
 }
 
@@ -56,7 +62,7 @@ impl ChatClient for RouterClient<'_> {
         messages: &[Value],
         with_tools: bool,
         keep_going: &(dyn Fn() -> bool + Send + Sync),
-        on_text: &mut (dyn FnMut(&str) + Send),
+        on_event: &mut (dyn FnMut(ChatEvent) + Send),
     ) -> impl Future<Output = Result<Reply, RouterError>> + Send {
         let mut body = json!({
             "messages": messages,
@@ -65,7 +71,7 @@ impl ChatClient for RouterClient<'_> {
             body["tools"] = Value::Array(self.tools.to_vec());
         }
         self.router
-            .chat(self.model, body, CALL_LIMIT, keep_going, on_text)
+            .chat(self.model, body, CALL_LIMIT, keep_going, on_event)
     }
 }
 
@@ -226,19 +232,104 @@ fn stop_or_err(visible: &str) -> Result<String, String> {
     }
 }
 
+/// One thing the assistant did on the way to an answer.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Step {
+    Thinking {
+        text: String,
+    },
+    Tool {
+        name: String,
+        args: String,
+        ok: bool,
+        result: String,
+    },
+}
+
+#[derive(Debug, Default)]
+pub struct Answer {
+    pub text: String,
+    pub steps: Vec<Step>,
+    /// Tokens in the context after the last model call.
+    pub used: Option<u64>,
+}
+
+/// The steps of one answer, within their size caps.
+#[derive(Default)]
+struct Record {
+    steps: Vec<Step>,
+    chars: usize,
+    thinking_chars: usize,
+    used: Option<u64>,
+    context_max: Option<u64>,
+}
+
+impl Record {
+    /// The part of `text` that still fits, at most `cap` characters.
+    fn keep(&mut self, text: &str, cap: usize) -> String {
+        let room = cap.min(MAX_STEPS_CHARS - self.chars);
+        let kept: String = text.chars().take(room).collect();
+        self.chars += kept.chars().count();
+        kept
+    }
+
+    /// Adds to the current thinking step and returns the part kept.
+    fn think(&mut self, delta: &str) -> String {
+        if !matches!(self.steps.last(), Some(Step::Thinking { .. })) {
+            self.thinking_chars = 0;
+        }
+        let kept = self.keep(delta, MAX_STEP_THINKING_CHARS - self.thinking_chars);
+        if !kept.is_empty() {
+            self.thinking_chars += kept.chars().count();
+            match self.steps.last_mut() {
+                Some(Step::Thinking { text }) => text.push_str(&kept),
+                _ => self.steps.push(Step::Thinking { text: kept.clone() }),
+            }
+        }
+        kept
+    }
+}
+
+/// Classroom and the Linear inbox are promised to be read live and never
+/// stored, so their results show while answering but aren't kept with it.
+fn saved_result(name: &str, ok: bool, result: String) -> String {
+    const LIVE_ONLY: [&str; 3] = [
+        "list_classroom",
+        "get_classroom_course",
+        "list_linear_inbox",
+    ];
+    if ok && LIVE_ONLY.contains(&name) {
+        "Not saved: this is read live.".to_string()
+    } else {
+        result
+    }
+}
+
 async fn call_model(
     client: &impl ChatClient,
     messages: &[Value],
     with_tools: bool,
     keep_going: &(dyn Fn() -> bool + Send + Sync),
     visible: &mut String,
-    on_text: &mut (dyn FnMut(&str) + Send),
+    record: &mut Record,
+    on_event: &mut (dyn FnMut(ChatEvent) + Send),
 ) -> Result<Reply, RouterError> {
     let before_len = visible.len();
     let reply = {
-        let mut tap = |chunk: &str| {
-            visible.push_str(chunk);
-            on_text(chunk);
+        let mut tap = |event: ChatEvent| match event {
+            ChatEvent::Thinking { delta } => {
+                let delta = record.think(&delta);
+                if !delta.is_empty() {
+                    on_event(ChatEvent::Thinking { delta });
+                }
+            }
+            event => {
+                if let ChatEvent::Text { delta } = &event {
+                    visible.push_str(delta);
+                }
+                on_event(event);
+            }
         };
         client
             .chat(messages, with_tools, keep_going, &mut tap)
@@ -247,15 +338,43 @@ async fn call_model(
     if visible.len() == before_len && !reply.text.is_empty() {
         visible.push_str(&reply.text);
     }
+    record.used = reply.used;
+    if let Some(used) = reply.used {
+        on_event(ChatEvent::Context {
+            used,
+            max: record.context_max,
+        });
+    }
     Ok(reply)
 }
 
 pub async fn run_loop(
     client: &impl ChatClient,
     tools: &impl ToolRunner,
+    messages: Vec<Value>,
+    context_max: Option<u64>,
+    keep_going: &(dyn Fn() -> bool + Send + Sync),
+    on_event: &mut (dyn FnMut(ChatEvent) + Send),
+) -> Result<Answer, String> {
+    let mut record = Record {
+        context_max,
+        ..Record::default()
+    };
+    let text = run_rounds(client, tools, messages, keep_going, &mut record, on_event).await?;
+    Ok(Answer {
+        text,
+        steps: record.steps,
+        used: record.used,
+    })
+}
+
+async fn run_rounds(
+    client: &impl ChatClient,
+    tools: &impl ToolRunner,
     mut messages: Vec<Value>,
     keep_going: &(dyn Fn() -> bool + Send + Sync),
-    on_text: &mut (dyn FnMut(&str) + Send),
+    record: &mut Record,
+    on_event: &mut (dyn FnMut(ChatEvent) + Send),
 ) -> Result<String, String> {
     let mut visible = String::new();
     let mut tool_chars = 0;
@@ -264,12 +383,21 @@ pub async fn run_loop(
         if !keep_going() {
             return stop_or_err(&visible);
         }
-        let reply =
-            match call_model(client, &messages, true, keep_going, &mut visible, on_text).await {
-                Ok(reply) => reply,
-                Err(RouterError::Canceled) => return stop_or_err(&visible),
-                Err(err) => return Err(err.to_string()),
-            };
+        let reply = match call_model(
+            client,
+            &messages,
+            true,
+            keep_going,
+            &mut visible,
+            record,
+            on_event,
+        )
+        .await
+        {
+            Ok(reply) => reply,
+            Err(RouterError::Canceled) => return stop_or_err(&visible),
+            Err(err) => return Err(err.to_string()),
+        };
         if reply.tool_calls.is_empty() {
             return Ok(reply.text);
         }
@@ -302,12 +430,32 @@ pub async fn run_loop(
             if !keep_going() {
                 return stop_or_err(&visible);
             }
+            let args = record.keep(&call.arguments, MAX_STEP_ARGS_CHARS);
+            on_event(ChatEvent::Tool {
+                id: call.id.clone(),
+                name: call.name.clone(),
+                args: args.clone(),
+            });
             let outcome = if tool_chars < MAX_TOOL_CHARS {
                 tools.call(&call.name, &call.arguments).await
             } else {
                 Err("No room for more results. Answer with what you have.".to_string())
             };
-            let wrapped = wrap_tool_result(&call.name, &format_outcome(outcome));
+            let ok = outcome.is_ok();
+            let text = format_outcome(outcome);
+            let result = record.keep(&text, MAX_STEP_RESULT_CHARS);
+            on_event(ChatEvent::ToolResult {
+                id: call.id.clone(),
+                ok,
+                result: result.clone(),
+            });
+            record.steps.push(Step::Tool {
+                name: call.name.clone(),
+                args,
+                ok,
+                result: saved_result(&call.name, ok, result),
+            });
+            let wrapped = wrap_tool_result(&call.name, &text);
             tool_chars += wrapped.chars().count();
             messages.push(json!({
                 "role": "tool",
@@ -320,7 +468,17 @@ pub async fn run_loop(
     if !keep_going() {
         return stop_or_err(&visible);
     }
-    match call_model(client, &messages, false, keep_going, &mut visible, on_text).await {
+    match call_model(
+        client,
+        &messages,
+        false,
+        keep_going,
+        &mut visible,
+        record,
+        on_event,
+    )
+    .await
+    {
         Ok(reply) => Ok(reply.text),
         Err(RouterError::Canceled) => stop_or_err(&visible),
         Err(err) => Err(err.to_string()),
@@ -333,7 +491,7 @@ pub(crate) async fn send_with_state(
     text: String,
     replace: bool,
     tools_runner: &impl ToolRunner,
-    on_text: &mut (dyn FnMut(&str) + Send),
+    on_event: &mut (dyn FnMut(ChatEvent) + Send),
 ) -> Result<MessageRow, String> {
     let text = validate_text(&text)?;
     let channel = channels::get(&state.pool, channel_id)
@@ -365,23 +523,57 @@ pub(crate) async fn send_with_state(
 
         let system = build_system_prompt(now, &memories, &channel, &skill_list);
         let messages = build_messages(&system, &history, &text);
+        // Only for showing how full the context is, so no answer fails over it.
+        let context_max = router.models().await.ok().and_then(|list| {
+            list.into_iter()
+                .find(|m| m.id == model)
+                .and_then(|m| m.context_length)
+        });
         let client = RouterClient {
             router: &router,
             model: &model,
             tools: &tool_defs,
         };
-        let content = run_loop(&client, tools_runner, messages, keep_ref, on_text).await?;
+        let answer = run_loop(
+            &client,
+            tools_runner,
+            messages,
+            context_max,
+            keep_ref,
+            on_event,
+        )
+        .await?;
+        let content = answer.text;
+        let count = |n: u64| i64::try_from(n).ok();
+        let activity = store::Activity {
+            steps: (!answer.steps.is_empty())
+                .then(|| serde_json::to_string(&answer.steps).ok())
+                .flatten(),
+            context_used: answer.used.and_then(count),
+            context_max: answer.used.and(context_max).and_then(count),
+        };
         // Saved together with its answer, so trying a failed message again does not double it.
         let done_at = calendar::format_instant(OffsetDateTime::now_utc());
-        let id = store::add_exchange(&state.pool, channel_id, &text, &now_str, &content, &done_at)
-            .await
-            .map_err(|_| "Internal error.".to_string())?
-            .ok_or_else(|| channels::NOT_FOUND_MSG.to_string())?;
+        let id = store::add_exchange(
+            &state.pool,
+            channel_id,
+            &text,
+            &now_str,
+            &content,
+            &done_at,
+            &activity,
+        )
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .ok_or_else(|| channels::NOT_FOUND_MSG.to_string())?;
         Ok(MessageRow {
             id,
             role: "assistant".to_string(),
             content,
             created_at: done_at,
+            activity: activity.steps,
+            context_used: activity.context_used,
+            context_max: activity.context_max,
         })
     })
     .await
@@ -392,11 +584,11 @@ pub async fn send(
     channel_id: i64,
     text: String,
     replace: bool,
-    on_text: &mut (dyn FnMut(&str) + Send),
+    on_event: &mut (dyn FnMut(ChatEvent) + Send),
 ) -> Result<MessageRow, String> {
     let state = app.state::<AppState>();
     let runner = AppToolRunner { app };
-    send_with_state(&state, channel_id, text, replace, &runner, on_text).await
+    send_with_state(&state, channel_id, text, replace, &runner, on_event).await
 }
 
 #[cfg(test)]
@@ -409,25 +601,50 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::Mutex;
 
+    #[test]
+    fn live_only_results_are_not_saved() {
+        for name in [
+            "list_classroom",
+            "get_classroom_course",
+            "list_linear_inbox",
+        ] {
+            assert_eq!(
+                saved_result(name, true, "secret".into()),
+                "Not saved: this is read live."
+            );
+        }
+        assert_eq!(saved_result("search_mail", true, "kept".into()), "kept");
+        assert_eq!(saved_result("list_classroom", false, "off".into()), "off");
+    }
+
     struct ScriptedCall {
         with_tools: bool,
         messages: Vec<Value>,
     }
 
+    type Turn = (Vec<ChatEvent>, Result<Reply, RouterError>);
+
     struct FakeClient {
-        replies: Mutex<VecDeque<(String, Result<Reply, RouterError>)>>,
+        replies: Mutex<VecDeque<Turn>>,
         calls: Mutex<Vec<ScriptedCall>>,
     }
 
     impl FakeClient {
         fn new(replies: Vec<(&str, Result<Reply, RouterError>)>) -> Self {
+            Self::with_events(
+                replies
+                    .into_iter()
+                    .map(|(chunk, r)| {
+                        let events = (!chunk.is_empty()).then(|| said(chunk));
+                        (events.into_iter().collect(), r)
+                    })
+                    .collect(),
+            )
+        }
+
+        fn with_events(replies: Vec<Turn>) -> Self {
             Self {
-                replies: Mutex::new(
-                    replies
-                        .into_iter()
-                        .map(|(chunk, r)| (chunk.to_string(), r))
-                        .collect(),
-                ),
+                replies: Mutex::new(replies.into()),
                 calls: Mutex::new(Vec::new()),
             }
         }
@@ -439,21 +656,19 @@ mod tests {
             messages: &[Value],
             with_tools: bool,
             _keep_going: &(dyn Fn() -> bool + Send + Sync),
-            on_text: &mut (dyn FnMut(&str) + Send),
+            on_event: &mut (dyn FnMut(ChatEvent) + Send),
         ) -> impl Future<Output = Result<Reply, RouterError>> + Send {
             self.calls.lock().unwrap().push(ScriptedCall {
                 with_tools,
                 messages: messages.to_vec(),
             });
-            let (chunk, reply) = self
+            let (events, reply) = self
                 .replies
                 .lock()
                 .unwrap()
                 .pop_front()
                 .expect("unexpected model call");
-            if !chunk.is_empty() {
-                on_text(&chunk);
-            }
+            events.into_iter().for_each(on_event);
             std::future::ready(reply)
         }
     }
@@ -502,6 +717,169 @@ mod tests {
         true
     }
 
+    fn said(text: &str) -> ChatEvent {
+        ChatEvent::Text {
+            delta: text.to_string(),
+        }
+    }
+
+    fn thought(text: &str) -> ChatEvent {
+        ChatEvent::Thinking {
+            delta: text.to_string(),
+        }
+    }
+
+    fn asks(calls: Vec<ToolCall>, used: Option<u64>) -> Result<Reply, RouterError> {
+        Ok(Reply {
+            text: String::new(),
+            tool_calls: calls,
+            used,
+        })
+    }
+
+    fn answers(text: &str, used: Option<u64>) -> Result<Reply, RouterError> {
+        Ok(Reply {
+            text: text.to_string(),
+            tool_calls: Vec::new(),
+            used,
+        })
+    }
+
+    #[tokio::test]
+    async fn tool_events_and_saved_steps_follow_the_turn() {
+        let client = FakeClient::with_events(vec![
+            (
+                vec![thought("Let me "), thought("look.")],
+                asks(vec![tc("a", "search_mail"), tc("b", "broken")], Some(10)),
+            ),
+            (
+                vec![thought("Now answer."), said("Found it.")],
+                answers("Found it.", Some(30)),
+            ),
+        ]);
+        let tools = FakeTools::new(|name, _| match name {
+            "search_mail" => Ok(Outcome::Result("one mail".to_string())),
+            _ => Err("no such tool".to_string()),
+        });
+        let mut events = Vec::new();
+
+        let answer = run_loop(
+            &client,
+            &tools,
+            vec![json!({ "role": "user", "content": "find" })],
+            Some(1_000),
+            &always,
+            &mut |e| events.push(e),
+        )
+        .await
+        .unwrap();
+
+        let tool = |id: &str, name: &str| ChatEvent::Tool {
+            id: id.to_string(),
+            name: name.to_string(),
+            args: "{}".to_string(),
+        };
+        let result = |id: &str, ok: bool, result: &str| ChatEvent::ToolResult {
+            id: id.to_string(),
+            ok,
+            result: result.to_string(),
+        };
+        let context = |used| ChatEvent::Context {
+            used,
+            max: Some(1_000),
+        };
+        assert_eq!(
+            events,
+            vec![
+                thought("Let me "),
+                thought("look."),
+                context(10),
+                tool("a", "search_mail"),
+                result("a", true, "one mail"),
+                tool("b", "broken"),
+                result("b", false, "Error: no such tool"),
+                thought("Now answer."),
+                said("Found it."),
+                context(30),
+            ]
+        );
+        assert_eq!(answer.used, Some(30));
+        assert_eq!(
+            serde_json::to_value(&answer.steps).unwrap(),
+            json!([
+                { "kind": "thinking", "text": "Let me look." },
+                { "kind": "tool", "name": "search_mail", "args": "{}", "ok": true, "result": "one mail" },
+                { "kind": "tool", "name": "broken", "args": "{}", "ok": false, "result": "Error: no such tool" },
+                { "kind": "thinking", "text": "Now answer." },
+            ])
+        );
+        assert_eq!(
+            serde_json::to_value(&events[4]).unwrap(),
+            json!({ "type": "toolResult", "id": "a", "ok": true, "result": "one mail" })
+        );
+    }
+
+    #[tokio::test]
+    async fn steps_are_cut_to_their_caps() {
+        let long = |n: usize| "é".repeat(n);
+        let mut replies = Vec::new();
+        for i in 0..4 {
+            let mut call = tc(&format!("c{i}"), "ping");
+            call.arguments = long(3_000);
+            replies.push((
+                vec![thought(&long(15_000)), thought(&long(15_000))],
+                asks(vec![call], None),
+            ));
+        }
+        replies.push((vec![thought("no room left")], answers("done", None)));
+        let client = FakeClient::with_events(replies);
+        let tools = FakeTools::new(|_, _| Ok(Outcome::Result("é".repeat(5_000))));
+        let mut live = 0;
+
+        let answer = run_loop(
+            &client,
+            &tools,
+            vec![json!({ "role": "user", "content": "hi" })],
+            None,
+            &always,
+            &mut |e| match e {
+                ChatEvent::Thinking { delta } => live += delta.chars().count(),
+                ChatEvent::Tool { args, .. } => live += args.chars().count(),
+                ChatEvent::ToolResult { result, .. } => live += result.chars().count(),
+                _ => {}
+            },
+        )
+        .await
+        .unwrap();
+
+        let sizes: Vec<usize> = answer
+            .steps
+            .iter()
+            .flat_map(|s| match s {
+                Step::Thinking { text } => vec![text.chars().count()],
+                Step::Tool { args, result, .. } => {
+                    vec![args.chars().count(), result.chars().count()]
+                }
+            })
+            .collect();
+        assert_eq!(&sizes[..6], &[20_000, 2_000, 4_000, 20_000, 2_000, 4_000]);
+        assert_eq!(sizes.iter().sum::<usize>(), 64_000);
+        assert_eq!(live, 64_000);
+        // Tool rows stay, even with nothing left to keep in them.
+        let tool_rows = answer
+            .steps
+            .iter()
+            .filter(|s| matches!(s, Step::Tool { .. }));
+        assert_eq!(tool_rows.count(), 4);
+        // The model still gets the whole result.
+        let sent = client.calls.lock().unwrap()[1].messages[2]["content"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count();
+        assert!(sent > 5_000);
+    }
+
     #[test]
     fn a_result_cannot_fake_another_result() {
         let wrapped = wrap_tool_result(
@@ -527,6 +905,9 @@ mod tests {
                 role: if i % 2 == 0 { "assistant" } else { "user" }.to_string(),
                 content: format!("m{i}"),
                 created_at: "2026-12-30T00:00:00Z".to_string(),
+                activity: None,
+                context_used: None,
+                context_max: None,
             })
             .collect();
 
@@ -543,6 +924,9 @@ mod tests {
                 role: "user".to_string(),
                 content: "a".repeat(20_000),
                 created_at: "2026-12-30T00:00:00Z".to_string(),
+                activity: None,
+                context_used: None,
+                context_max: None,
             })
             .collect();
         let trimmed = build_messages("SYS", &big, "NEW");
@@ -641,6 +1025,7 @@ Prefers short replies.";
                 Ok(Reply {
                     text: String::new(),
                     tool_calls: vec![tc(&format!("c{i}"), "ping")],
+                    used: None,
                 }),
             ));
         }
@@ -649,6 +1034,7 @@ Prefers short replies.";
             Ok(Reply {
                 text: "done".to_string(),
                 tool_calls: Vec::new(),
+                used: None,
             }),
         ));
 
@@ -659,13 +1045,18 @@ Prefers short replies.";
             &client,
             &tools,
             vec![json!({ "role": "user", "content": "hi" })],
+            None,
             &always,
-            &mut |s| out.push_str(s),
+            &mut |e| {
+                if let ChatEvent::Text { delta } = e {
+                    out.push_str(&delta);
+                }
+            },
         )
         .await
         .unwrap();
 
-        assert_eq!(answer, "done");
+        assert_eq!(answer.text, "done");
         assert_eq!(out, "done");
         assert_eq!(tools.order.lock().unwrap().len(), 8);
         let calls = client.calls.lock().unwrap();
@@ -684,6 +1075,7 @@ Prefers short replies.";
                 Ok(Reply {
                     text: String::new(),
                     tool_calls: vec![tc("id-1", "first"), tc("id-2", "second")],
+                    used: None,
                 }),
             ),
             (
@@ -691,6 +1083,7 @@ Prefers short replies.";
                 Ok(Reply {
                     text: "all set".to_string(),
                     tool_calls: Vec::new(),
+                    used: None,
                 }),
             ),
         ]);
@@ -706,13 +1099,14 @@ Prefers short replies.";
             &client,
             &tools,
             vec![json!({ "role": "user", "content": "go" })],
+            None,
             &always,
             &mut |_| {},
         )
         .await
         .unwrap();
 
-        assert_eq!(answer, "all set");
+        assert_eq!(answer.text, "all set");
         assert_eq!(*tools.order.lock().unwrap(), vec!["first", "second"]);
 
         let calls = client.calls.lock().unwrap();
@@ -747,6 +1141,7 @@ Prefers short replies.";
                 Ok(Reply {
                     text: String::new(),
                     tool_calls: vec![tc("m1", "get_mail")],
+                    used: None,
                 }),
             ),
             (
@@ -754,6 +1149,7 @@ Prefers short replies.";
                 Ok(Reply {
                     text: "safe".to_string(),
                     tool_calls: Vec::new(),
+                    used: None,
                 }),
             ),
         ]);
@@ -763,6 +1159,7 @@ Prefers short replies.";
             &client,
             &tools,
             vec![json!({ "role": "user", "content": "read" })],
+            None,
             &always,
             &mut |_| {},
         )
@@ -792,6 +1189,7 @@ Prefers short replies.";
             Ok(Reply {
                 text: "Checking...".to_string(),
                 tool_calls: vec![tc("c1", "slow")],
+                used: None,
             }),
         )]);
         let tools = FakeTools::new(|_, _| {
@@ -803,12 +1201,14 @@ Prefers short replies.";
             &client,
             &tools,
             vec![json!({ "role": "user", "content": "hi" })],
+            None,
             &keep_fn,
             &mut |_| {},
         )
         .await
         .unwrap();
-        assert_eq!(got, "Checking... [stopped]");
+        assert_eq!(got.text, "Checking... [stopped]");
+        assert_eq!(got.steps.len(), 1);
         assert_eq!(client.calls.lock().unwrap().len(), 1);
 
         // Without visible text: returns Err("Stopped.").
@@ -818,6 +1218,7 @@ Prefers short replies.";
             Ok(Reply {
                 text: String::new(),
                 tool_calls: vec![tc("c1", "slow")],
+                used: None,
             }),
         )]);
         let tools2 = FakeTools::new(|_, _| {
@@ -829,6 +1230,7 @@ Prefers short replies.";
             &client2,
             &tools2,
             vec![json!({ "role": "user", "content": "hi" })],
+            None,
             &keep_fn2,
             &mut |_| {},
         )
@@ -875,7 +1277,7 @@ Prefers short replies.";
         let recorded = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
         let rec = std::sync::Arc::clone(&recorded);
         tokio::spawn(async move {
-            for i in 0..2 {
+            for i in 0..3 {
                 let Ok((mut sock, _)) = listener.accept().await else {
                     return;
                 };
@@ -917,17 +1319,24 @@ Prefers short replies.";
                 .into_owned();
                 rec.lock().unwrap().push(body);
 
-                let resp = if i == 0 {
-                    let payload =
-                        json!({ "data": [{ "id": "ours", "status": { "value": "loaded" } }] })
-                            .to_string();
+                let resp = if i < 2 {
+                    let payload = json!({ "data": [{
+                        "id": "ours",
+                        "status": { "value": "loaded" },
+                        "context_length": 4096,
+                    }] })
+                    .to_string();
                     format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
                         payload.len()
                     )
                 } else {
-                    let payload =
-                        "data: {\"choices\":[{\"delta\":{\"content\":\"Got it\"}}]}\n\ndata: [DONE]\n\n";
+                    let payload = concat!(
+                        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Hm\"}}]}\n\n",
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"Got it\"}}]}\n\n",
+                        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":2}}\n\n",
+                        "data: [DONE]\n\n",
+                    );
                     format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
                         payload.len()
@@ -997,8 +1406,25 @@ Prefers short replies.";
         .await
         .unwrap();
         assert_eq!(reply.content, "Got it");
+        assert_eq!(
+            reply.activity.as_deref(),
+            Some(r#"[{"kind":"thinking","text":"Hm"}]"#)
+        );
+        assert_eq!(
+            (reply.context_used, reply.context_max),
+            (Some(42), Some(4096))
+        );
+        // Saved with the answer, and read back as JSON rather than text.
+        let saved = store::list_messages(&state.pool, channels::MAIN_ID, 1)
+            .await
+            .unwrap();
+        assert_eq!(saved, vec![reply.clone()]);
+        let sent = serde_json::to_value(&reply).unwrap();
+        assert_eq!(sent["activity"][0]["text"], "Hm");
+        assert_eq!(sent["contextUsed"], 42);
+        assert_eq!(sent["contextMax"], 4096);
 
-        let chat_body = recorded.lock().unwrap()[1].clone();
+        let chat_body = recorded.lock().unwrap()[2].clone();
         assert!(chat_body.contains("main-history"));
         assert!(chat_body.contains("Question"));
         assert!(!chat_body.contains("other-secret"));
