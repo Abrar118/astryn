@@ -1507,9 +1507,10 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn system_launcher_reports_only_on_windows() {
+        // The started process has no `Debug`, so `unwrap_err` does not compile.
         let err = SystemLauncher
             .launch(CodingTool::Claude, Path::new("/tmp"), "hi")
-            .unwrap_err();
-        assert_eq!(err, NOT_WINDOWS_MSG);
+            .err();
+        assert_eq!(err.as_deref(), Some(NOT_WINDOWS_MSG));
     }
 }
