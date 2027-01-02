@@ -201,7 +201,7 @@ fn push_collapsed(out: &mut String, text: &str) {
 
 /// Visible text of an HTML body, one line per block; link text is kept, link
 /// targets are not. Walks with its own stack so deep nesting cannot overflow.
-fn html_to_text(html: &str) -> String {
+pub(super) fn html_to_text(html: &str) -> String {
     let doc = Html::parse_document(html);
     let mut out = String::new();
     let mut pre = 0usize;

@@ -23,6 +23,8 @@ export const APPROVAL_KIND_LABELS: Record<string, string> = {
   save_knowledge_page: "Save knowledge page",
   save_skill: "Save skill",
   add_container_package: "Add container package",
+  send_mail: "Send email",
+  reply_mail: "Reply to email",
 };
 
 export function approvalKindLabel(kind: string): string {
@@ -31,3 +33,12 @@ export function approvalKindLabel(kind: string): string {
     (kind.replace(/[_-]+/g, " ").trim() || "request")
   );
 }
+
+/** Steps that send something: the card shows all of the text without a tap. */
+const SENDING_KINDS = new Set(["send_mail", "reply_mail", "send_chat_message", "comment_on_merge_request"]);
+export const sendsSomething = (kind: string): boolean => SENDING_KINDS.has(kind);
+
+/** Ids and reply headers the app needs and the owner can't check by reading. */
+const HIDDEN_FIELDS = new Set(["accountId", "threadId", "inReplyTo", "references"]);
+export const shownOnCard = (kind: string, field: string): boolean =>
+  !(sendsSomething(kind) && HIDDEN_FIELDS.has(field));

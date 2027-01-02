@@ -19,6 +19,7 @@ pub const LINUX_TERMINALS: [(&str, &[&str]); 7] = [
     ("xterm", &["-e"]),
 ];
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 /// The Mac's Terminal only opens files. This script is always these same words:
 /// every value is read from a file beside it, so no input is ever read as shell
 /// code.
@@ -69,6 +70,7 @@ pub fn terminal_args(prefix: &[&str], program: &Path, args: &[String]) -> Vec<Os
         .collect()
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 /// Writes the fixed script and the values it reads into `dir`, and returns the
 /// script's path.
 pub fn write_mac_session(
@@ -94,6 +96,7 @@ pub fn write_mac_session(
     Ok(script)
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 /// Waits for the Mac script to note how it ended, then removes its folder.
 /// `None` if the folder goes away first.
 pub fn wait_for_mac(dir: &Path, poll: Duration) -> Option<i32> {

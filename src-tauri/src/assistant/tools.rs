@@ -626,6 +626,150 @@ fn jira_tool_definitions() -> Vec<Value> {
     ]
 }
 
+/// Sending needs the setting that asks Google for the permission.
+pub(crate) async fn gmail_write_active(state: &AppState) -> bool {
+    state.module_active(ModuleId::Gmail)
+        && engine::load_settings(&state.pool)
+            .await
+            .is_ok_and(|s| s.gmail_write)
+}
+
+fn gmail_tool_definitions() -> Vec<Value> {
+    let people = json!({ "type": "array", "items": { "type": "string" } });
+    vec![
+        function_def(
+            "send_mail",
+            "Propose a new email. Requires the owner's approval before anything is sent.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "from": { "type": "string", "description": "The owner's account address; needed only with several Gmail accounts." },
+                    "to": people,
+                    "cc": people,
+                    "subject": { "type": "string" },
+                    "body": { "type": "string", "description": "Plain text." }
+                },
+                "required": ["to", "subject", "body"],
+                "additionalProperties": false
+            }),
+        ),
+        function_def(
+            "reply_mail",
+            "Propose a reply in a mail thread. Take accountId and threadId from the mail tools. Requires the owner's approval before anything is sent.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "accountId": { "type": "string" },
+                    "threadId": { "type": "string" },
+                    "body": { "type": "string", "description": "Plain text." },
+                    "replyAll": { "type": "boolean" }
+                },
+                "required": ["accountId", "threadId", "body"],
+                "additionalProperties": false
+            }),
+        ),
+    ]
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SendMailArgs {
+    from: Option<String>,
+    to: Vec<String>,
+    #[serde(default)]
+    cc: Vec<String>,
+    subject: String,
+    body: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReplyMailArgs {
+    account_id: String,
+    thread_id: String,
+    body: String,
+    #[serde(default)]
+    reply_all: bool,
+}
+
+/// The owner's Gmail accounts as `(id, address)`.
+async fn gmail_accounts(pool: &SqlitePool) -> Result<Vec<(String, String)>, String> {
+    Ok(google_db::list_accounts(pool)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .into_iter()
+        .filter(|a| a.services.contains(&ModuleId::Gmail))
+        .filter_map(|a| Some((a.id, a.email?)))
+        .collect())
+}
+
+/// The account a new mail goes from: the one named, or the only one.
+fn pick_account(
+    accounts: Vec<(String, String)>,
+    from: Option<&str>,
+) -> Result<(String, String), String> {
+    let list = || {
+        accounts
+            .iter()
+            .map(|(_, email)| email.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match from.map(str::trim).filter(|f| !f.is_empty()) {
+        Some(from) => accounts
+            .iter()
+            .find(|(id, email)| id == from || email.eq_ignore_ascii_case(from))
+            .cloned()
+            .ok_or_else(|| format!("from must be one of: {}", list())),
+        None if accounts.len() == 1 => Ok(accounts[0].clone()),
+        None if accounts.is_empty() => Err("No Gmail account is connected.".to_string()),
+        None => Err(format!(
+            "Ask the owner which account to send from: {}",
+            list()
+        )),
+    }
+}
+
+/// Turns a send or reply call into the exact email the owner will see.
+async fn draft_mail(
+    state: &AppState,
+    name: &str,
+    args: &Value,
+) -> Result<google::gmail_send::Outgoing, String> {
+    use google::gmail_send;
+    let bad = |_| INVALID_ARGS.to_string();
+    if name == "send_mail" {
+        let args: SendMailArgs = serde_json::from_value(args.clone()).map_err(bad)?;
+        let (account_id, from) =
+            pick_account(gmail_accounts(&state.pool).await?, args.from.as_deref())?;
+        return Ok(gmail_send::Outgoing {
+            account_id,
+            from,
+            to: args.to,
+            cc: args.cc,
+            subject: args.subject,
+            body: args.body,
+            ..gmail_send::Outgoing::default()
+        });
+    }
+    let args: ReplyMailArgs = serde_json::from_value(args.clone()).map_err(bad)?;
+    if !google::gmail::valid_id(&args.thread_id) {
+        return Err(INVALID_ARGS.to_string());
+    }
+    let (account_id, own) = gmail_accounts(&state.pool)
+        .await?
+        .into_iter()
+        .find(|(id, _)| *id == args.account_id)
+        .ok_or_else(|| "No Gmail account with that accountId.".to_string())?;
+    let thread = state
+        .google
+        .account(&account_id)
+        .get_json(&gmail_send::thread_url(&args.thread_id))
+        .await
+        .map_err(|e| crate::commands::google::map_google_err(e).to_string())?;
+    gmail_send::reply(&thread, &account_id, &own, &args.body, args.reply_all)
+}
+
 pub async fn definitions(state: &AppState) -> Vec<Value> {
     let calendar_write = engine::load_settings(&state.pool)
         .await
@@ -637,6 +781,9 @@ pub async fn definitions(state: &AppState) -> Vec<Value> {
     let mut out = definitions_with(state, calendar_write, knowledge, has_skills);
     if crate::commands::jira::jira_connected(state).await {
         out.extend(jira_tool_definitions());
+    }
+    if gmail_write_active(state).await {
+        out.extend(gmail_tool_definitions());
     }
     out
 }
@@ -714,7 +861,7 @@ fn parse_include_completed(args: &Value) -> Result<bool, String> {
     }
 }
 
-fn is_valid_email(s: &str) -> bool {
+pub(crate) fn is_valid_email(s: &str) -> bool {
     if s.is_empty() || s.len() > 254 {
         return false;
     }
@@ -1295,6 +1442,17 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
     let now_str = calendar::format_instant(now);
 
     match name {
+        "send_mail" | "reply_mail" => {
+            if !gmail_write_active(&state).await {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let mail = draft_mail(&state, name, &args).await?;
+            let payload = serde_json::to_value(mail).map_err(|_| INVALID_ARGS.to_string())?;
+            let (approval, summary) =
+                approvals::propose(&state.pool, name, &payload, &now_str).await?;
+            let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
+            Ok(Outcome::Waiting { approval, summary })
+        }
         "get_week" => {
             if !week_active(&state) {
                 return Err(UNKNOWN_TOOL.to_string());
@@ -2011,6 +2169,7 @@ mod tests {
             &s_off.pool,
             &engine::Settings {
                 calendar_write: true,
+                gmail_write: false,
                 ..engine::Settings::default()
             },
         )
@@ -2031,6 +2190,7 @@ mod tests {
             &s_cal.pool,
             &engine::Settings {
                 calendar_write: true,
+                gmail_write: false,
                 ..engine::Settings::default()
             },
         )

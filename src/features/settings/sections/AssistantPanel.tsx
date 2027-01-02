@@ -150,6 +150,7 @@ export function AssistantPanel() {
         briefTimes: settings.briefTimes,
         idleMinutes: settings.idleMinutes,
         calendarWrite: settings.calendarWrite,
+        gmailWrite: settings.gmailWrite,
         checkMinutes: settings.checkMinutes,
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
@@ -174,6 +175,30 @@ export function AssistantPanel() {
         briefTimes: settings.briefTimes,
         idleMinutes: settings.idleMinutes,
         calendarWrite: on,
+        gmailWrite: settings.gmailWrite,
+        checkMinutes: settings.checkMinutes,
+      });
+      qc.setQueryData(ASSISTANT_KEYS.settings, saved);
+      void qc.invalidateQueries({ queryKey: ["google-status"] });
+    } catch (err) {
+      gooeyToast.error("Couldn't update the assistant", { description: errorText(err) });
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.settings });
+      void qc.invalidateQueries({ queryKey: ["google-status"] });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleGmailWrite = async (on: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const saved = await setAssistantSettings({
+        enabled: settings.enabled,
+        briefTimes: settings.briefTimes,
+        idleMinutes: settings.idleMinutes,
+        calendarWrite: settings.calendarWrite,
+        gmailWrite: on,
         checkMinutes: settings.checkMinutes,
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
@@ -244,6 +269,7 @@ export function AssistantPanel() {
         briefTimes: trimmed,
         idleMinutes,
         calendarWrite: settings.calendarWrite,
+        gmailWrite: settings.gmailWrite,
         checkMinutes,
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
@@ -365,6 +391,18 @@ export function AssistantPanel() {
             // Turning it off always works, also when the model isn't configured.
             disabled={busy || (!status.configured && !status.enabled)}
             onChange={(on) => void toggleEnabled(on)}
+          />
+        }
+      />
+      <SettingsZone
+        title="Let the assistant change Gmail"
+        hint="Send and reply, asking you each time. Gmail accounts must be signed in again once."
+        aside={
+          <Switch
+            label="Let the assistant change Gmail"
+            checked={settings.gmailWrite}
+            disabled={busy}
+            onChange={(on) => void toggleGmailWrite(on)}
           />
         }
       />

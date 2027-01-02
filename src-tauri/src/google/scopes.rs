@@ -20,6 +20,9 @@ const CHAT_READSTATE_READONLY: &str =
     "https://www.googleapis.com/auth/chat.users.readstate.readonly";
 const CHAT_MEMBERSHIPS_READONLY: &str = "https://www.googleapis.com/auth/chat.memberships.readonly";
 pub const GMAIL_READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
+/// Read, send, label and archive, but not delete for good. Asked instead of
+/// read-only while the assistant may change Gmail.
+pub const GMAIL_MODIFY: &str = "https://www.googleapis.com/auth/gmail.modify";
 pub const CLASSROOM_COURSES_READONLY: &str =
     "https://www.googleapis.com/auth/classroom.courses.readonly";
 pub const CLASSROOM_COURSEWORK_ME_READONLY: &str =
@@ -117,21 +120,34 @@ pub fn enabled_google_modules(enabled: &BTreeSet<ModuleId>) -> Vec<ModuleId> {
         .collect()
 }
 
-/// The identity scopes plus the scopes of `services` only (and `calendar_extra`
-/// on Calendar when Calendar is included), deduplicated in canonical table order.
-pub fn scopes_for_modules(services: &BTreeSet<ModuleId>, calendar_extra: &[&str]) -> Vec<String> {
+/// The extra scopes of `extra` that belong to module `m`.
+fn extra_for(m: ModuleId, extra: &[&'static str]) -> Vec<&'static str> {
+    let owned = match m {
+        ModuleId::GoogleCalendar => CALENDAR_EVENTS,
+        ModuleId::Gmail => GMAIL_MODIFY,
+        _ => return Vec::new(),
+    };
+    extra.iter().copied().filter(|s| *s == owned).collect()
+}
+
+/// The identity scopes plus the scopes of `services` only, and whatever of
+/// `extra` belongs to them, deduplicated in canonical table order.
+pub fn scopes_for_modules(services: &BTreeSet<ModuleId>, extra: &[&'static str]) -> Vec<String> {
     let mut out: Vec<String> = IDENTITY_SCOPES.iter().map(|s| s.to_string()).collect();
     for m in enabled_google_modules(services) {
+        let extra = extra_for(m, extra);
         for s in module_scopes(m) {
+            // Modify covers reading, so it is asked in place of read-only.
+            if *s == GMAIL_READONLY && extra.contains(&GMAIL_MODIFY) {
+                continue;
+            }
             if !out.iter().any(|o| o == s) {
                 out.push(s.to_string());
             }
         }
-        if m == ModuleId::GoogleCalendar {
-            for s in calendar_extra {
-                if !out.iter().any(|o| o == s) {
-                    out.push((*s).to_string());
-                }
+        for s in extra {
+            if !out.iter().any(|o| o == s) {
+                out.push(s.to_string());
             }
         }
     }
@@ -144,28 +160,25 @@ fn covers(granted: &str, wanted: &str) -> bool {
     granted == wanted
         || (wanted == CLASSROOM_COURSEWORK_ME_READONLY
             && granted == CLASSROOM_SUBMISSIONS_ME_READONLY)
+        || (wanted == GMAIL_READONLY && granted == GMAIL_MODIFY)
 }
 
 /// Assigned AND enabled Google modules whose scopes `granted` does not fully cover.
-/// `calendar_extra` lists additional scopes required on Calendar accounts.
+/// `extra` lists additional scopes required on Calendar and Gmail accounts.
 pub fn needs_reconnect_for(
     granted: &[String],
     assigned: &[ModuleId],
     enabled: &BTreeSet<ModuleId>,
-    calendar_extra: &[&str],
+    extra: &[&'static str],
 ) -> Vec<ModuleId> {
     enabled_google_modules(enabled)
         .into_iter()
         .filter(|m| assigned.contains(m))
         .filter(|m| {
-            let extra = if *m == ModuleId::GoogleCalendar {
-                calendar_extra
-            } else {
-                &[]
-            };
             module_scopes(*m)
                 .iter()
-                .chain(extra.iter())
+                .copied()
+                .chain(extra_for(*m, extra))
                 .any(|s| !granted.iter().any(|g| covers(g, s)))
         })
         .collect()
@@ -177,6 +190,22 @@ mod tests {
 
     fn set(ids: &[ModuleId]) -> BTreeSet<ModuleId> {
         ids.iter().copied().collect()
+    }
+
+    #[test]
+    fn gmail_modify_is_asked_in_place_of_read_only_and_covers_it() {
+        let chosen = set(&[ModuleId::Gmail]);
+        let asked = scopes_for_modules(&chosen, &[GMAIL_MODIFY, CALENDAR_EVENTS]);
+        assert_eq!(asked, vec!["openid", "email", GMAIL_MODIFY]);
+        let old = [GMAIL_READONLY.to_string()];
+        let new = [GMAIL_MODIFY.to_string()];
+        let assigned = [ModuleId::Gmail];
+        assert_eq!(
+            needs_reconnect_for(&old, &assigned, &chosen, &[GMAIL_MODIFY]),
+            vec![ModuleId::Gmail]
+        );
+        assert!(needs_reconnect_for(&new, &assigned, &chosen, &[GMAIL_MODIFY]).is_empty());
+        assert!(needs_reconnect_for(&new, &assigned, &chosen, &[]).is_empty());
     }
 
     #[test]

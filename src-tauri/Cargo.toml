@@ -53,6 +53,8 @@ candle-transformers = "0.11"
 rayon = "1"
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 dom_smoothie = "0.20.0"
+mail-builder = "2.1.0"
+lopdf = "0.48.0"
 
 # keyring backend is selected per-OS; the SecretStore code is identical across all three.
 [target.'cfg(target_os = "macos")'.dependencies]

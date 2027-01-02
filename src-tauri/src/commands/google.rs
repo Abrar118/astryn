@@ -170,17 +170,17 @@ pub struct GoogleStatus {
     pub accounts: Vec<GoogleAccountStatus>,
 }
 
-/// Extra OAuth scopes needed on Calendar accounts while the assistant is
-/// allowed to create calendar events.
+/// Extra OAuth scopes needed while the assistant is allowed to create calendar
+/// events or to change Gmail.
 pub async fn calendar_extra_scopes(pool: &SqlitePool) -> &'static [&'static str] {
-    const WRITE: &[&str] = &[scopes::CALENDAR_EVENTS];
-    if crate::assistant::engine::load_settings(pool)
+    let (calendar, gmail) = crate::assistant::engine::load_settings(pool)
         .await
-        .is_ok_and(|s| s.calendar_write)
-    {
-        WRITE
-    } else {
-        &[]
+        .map_or((false, false), |s| (s.calendar_write, s.gmail_write));
+    match (calendar, gmail) {
+        (true, true) => &[scopes::CALENDAR_EVENTS, scopes::GMAIL_MODIFY],
+        (true, false) => &[scopes::CALENDAR_EVENTS],
+        (false, true) => &[scopes::GMAIL_MODIFY],
+        (false, false) => &[],
     }
 }
 
@@ -188,7 +188,7 @@ pub fn build_account_status(
     has_token: bool,
     account: gdb::AccountRecord,
     enabled: &BTreeSet<ModuleId>,
-    calendar_extra: &[&str],
+    calendar_extra: &[&'static str],
 ) -> GoogleAccountStatus {
     let state = match (has_token, account.email.is_some()) {
         (false, _) => GoogleConnection::NotConfigured,
@@ -1290,6 +1290,7 @@ mod tests {
             &g.pool,
             &crate::assistant::engine::Settings {
                 calendar_write: true,
+                gmail_write: false,
                 ..crate::assistant::engine::Settings::default()
             },
         )

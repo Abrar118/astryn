@@ -11,7 +11,9 @@ use super::tools::{parse, R};
 use crate::commands::gmail::MailMessage;
 use crate::commands::{self, AppState};
 use crate::db::gmail as mdb;
-use crate::google::gmail::{AccountMail, MailThread};
+use crate::google::gmail::{self, AccountMail, MailThread};
+use crate::google::{gmail_attachments as attachments, gmail_send};
+use crate::modules::ModuleId;
 
 const MAX_THREADS: usize = 50;
 const MAX_MESSAGES: usize = 10;
@@ -91,6 +93,82 @@ struct ThreadArgs {
 
 pub(super) fn check_thread_args(args: Value) -> Result<(), String> {
     parse::<ThreadArgs>(args).map(|_| ())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachmentArgs {
+    account_id: String,
+    message_id: String,
+    number: usize,
+}
+
+pub(super) fn check_attachment_args(args: Value) -> Result<(), String> {
+    parse::<AttachmentArgs>(args).map(|_| ())
+}
+
+/// A GET on the Gmail API as one of the owner's Gmail accounts.
+async fn gmail_get(state: &AppState, account_id: &str, url: &str) -> Result<Value, String> {
+    let account = crate::db::google::load_account(&state.pool, account_id)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .filter(|a| a.services.contains(&ModuleId::Gmail))
+        .ok_or_else(|| "No Gmail account with that accountId.".to_string())?;
+    state
+        .google
+        .account(&account.id)
+        .get_json(url)
+        .await
+        .map_err(|e| crate::commands::google::map_google_err(e).to_string())
+}
+
+pub async fn list_mail_attachments(state: &AppState, args: Value) -> R {
+    let a = parse::<ThreadArgs>(args)?;
+    if !gmail::valid_id(&a.thread_id) {
+        return Err("Invalid threadId.".to_string());
+    }
+    let url = gmail_send::thread_url(&a.thread_id);
+    let thread = gmail_get(state, &a.account_id, &url).await?;
+    let files: Vec<_> = thread["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(attachments::of_message)
+        .take(MAX_THREADS)
+        .collect();
+    Ok(json!(files))
+}
+
+pub async fn read_mail_attachment(state: &AppState, args: Value) -> R {
+    let a = parse::<AttachmentArgs>(args)?;
+    if !gmail::valid_id(&a.message_id) {
+        return Err("Invalid messageId.".to_string());
+    }
+    let url = attachments::message_url(&a.message_id);
+    let message = gmail_get(state, &a.account_id, &url).await?;
+    let file = attachments::of_message(&message)
+        .into_iter()
+        .find(|f| f.number == a.number)
+        .ok_or_else(|| "No attachment with that number.".to_string())?;
+    file.readable()?;
+    let bytes = match (&file.attachment_id, file.inline_bytes()) {
+        (_, Some(bytes)) => bytes,
+        (Some(id), None) => {
+            let url = attachments::attachment_url(&a.message_id, id)
+                .ok_or_else(|| "That attachment couldn't be read.".to_string())?;
+            gmail_get(state, &a.account_id, &url).await?["data"]
+                .as_str()
+                .and_then(attachments::decode)
+                .ok_or_else(|| "That attachment couldn't be read.".to_string())?
+        }
+        (None, None) => return Err("That attachment couldn't be read.".to_string()),
+    };
+    let name = file.name.clone();
+    // Reading a PDF is CPU work.
+    let text = tauri::async_runtime::spawn_blocking(move || file.text(&bytes))
+        .await
+        .map_err(|_| "That attachment couldn't be read.".to_string())??;
+    Ok(json!({ "name": name, "text": text }))
 }
 
 pub async fn list_mail(app: &AppHandle) -> R {

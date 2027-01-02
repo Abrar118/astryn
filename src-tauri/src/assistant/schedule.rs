@@ -691,6 +691,7 @@ mod tests {
                 brief_times,
                 idle_minutes: 5,
                 calendar_write: false,
+                gmail_write: false,
                 check_minutes: 0,
             },
         )

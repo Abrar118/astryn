@@ -607,6 +607,24 @@ pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
                 tasks::text_preview(&req.body)
             ))
         }
+        "send_mail" | "reply_mail" => {
+            let mail = outgoing(args)?;
+            let mut out = format!(
+                "{} from {} to {}",
+                if kind == "send_mail" {
+                    "Send email"
+                } else {
+                    "Reply"
+                },
+                mail.from,
+                mail.to.join(", ")
+            );
+            if !mail.cc.is_empty() {
+                let _ = write!(&mut out, ", cc {}", mail.cc.join(", "));
+            }
+            let _ = write!(&mut out, ": {}", clean_text(&mail.subject));
+            Ok(out)
+        }
         "add_container_package" => Ok(format!(
             "Add the Python package {}=={} to the tools container",
             req_str(obj, "name")?,
@@ -878,6 +896,14 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
         tasks::validate_comment(args)?;
         return Ok(());
     }
+    if matches!(kind, "send_mail" | "reply_mail") {
+        let mail = outgoing(args)?;
+        mail.check()?;
+        if (kind == "reply_mail") != mail.thread_id.is_some() {
+            return Err("Invalid arguments.".to_string());
+        }
+        return Ok(());
+    }
     if kind == "add_container_package" {
         let package: crate::files::container::Package =
             serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())?;
@@ -1076,7 +1102,7 @@ pub async fn propose(
         let summary = tasks::build_reminder_summary("Complete", &rem);
         return store_pending(pool, kind, &payload, summary, now).await;
     }
-    if kind == "add_container_package" {
+    if matches!(kind, "add_container_package" | "send_mail" | "reply_mail") {
         let summary = summarize(kind, args)?;
         return store_pending(pool, kind, args, summary, now).await;
     }
@@ -1710,6 +1736,55 @@ where
     ))
 }
 
+fn outgoing(args: &Value) -> Result<crate::google::gmail_send::Outgoing, String> {
+    serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())
+}
+
+pub(crate) const MAY_HAVE_BEEN_SENT_MSG: &str = "May have been sent. Check Sent mail.";
+const RECONNECT_GMAIL_MSG: &str =
+    "Sign in to that Google account again in Settings to let Astryn send mail.";
+
+/// Sends the approved email once. An unclear failure is never tried again.
+pub(crate) async fn run_send_mail<F, Fut>(
+    pool: &SqlitePool,
+    args: &Value,
+    enabled: bool,
+    send: F,
+) -> Result<String, String>
+where
+    F: FnOnce(String, String, Value) -> Fut,
+    Fut: Future<Output = Result<Value, GoogleError>>,
+{
+    if !enabled {
+        return Err(MODULE_OFF_MSG.to_string());
+    }
+    let mail = outgoing(args)?;
+    let body = mail.send_body()?;
+    let account = crate::db::google::load_account(pool, &mail.account_id)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .filter(|a| a.services.contains(&ModuleId::Gmail))
+        .ok_or_else(|| "That Gmail account isn't connected any more.".to_string())?;
+    if !account.scopes.iter().any(|s| s == scopes::GMAIL_MODIFY) {
+        return Err(RECONNECT_GMAIL_MSG.to_string());
+    }
+    if !account
+        .email
+        .is_some_and(|e| e.eq_ignore_ascii_case(&mail.from))
+    {
+        return Err("The sending account changed. Ask again.".to_string());
+    }
+    let url = crate::google::gmail_send::send_url();
+    match send(mail.account_id.clone(), url, body).await {
+        Ok(_) => Ok(format!("Sent to {}.", mail.to.join(", "))),
+        Err(GoogleError::Forbidden) => Err(RECONNECT_GMAIL_MSG.to_string()),
+        Err(GoogleError::Network | GoogleError::Server | GoogleError::Malformed) => {
+            Err(MAY_HAVE_BEEN_SENT_MSG.to_string())
+        }
+        Err(e) => Err(crate::commands::google::map_google_err(e).to_string()),
+    }
+}
+
 /// Adds an approved reminder. One whose time passed while it waited alerts at
 /// once: the owner approved that text and time.
 pub(crate) async fn run_set_reminder(
@@ -1806,6 +1881,7 @@ pub async fn approve(
     let google_tasks_on = state.module_active(ModuleId::GoogleTasks);
     let llm_on = state.module_active(ModuleId::Llm);
     let files_on = state.module_active(ModuleId::Files);
+    let gmail_on = tools::gmail_write_active(&state).await;
     let peeked_task_module = store::get_approval(&state.pool, id)
         .await
         .ok()
@@ -1840,6 +1916,7 @@ pub async fn approve(
             "comment_on_linear_issue" => linear_on,
             "set_reminder" | "complete_reminder" | "reopen_reminder" | "delete_reminder" => llm_on,
             "add_container_package" => files_on,
+            "send_mail" | "reply_mail" => gmail_on,
             _ => agent_tools::tools::find(&state, kind).is_some(),
         },
         |kind, value| async move {
@@ -2203,6 +2280,22 @@ pub async fn approve(
                 .await?;
                 let _ = app_for_emit.emit("agent-data-changed", ());
                 Ok(msg)
+            } else if kind == "send_mail" || kind == "reply_mail" {
+                let app_call = app_for_run.clone();
+                run_send_mail(
+                    &pool_for_mem,
+                    &value,
+                    gmail_on,
+                    |account_id, url, body| async move {
+                        app_call
+                            .state::<AppState>()
+                            .google
+                            .account(&account_id)
+                            .send_json(reqwest::Method::POST, &url, Some(&body))
+                            .await
+                    },
+                )
+                .await
             } else if kind == "add_container_package" {
                 let package: crate::files::container::Package =
                     serde_json::from_value(value).map_err(|_| "Invalid arguments.".to_string())?;
@@ -2298,6 +2391,87 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+
+    async fn gmail_account(pool: &SqlitePool, scope: &str) {
+        crate::db::google::upsert_account(
+            pool,
+            "a1",
+            Some("me@x.example"),
+            &[scope.to_string()],
+            "2027-01-02T10:00:00Z",
+        )
+        .await
+        .unwrap();
+        crate::db::google::assign_service(pool, "a1", ModuleId::Gmail)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_email_is_sent_only_on_approval_and_once() {
+        let (_dir, pool) = temp_pool().await;
+        gmail_account(&pool, scopes::GMAIL_MODIFY).await;
+        let now = "2027-01-02T10:00:00Z";
+        let args = json!({
+            "accountId": "a1", "from": "me@x.example", "to": ["ann@y.example"],
+            "cc": ["bo@y.example"], "subject": "সভা", "body": "hi"
+        });
+        let (id, summary) = propose(&pool, "send_mail", &args, now).await.unwrap();
+        assert_eq!(
+            summary,
+            "Send email from me@x.example to ann@y.example, cc bo@y.example: সভা"
+        );
+        let row = store::get_approval(&pool, id).await.unwrap().unwrap();
+        let sent = std::sync::Arc::new(AtomicU64::new(0));
+        for attempt in 0..2 {
+            let (pool_run, sent) = (pool.clone(), sent.clone());
+            let done = approve_inner(
+                &pool,
+                id,
+                &digest(&row.kind, &row.payload),
+                OffsetDateTime::now_utc(),
+                |_| true,
+                |_, value| async move {
+                    run_send_mail(&pool_run, &value, true, |_, url, body| async move {
+                        assert!(url.ends_with("/messages/send"));
+                        assert!(body["raw"].is_string());
+                        sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        Err(GoogleError::Network)
+                    })
+                    .await
+                },
+            )
+            .await;
+            if attempt == 0 {
+                let row = done.unwrap();
+                assert_eq!(row.result.as_deref(), Some(MAY_HAVE_BEEN_SENT_MSG));
+            } else {
+                assert!(done.is_err());
+            }
+        }
+        assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_email_is_refused_without_the_setting_or_the_permission() {
+        let (_dir, pool) = temp_pool().await;
+        gmail_account(&pool, scopes::GMAIL_READONLY).await;
+        let args = json!({
+            "accountId": "a1", "from": "me@x.example", "to": ["ann@y.example"],
+            "subject": "s", "body": "hi"
+        });
+        let never = |_, _, _| async { panic!("nothing may be sent") };
+        let off = run_send_mail(&pool, &args, false, never).await;
+        assert_eq!(off.unwrap_err(), MODULE_OFF_MSG);
+        let old = run_send_mail(&pool, &args, true, never).await;
+        assert_eq!(old.unwrap_err(), RECONNECT_GMAIL_MSG);
+
+        let now = "2027-01-02T10:00:00Z";
+        let mut extra = args.clone();
+        extra["bcc"] = json!(["evil@z.example"]);
+        assert!(propose(&pool, "send_mail", &extra, now).await.is_err());
+        assert!(propose(&pool, "reply_mail", &args, now).await.is_err());
+    }
 
     async fn temp_pool() -> (tempfile::TempDir, SqlitePool) {
         let dir = tempfile::tempdir().unwrap();

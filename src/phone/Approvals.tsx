@@ -8,7 +8,7 @@ import {
 } from "./api";
 import { formatDhakaDateTime } from "./events";
 import { Icon, Segmented, Sheet, StatusMark, type StatusKind } from "./ui";
-import { approvalKindLabel } from "../lib/approvalLabels";
+import { approvalKindLabel, sendsSomething, shownOnCard } from "../lib/approvalLabels";
 import { pageChange } from "../lib/lineDiff";
 
 const LONG_TEXT_CHARS = 240;
@@ -200,7 +200,7 @@ function PayloadDetails({ kind, raw }: { kind: string; raw: string }) {
   }
 
   if (isPlainObject(parsed)) {
-    const entries = Object.entries(parsed);
+    const entries = Object.entries(parsed).filter(([field]) => shownOnCard(kind, field));
     if (entries.length === 0) {
       return <p className="form-help">No fields</p>;
     }
@@ -427,7 +427,9 @@ export function Approvals({
                   </div>
                   <h3>{approval.summary}</h3>
 
-                  <PayloadDetails kind={approval.kind} raw={approval.payload} />
+                  <div className={sendsSomething(approval.kind) ? "payload-all" : undefined}>
+                    <PayloadDetails kind={approval.kind} raw={approval.payload} />
+                  </div>
 
                   {error ? (
                     <p className="err decision-err" role="alert">
@@ -549,7 +551,9 @@ export function Approvals({
       {confirming ? (
         <div className="solid">
           <p className="confirm-title">{confirming.summary}</p>
-          <PayloadDetails kind={confirming.kind} raw={confirming.payload} />
+          <div className={sendsSomething(confirming.kind) ? "payload-all" : undefined}>
+            <PayloadDetails kind={confirming.kind} raw={confirming.payload} />
+          </div>
         </div>
       ) : null}
     </Sheet>

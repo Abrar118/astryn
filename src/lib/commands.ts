@@ -1665,6 +1665,8 @@ export type AssistantSettings = {
   briefTimes: string[];
   idleMinutes: number;
   calendarWrite: boolean;
+  /** Lets the assistant send, label and archive mail; asks Google for that. */
+  gmailWrite: boolean;
   checkMinutes: number;
 };
 

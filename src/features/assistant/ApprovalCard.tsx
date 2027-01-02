@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { createContext, useContext, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import {
   rejectAssistantAction,
   type AssistantApproval,
 } from "@/lib/commands";
-import { approvalKindLabel } from "@/lib/approvalLabels";
+import { approvalKindLabel, sendsSomething, shownOnCard } from "@/lib/approvalLabels";
 import { pageChange } from "@/lib/lineDiff";
 
 const LONG_TEXT_CHARS = 240;
@@ -44,8 +44,11 @@ function isLongString(value: string): boolean {
   return value.length > LONG_TEXT_CHARS || value.split("\n").length > LONG_TEXT_LINES;
 }
 
+/** True on a card that sends something, where long text starts open. */
+const ShowAll = createContext(false);
+
 function LongTextValue({ text }: { text: string }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(useContext(ShowAll));
   return (
     <div className="flex flex-col gap-1">
       <div
@@ -218,7 +221,7 @@ function PayloadDetails({ kind, raw }: { kind: string; raw: string }) {
   }
 
   if (isPlainObject(parsed)) {
-    const entries = Object.entries(parsed);
+    const entries = Object.entries(parsed).filter(([field]) => shownOnCard(kind, field));
     if (entries.length === 0) {
       return <p className="text-[12px] text-muted-foreground">No fields</p>;
     }
@@ -282,7 +285,9 @@ export function ApprovalCard({
         </h3>
       </div>
 
-      <PayloadDetails kind={approval.kind} raw={approval.payload} />
+      <ShowAll.Provider value={sendsSomething(approval.kind)}>
+        <PayloadDetails kind={approval.kind} raw={approval.payload} />
+      </ShowAll.Provider>
 
       {result && (
         <p

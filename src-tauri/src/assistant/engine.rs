@@ -18,6 +18,7 @@ const ENABLED_KEY: &str = "assistant_enabled";
 const BRIEF_TIMES_KEY: &str = "assistant_brief_times";
 const IDLE_MINUTES_KEY: &str = "assistant_idle_minutes";
 const CALENDAR_WRITE_KEY: &str = "assistant_calendar_write";
+const GMAIL_WRITE_KEY: &str = "assistant_gmail_write";
 const CHECK_MINUTES_KEY: &str = "assistant_check_minutes";
 const MAX_BRIEF_TIMES: usize = 4;
 const MIN_IDLE_MINUTES: u32 = 1;
@@ -57,6 +58,8 @@ pub struct Settings {
     pub idle_minutes: u32,
     #[serde(default)]
     pub calendar_write: bool,
+    #[serde(default)]
+    pub gmail_write: bool,
     /// Interval in minutes for checking new mail/chat with the model (0, 15, 30, or 60).
     #[serde(default)]
     pub check_minutes: u32,
@@ -69,6 +72,7 @@ impl Default for Settings {
             brief_times: Vec::new(),
             idle_minutes: 5,
             calendar_write: false,
+            gmail_write: false,
             check_minutes: 0,
         }
     }
@@ -144,6 +148,11 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<Settings, String> {
         .map_err(|_| "Internal error.".to_string())?
         .is_some_and(|v| matches!(v.trim(), "true" | "1"));
 
+    let gmail_write = db::load_setting(pool, GMAIL_WRITE_KEY)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .is_some_and(|v| matches!(v.trim(), "true" | "1"));
+
     let check_minutes = db::load_setting(pool, CHECK_MINUTES_KEY)
         .await
         .map_err(|_| "Internal error.".to_string())?
@@ -156,6 +165,7 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<Settings, String> {
         brief_times,
         idle_minutes,
         calendar_write,
+        gmail_write,
         check_minutes,
     })
 }
@@ -184,6 +194,14 @@ pub async fn save_settings(pool: &SqlitePool, settings: &Settings) -> Result<(),
         (BRIEF_TIMES_KEY, brief_json.as_str()),
         (IDLE_MINUTES_KEY, idle.as_str()),
         (CALENDAR_WRITE_KEY, calendar_write),
+        (
+            GMAIL_WRITE_KEY,
+            if settings.gmail_write {
+                "true"
+            } else {
+                "false"
+            },
+        ),
         (CHECK_MINUTES_KEY, check_minutes.as_str()),
     ] {
         db::save_setting(pool, key, value)
@@ -676,6 +694,7 @@ mod tests {
             ],
             idle_minutes: 15,
             calendar_write: true,
+            gmail_write: false,
             check_minutes: 30,
         };
         save_settings(&state.pool, &saved).await.unwrap();
@@ -690,6 +709,7 @@ mod tests {
                 ],
                 idle_minutes: 15,
                 calendar_write: true,
+                gmail_write: false,
                 check_minutes: 30,
             }
         );
@@ -731,6 +751,7 @@ mod tests {
                     brief_times: Vec::new(),
                     idle_minutes: idle,
                     calendar_write: false,
+                    gmail_write: false,
                     check_minutes: 0,
                 },
             )
@@ -748,6 +769,7 @@ mod tests {
                     brief_times: vec![bad.to_string()],
                     idle_minutes: 5,
                     calendar_write: false,
+                    gmail_write: false,
                     check_minutes: 0,
                 },
             )
@@ -769,6 +791,7 @@ mod tests {
                 ],
                 idle_minutes: 5,
                 calendar_write: false,
+                gmail_write: false,
                 check_minutes: 0,
             },
         )
@@ -783,6 +806,7 @@ mod tests {
                     brief_times: vec!["09:00".to_string()],
                     idle_minutes: bad_idle,
                     calendar_write: false,
+                    gmail_write: false,
                     check_minutes: 0,
                 },
             )

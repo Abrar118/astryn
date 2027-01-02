@@ -3142,3 +3142,8 @@ input.field.code[aria-invalid="true"] {
     padding-right: 24px;
   }
 }
+
+/* A card that sends something shows all of it. */
+.payload-all .payload-scroll {
+  max-height: none;
+}
