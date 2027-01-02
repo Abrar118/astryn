@@ -86,6 +86,22 @@ Reach your local assistant's brief, chat, approvals, and reminders, plus a read-
 3. Installing is optional: in Safari on a Mac choose **File → Add to Dock**; in Chrome or Chromium click **Install Astryn** in the address bar.
 4. At widths of 900px and wider, Astryn switches to a three-column layout (channels, conversation, approvals and Today); below 1180px the right column toggles from the **Today** button in the header.
 
+### Using the desktop's model from a Mac or Linux PC
+
+A Mac or Linux PC can run the full Astryn app and have its chat answered by the
+model on your desktop. The desktop only runs the model: every tool, file and
+account stays on the computer you are using.
+
+1. On the desktop, set up **Phone and other computers** as above.
+2. On the other computer, install or build Astryn (`npm run fetch-model`, then
+   `npm run tauri build`).
+3. There, open **Settings → Assistant**, choose **Another computer**, enter the
+   desktop's Tailscale name and the 8-digit pairing code from the desktop.
+
+The chat shows **Desktop offline**, **Desktop busy** or **Pair again** when the
+desktop can't answer. The brief, mail checks and news summaries stay on the
+desktop.
+
 ### Local tasks
 
 - **A tracker that doesn't need Linear** — tasks live in SQLite as the source of truth, and can run alongside Linear or on their own.

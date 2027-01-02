@@ -47,6 +47,7 @@ import {
   type LiveActivity,
 } from "@/lib/chatActivity";
 import { formatDhakaTime } from "@/features/dashboard/assistantItems";
+import { desktopReadout, desktopUnreachable } from "@/lib/desktopModel";
 import { ChannelBar } from "./ChannelBar";
 import { ChatApprovals } from "./ChatApprovals";
 
@@ -518,6 +519,21 @@ export function ChatTab({
       </div>
 
       <div className="flex shrink-0 flex-col gap-2 px-3 pt-1 pb-2.5">
+        {desktopUnreachable(status) && status && !error && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-card px-3 py-2 text-[12px] text-foreground dark:bg-muted">
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
+            <span className="min-w-0 flex-1">
+              {desktopReadout(status).text}
+              {desktopReadout(status).detail ? `. ${desktopReadout(status).detail}.` : ""}
+            </span>
+            {status.router === "pairAgain" && (
+              <Button type="button" variant="outline" size="xs" onClick={handleOpenServerSettings}>
+                Open settings
+              </Button>
+            )}
+          </div>
+        )}
+
         {status?.router === "down" && !error && !otherModel && (
           <div className="flex flex-wrap items-center gap-2 rounded-xl bg-card px-3 py-2 text-[12px] text-foreground dark:bg-muted">
             <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />

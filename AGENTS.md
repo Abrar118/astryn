@@ -153,6 +153,12 @@ must remain stable belong in `public/`; reuse `public/icons/` and the existing
   sharing memory, approvals, and tools; phone `/api/chat` defaults to channel 1
   and emits `channelId` on chat SSE events.
 
+- A paired computer can use the desktop's model through `GET /api/model` and
+  `POST /api/model/chat` (`assistant/remote_model.rs` holds both ends). They only
+  run the model and never a tool. The chat route alone takes 2 MB; every other
+  route keeps 64 KB. Closing the connection or removing the pairing stops the
+  model.
+
 ## Sessions and Pull Requests
 
 - Both `start_coding_session` (`assistant/sessions.rs`) and `open_pull_request`

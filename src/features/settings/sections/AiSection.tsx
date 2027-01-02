@@ -19,12 +19,14 @@ import { LangfusePanel } from "./LangfusePanel";
 import { ModelServerPanel } from "./ModelServerPanel";
 import { PhonePanel } from "./PhonePanel";
 import { ProjectsPanel } from "./ProjectsPanel";
+import { RemoteModelPanel, useRemoteModel } from "./RemoteModelPanel";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:8080";
 const DEFAULT_MODEL = "qwen4-35b-a3b";
 
 export function AiSection() {
   const qc = useQueryClient();
+  const remote = Boolean(useRemoteModel().data?.on);
   // Local llama.cpp model connection (used by both the assistant and report write-ups).
   // The optional key is paste-once like other secrets — cleared from state immediately
   // and never echoed back.
@@ -214,16 +216,21 @@ export function AiSection() {
     <>
       <SectionHeader
         title="Assistant"
-        description="Your assistant runs on this computer with llama.cpp. It also writes up your reports."
+        description={
+          remote
+            ? "Your assistant uses the model on your desktop. Its tools run on this computer."
+            : "Your assistant runs on this computer with llama.cpp. It also writes up your reports."
+        }
       />
       {/* As many columns as fit; each panel stays whole. */}
       <div className="columns-[420px] gap-5 [&>*]:mb-5 [&>*]:break-inside-avoid">
-        <ModelServerPanel />
+        <RemoteModelPanel />
+        {!remote && <ModelServerPanel />}
         <AssistantPanel />
         <PhonePanel />
         <ProjectsPanel />
         <LangfusePanel />
-        {connectionPanel}
+        {!remote && connectionPanel}
       </div>
     </>
   );

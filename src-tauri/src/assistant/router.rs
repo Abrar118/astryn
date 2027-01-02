@@ -44,6 +44,18 @@ pub enum RouterError {
     NotLocal,
     #[error("The model server sent an unexpected answer.")]
     Bad,
+    #[error("The desktop is offline.")]
+    DesktopOffline,
+    #[error("The desktop is busy.")]
+    DesktopBusy,
+    #[error("Pair with the desktop again.")]
+    PairAgain,
+    #[error("The assistant is off on the desktop.")]
+    DesktopOff,
+    #[error("The desktop couldn't answer.")]
+    DesktopFailed,
+    #[error("This chat is too long to send to the desktop.")]
+    TooLarge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

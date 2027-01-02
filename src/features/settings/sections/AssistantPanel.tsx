@@ -24,6 +24,7 @@ import {
   startModelServer,
   type AssistantStatus,
 } from "@/lib/commands";
+import { desktopReadout } from "@/lib/desktopModel";
 import { useModules } from "@/lib/modules";
 import { ConnectionReadout, SettingsPanel, SettingsZone, Switch } from "../SettingsPanel";
 
@@ -37,6 +38,7 @@ function assistantReadout(
   status: AssistantStatus,
   serverSetUp: boolean,
 ): { lamp: Lamp; text: string; detail?: string } {
+  if (status.remote) return desktopReadout(status);
   if (!status.configured) {
     return {
       lamp: "off",

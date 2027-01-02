@@ -421,6 +421,11 @@ mod tests {
         }
     }
 
+    use crate::assistant::remote_model::{
+        ModelLine, ModelRequest, ModelView, RemoteModel, WireCall,
+    };
+    use crate::assistant::router::RouterError;
+
     struct TestBackend {
         state: Arc<AppState>,
         data_dir: std::path::PathBuf,
@@ -603,7 +608,54 @@ mod tests {
             self.state.require(ModuleId::News)?;
             Ok(())
         }
+
+        fn model_view(&self) -> BoxFuture<'static, ModelView> {
+            Box::pin(async {
+                ModelView {
+                    model: Some("qwen".to_string()),
+                    loaded: true,
+                    context: Some(32_000),
+                    busy: false,
+                    on: true,
+                }
+            })
+        }
+
+        /// A message of "wait" runs until the other computer goes away.
+        fn model_chat(
+            &self,
+            request: ModelRequest,
+            keep_going: Arc<dyn Fn() -> bool + Send + Sync>,
+            lines: tokio::sync::mpsc::UnboundedSender<ModelLine>,
+        ) -> BoxFuture<'static, ()> {
+            Box::pin(async move {
+                let _ = lines.send(ModelLine::Text {
+                    delta: "Hel".to_string(),
+                });
+                if request.messages[0]["content"] == "wait" {
+                    while keep_going() {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    MODEL_STOPPED.fetch_add(1, Ordering::SeqCst);
+                    return;
+                }
+                let _ = lines.send(ModelLine::Text {
+                    delta: "lo".to_string(),
+                });
+                let _ = lines.send(ModelLine::Done {
+                    text: "Hello".to_string(),
+                    tool_calls: vec![WireCall {
+                        id: "c1".to_string(),
+                        name: "read_file".to_string(),
+                        arguments: "{\"path\":\"a.md\"}".to_string(),
+                    }],
+                    used: Some(12),
+                });
+            })
+        }
     }
+
+    static MODEL_STOPPED: AtomicUsize = AtomicUsize::new(0);
 
     struct RawResp {
         status: u16,
@@ -1462,5 +1514,120 @@ mod tests {
         );
 
         state.phone.stop().await;
+    }
+
+    fn model_request(content: String) -> ModelRequest {
+        ModelRequest {
+            messages: vec![serde_json::json!({ "role": "user", "content": content })],
+            tools: Vec::new(),
+            require_tool: false,
+        }
+    }
+
+    fn test_base(addr: SocketAddr) -> reqwest::Url {
+        reqwest::Url::parse(&format!("http://{addr}/")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn another_computer_pairs_and_streams_the_model_with_tool_calls_whole() {
+        let (_d, state, addr, _) = spawn_test_server().await;
+
+        let code = state.phone.pairing.start(Instant::now()).unwrap();
+        let wrong = if code == "00000000" {
+            "11111111"
+        } else {
+            "00000000"
+        };
+        assert_eq!(
+            RemoteModel::pair_for_test(test_base(addr), HOST, wrong).await,
+            Err("Wrong or expired code.".to_string())
+        );
+        let token = RemoteModel::pair_for_test(test_base(addr), HOST, &code)
+            .await
+            .unwrap();
+
+        let model = RemoteModel::at(test_base(addr), HOST, token);
+        assert_eq!(model.info().await.unwrap().context, Some(32_000));
+
+        let mut words = String::new();
+        let reply = model
+            .complete(
+                // Over the 64 KB every other route allows.
+                &model_request("x".repeat(100_000)),
+                Duration::from_secs(10),
+                &|| true,
+                &mut |event| {
+                    if let ChatEvent::Text { delta } = event {
+                        words.push_str(&delta);
+                    }
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(words, "Hello");
+        assert_eq!(reply.used, Some(12));
+        assert_eq!(reply.tool_calls.len(), 1);
+        assert_eq!(reply.tool_calls[0].name, "read_file");
+        assert_eq!(reply.tool_calls[0].arguments, "{\"path\":\"a.md\"}");
+    }
+
+    #[tokio::test]
+    async fn the_model_routes_need_a_session_and_cap_the_body_at_2_mb() {
+        let (_d, state, addr, _) = spawn_test_server().await;
+        let stranger = RemoteModel::at(test_base(addr), HOST, "not-a-session".to_string());
+        assert_eq!(stranger.info().await, Err(RouterError::PairAgain));
+
+        let token = "session-token";
+        create_session(&state.pool, token, OffsetDateTime::now_utc()).await;
+        let cookie = format!("__Host-astryn={token}");
+        let origin = format!("https://{HOST}");
+        let headers = [
+            ("Host", HOST),
+            ("Origin", origin.as_str()),
+            ("Content-Type", "application/json"),
+            ("Cookie", cookie.as_str()),
+        ];
+        let body = serde_json::to_vec(&model_request("x".repeat(2 * 1024 * 1024))).unwrap();
+        let r = send_raw(addr, "POST", "/api/model/chat", &headers, &body).await;
+        assert_eq!(r.status, 413);
+
+        let r = send_raw(
+            addr,
+            "POST",
+            "/api/model/chat",
+            &headers,
+            br#"{"messages":[]}"#,
+        )
+        .await;
+        assert_eq!(r.status, 400);
+    }
+
+    #[tokio::test]
+    async fn the_model_stops_when_the_other_computer_goes_away() {
+        let (_d, state, addr, _) = spawn_test_server().await;
+        let token = "session-token";
+        create_session(&state.pool, token, OffsetDateTime::now_utc()).await;
+        let model = RemoteModel::at(test_base(addr), HOST, token.to_string());
+        let before = MODEL_STOPPED.load(Ordering::SeqCst);
+
+        let stopped = std::sync::atomic::AtomicBool::new(false);
+        let got = model
+            .complete(
+                &model_request("wait".to_string()),
+                Duration::from_secs(10),
+                &|| !stopped.load(Ordering::SeqCst),
+                &mut |_| stopped.store(true, Ordering::SeqCst),
+            )
+            .await;
+        assert_eq!(got, Err(RouterError::Canceled));
+
+        // Noticed at the latest with the next blank line.
+        for _ in 0..600 {
+            if MODEL_STOPPED.load(Ordering::SeqCst) > before {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the model kept running");
     }
 }

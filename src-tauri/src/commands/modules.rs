@@ -201,10 +201,20 @@ pub async fn remove_module_data_logic(
                 .map_err(db_err)?;
             crate::assistant::store::wipe(pool).await.map_err(db_err)?;
             crate::phone::store::wipe(pool).await.map_err(db_err)?;
+            sqlx::query("DELETE FROM settings WHERE key IN (?1, ?2)")
+                .bind("assistant_model_place")
+                .bind("assistant_remote_host")
+                .execute(pool)
+                .await
+                .map_err(db_err)?;
             keychain(&store, |s| {
-                [LLM_API_KEY_ACCOUNT, crate::phone::push::KEY_ACCOUNT]
-                    .iter()
-                    .try_for_each(|a| s.delete(a))?;
+                [
+                    LLM_API_KEY_ACCOUNT,
+                    crate::phone::push::KEY_ACCOUNT,
+                    crate::assistant::remote_model::SESSION_ACCOUNT,
+                ]
+                .iter()
+                .try_for_each(|a| s.delete(a))?;
                 crate::assistant::trace::delete_keys(s)
             })
             .await?;

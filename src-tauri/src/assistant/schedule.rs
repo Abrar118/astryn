@@ -408,9 +408,14 @@ pub(crate) async fn tick_with(
         return;
     };
 
+    // A computer using the desktop's model leaves the brief to the desktop.
+    let remote = super::remote_model::is_on(&state.pool)
+        .await
+        .unwrap_or(false);
     let times: Vec<Time> = settings
         .brief_times
         .iter()
+        .filter(|_| !remote)
         .filter_map(|s| parse_hhmm(s))
         .collect();
     if !times.is_empty() {

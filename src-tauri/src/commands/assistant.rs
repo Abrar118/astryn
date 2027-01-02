@@ -15,8 +15,8 @@ use super::{AppState, CmdError};
 use crate::assistant::router::{ChatEvent, ModelState, RouterError};
 use crate::assistant::triage::RankedItem;
 use crate::assistant::{
-    approvals, channels, chat, engine, items, knowledge, projects, schedule, server, sessions,
-    store, tools, trace, triage,
+    approvals, channels, chat, engine, items, knowledge, projects, remote_model, schedule, server,
+    sessions, store, tools, trace, triage,
 };
 use crate::db;
 use crate::doc_search::engine::Engine;
@@ -35,6 +35,8 @@ pub struct AssistantStatus {
     pub our_model: Option<String>,
     pub our_model_loaded: bool,
     pub other_model: Option<String>,
+    /// True when the desktop's model answers for this computer.
+    pub remote: bool,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -88,10 +90,132 @@ pub(crate) async fn label_attention_logic(
         .map_err(|_| CmdError::Internal)
 }
 
+/// The status when the desktop's model answers for this computer.
+async fn desktop_status(state: &AppState, enabled: bool) -> Result<AssistantStatus, CmdError> {
+    let mut status = AssistantStatus {
+        enabled,
+        configured: true,
+        router: "off",
+        our_model: None,
+        our_model_loaded: false,
+        other_model: None,
+        remote: true,
+    };
+    let desktop = match remote_model::chosen(state).await {
+        Ok(Some(desktop)) => desktop,
+        _ => {
+            status.router = "pairAgain";
+            return Ok(status);
+        }
+    };
+    if !enabled {
+        return Ok(status);
+    }
+    match desktop.info().await {
+        Ok(view) => {
+            status.router = if !view.on {
+                "desktopOff"
+            } else if view.busy {
+                "desktopBusy"
+            } else {
+                "ready"
+            };
+            status.our_model = view.model;
+            status.our_model_loaded = view.loaded;
+        }
+        Err(RouterError::PairAgain) => status.router = "pairAgain",
+        Err(_) => status.router = "desktopOffline",
+    }
+    Ok(status)
+}
+
+/// Which computer runs the model, for Settings.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteModelSettings {
+    pub on: bool,
+    pub host: Option<String>,
+    pub paired: bool,
+}
+
+async fn remote_model_settings(state: &AppState) -> Result<RemoteModelSettings, CmdError> {
+    let on = remote_model::is_on(&state.pool)
+        .await
+        .map_err(CmdError::Assistant)?;
+    let host = remote_model::load_host(&state.pool)
+        .await
+        .map_err(CmdError::Assistant)?;
+    let paired = host.is_some()
+        && remote_model::load_token(state)
+            .await
+            .map_err(CmdError::Assistant)?
+            .is_some();
+    Ok(RemoteModelSettings { on, host, paired })
+}
+
+#[tauri::command]
+pub async fn get_remote_model(state: State<'_, AppState>) -> Result<RemoteModelSettings, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    remote_model_settings(&state).await
+}
+
+#[tauri::command]
+pub async fn set_remote_model_on(
+    state: State<'_, AppState>,
+    on: bool,
+) -> Result<RemoteModelSettings, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    remote_model::set_on(&state.pool, on)
+        .await
+        .map_err(CmdError::Assistant)?;
+    remote_model_settings(&state).await
+}
+
+#[tauri::command]
+pub async fn pair_remote_model(
+    state: State<'_, AppState>,
+    host: String,
+    code: String,
+) -> Result<RemoteModelSettings, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    let host = remote_model::clean_host(&host);
+    let name = if cfg!(target_os = "macos") {
+        "Astryn on a Mac"
+    } else if cfg!(target_os = "linux") {
+        "Astryn on Linux"
+    } else {
+        "Astryn on Windows"
+    };
+    let token = remote_model::pair(&host, &code, name)
+        .await
+        .map_err(CmdError::Assistant)?;
+    remote_model::save_pairing(&state, &host, token)
+        .await
+        .map_err(CmdError::Assistant)?;
+    remote_model_settings(&state).await
+}
+
+#[tauri::command]
+pub async fn forget_remote_model(
+    state: State<'_, AppState>,
+) -> Result<RemoteModelSettings, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    remote_model::forget(&state)
+        .await
+        .map_err(CmdError::Assistant)?;
+    remote_model_settings(&state).await
+}
+
 pub(crate) async fn assistant_status_logic(state: &AppState) -> Result<AssistantStatus, CmdError> {
     let settings = engine::load_settings(&state.pool)
         .await
         .map_err(CmdError::Assistant)?;
+    if remote_model::is_on(&state.pool)
+        .await
+        .map_err(CmdError::Assistant)?
+    {
+        return desktop_status(state, settings.enabled).await;
+    }
     let cfg = get_llm_config_logic(state.secret_store.clone(), &state.pool).await?;
     let is_llamacpp = cfg.as_ref().is_some_and(|c| !c.model.trim().is_empty());
     let our_model = if is_llamacpp {
@@ -107,6 +231,7 @@ pub(crate) async fn assistant_status_logic(state: &AppState) -> Result<Assistant
             our_model,
             our_model_loaded: false,
             other_model: None,
+            remote: false,
         });
     }
     let Ok((router, model)) = engine::connect(state).await else {
@@ -117,6 +242,7 @@ pub(crate) async fn assistant_status_logic(state: &AppState) -> Result<Assistant
             our_model,
             our_model_loaded: false,
             other_model: None,
+            remote: false,
         });
     };
     match router.models().await {
@@ -141,6 +267,7 @@ pub(crate) async fn assistant_status_logic(state: &AppState) -> Result<Assistant
                 our_model: Some(model),
                 our_model_loaded,
                 other_model,
+                remote: false,
             })
         }
         Err(RouterError::Down) => Ok(AssistantStatus {
@@ -150,6 +277,7 @@ pub(crate) async fn assistant_status_logic(state: &AppState) -> Result<Assistant
             our_model: Some(model),
             our_model_loaded: false,
             other_model: None,
+            remote: false,
         }),
         Err(RouterError::Unauthorized) => Ok(AssistantStatus {
             enabled: true,
@@ -158,6 +286,7 @@ pub(crate) async fn assistant_status_logic(state: &AppState) -> Result<Assistant
             our_model: Some(model),
             our_model_loaded: false,
             other_model: None,
+            remote: false,
         }),
         Err(_) => Ok(AssistantStatus {
             enabled: true,
@@ -166,6 +295,7 @@ pub(crate) async fn assistant_status_logic(state: &AppState) -> Result<Assistant
             our_model: Some(model),
             our_model_loaded: false,
             other_model: None,
+            remote: false,
         }),
     }
 }

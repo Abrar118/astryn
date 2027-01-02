@@ -184,6 +184,11 @@ impl Events {
         let _ = self.tx.send(event);
     }
 
+    /// For a stream that has to end when its pairing is removed.
+    pub fn watch_gone(&self) -> broadcast::Receiver<SessionGone> {
+        self.gone.subscribe()
+    }
+
     pub fn end_session(&self, session_id: i64) {
         let _ = self.gone.send(SessionGone::One(session_id));
     }

@@ -10,6 +10,7 @@ pub mod knowledge;
 pub mod notices;
 pub mod projects;
 pub mod pull_request;
+pub mod remote_model;
 pub mod router;
 pub mod schedule;
 pub mod server;

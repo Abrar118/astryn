@@ -13,6 +13,7 @@ use time::{OffsetDateTime, UtcOffset};
 
 use super::channels::{self, ChannelRow};
 use super::engine;
+use super::remote_model::{self, RemoteClient};
 use super::router::{ChatEvent, Reply, Router, RouterError};
 use super::skills::{self, SkillInfo};
 use super::store::{self, MemoryRow, MessageRow};
@@ -32,7 +33,7 @@ const MAX_STEP_THINKING_CHARS: usize = 20_000;
 const MAX_STEP_ARGS_CHARS: usize = 2_000;
 const MAX_STEP_RESULT_CHARS: usize = 4_000;
 const MAX_STEPS_CHARS: usize = 64_000;
-const CALL_LIMIT: Duration = Duration::from_secs(5 * 60);
+pub(crate) const CALL_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 pub trait ChatClient {
     fn chat(
@@ -107,7 +108,7 @@ fn needs_lookup(text: &str) -> bool {
 
 /// `require` asks for a tool call before the first words of the answer; once a
 /// result is the latest message, the model is free to answer.
-fn request_body(messages: &[Value], tools: &[Value], require: bool) -> Value {
+pub(crate) fn request_body(messages: &[Value], tools: &[Value], require: bool) -> Value {
     let mut body = json!({ "messages": messages });
     if !tools.is_empty() {
         body["tools"] = Value::Array(tools.to_vec());
@@ -664,8 +665,76 @@ pub(crate) async fn send_with_state(
 
     let asked = text.clone();
     let _chatting = state.assistant.chatting();
+    let turn = Turn {
+        state,
+        channel: &channel,
+        text: &text,
+        tools: tools_runner,
+        keep_going: keep_ref,
+    };
+    let require_lookup = needs_lookup(&text);
+    let session = Some(format!("channel-{channel_id}"));
+    let saved = |row: &MessageRow| row.content.clone();
+
+    if remote_model::is_on(&state.pool).await? {
+        // The desktop only runs the model; the tools above run here.
+        if !engine::load_settings(&state.pool).await?.enabled {
+            return Err("The assistant is off.".to_string());
+        }
+        let desktop = remote_model::chosen(state)
+            .await?
+            .ok_or_else(|| "Internal error.".to_string())?;
+        let answering = async {
+            let context_max = desktop.info().await.ok().and_then(|view| view.context);
+            let client = RemoteClient {
+                model: &desktop,
+                tools: &tool_defs,
+                require_lookup,
+                limit: CALL_LIMIT,
+            };
+            turn.answer(&client, context_max, on_event).await
+        };
+        return trace::run("chat-response", session, asked, answering, saved).await;
+    }
+
     let answering = engine::with_model(state, replace, keep_ref, |router, model| async move {
-        if !keep_ref() {
+        // Only for showing how full the context is, so no answer fails over it.
+        let context_max = router.models().await.ok().and_then(|list| {
+            list.into_iter()
+                .find(|m| m.id == model)
+                .and_then(|m| m.context_length)
+        });
+        let client = RouterClient {
+            router: &router,
+            model: &model,
+            tools: &tool_defs,
+            require_lookup,
+        };
+        turn.answer(&client, context_max, on_event).await
+    });
+    trace::run("chat-response", session, asked, answering, saved).await
+}
+
+/// One message from the owner, waiting for its answer.
+struct Turn<'a, T> {
+    state: &'a AppState,
+    channel: &'a ChannelRow,
+    text: &'a str,
+    tools: &'a T,
+    keep_going: &'a (dyn Fn() -> bool + Send + Sync),
+}
+
+impl<T: ToolRunner> Turn<'_, T> {
+    /// Answers with `client` and saves both messages.
+    async fn answer(
+        &self,
+        client: &impl ChatClient,
+        context_max: Option<u64>,
+        on_event: &mut (dyn FnMut(ChatEvent) + Send),
+    ) -> Result<MessageRow, String> {
+        let state = self.state;
+        let channel_id = self.channel.id;
+        if !(self.keep_going)() {
             return Err(RouterError::Canceled.to_string());
         }
         let history = store::prompt_history(
@@ -683,26 +752,14 @@ pub(crate) async fn send_with_state(
         let now = OffsetDateTime::now_utc();
         let now_str = calendar::format_instant(now);
 
-        let system = build_system_prompt(&memories, &channel, &skill_list);
-        let messages = build_messages(&system, &history, &stamped(&text, now));
-        // Only for showing how full the context is, so no answer fails over it.
-        let context_max = router.models().await.ok().and_then(|list| {
-            list.into_iter()
-                .find(|m| m.id == model)
-                .and_then(|m| m.context_length)
-        });
-        let client = RouterClient {
-            router: &router,
-            model: &model,
-            tools: &tool_defs,
-            require_lookup: needs_lookup(&text),
-        };
+        let system = build_system_prompt(&memories, self.channel, &skill_list);
+        let messages = build_messages(&system, &history, &stamped(self.text, now));
         let answer = run_loop(
-            &client,
-            tools_runner,
+            client,
+            self.tools,
             messages,
             context_max,
-            keep_ref,
+            self.keep_going,
             on_event,
         )
         .await?;
@@ -720,7 +777,7 @@ pub(crate) async fn send_with_state(
         let id = store::add_exchange(
             &state.pool,
             channel_id,
-            &text,
+            self.text,
             &now_str,
             &content,
             &done_at,
@@ -738,12 +795,7 @@ pub(crate) async fn send_with_state(
             context_used: activity.context_used,
             context_max: activity.context_max,
         })
-    });
-    let session = Some(format!("channel-{channel_id}"));
-    trace::run("chat-response", session, asked, answering, |row| {
-        row.content.clone()
-    })
-    .await
+    }
 }
 
 pub async fn send(

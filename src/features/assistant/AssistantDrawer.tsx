@@ -19,6 +19,7 @@ import {
   useModelServerStatus,
 } from "@/lib/assistantQueries";
 import { useAssistantPanel } from "@/lib/assistantPanel";
+import { desktopReadout } from "@/lib/desktopModel";
 import {
   errorText,
   loadServerModel,
@@ -123,6 +124,19 @@ function ModelStatusPopover() {
   } else {
     lamp = "neutral";
     label = "Model not loaded";
+  }
+
+  if (status?.remote) {
+    const readout = desktopReadout(status);
+    return (
+      <span
+        title={readout.detail}
+        className="flex min-w-0 max-w-44 items-center gap-1.5 px-2 py-1 text-[12px] text-muted-foreground"
+      >
+        <IndicatorLamp tone={readout.lamp} />
+        <span className="truncate">{readout.text}</span>
+      </span>
+    );
   }
 
   const runAction = async (

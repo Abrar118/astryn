@@ -24,6 +24,7 @@ export const ASSISTANT_KEYS = {
   all: ["assistant"] as const,
   status: ["assistant", "status"] as const,
   modelServer: ["assistant", "model-server"] as const,
+  remoteModel: ["assistant", "remote-model"] as const,
   settings: ["assistant", "settings"] as const,
   attention: ["assistant", "attention"] as const,
   brief: ["assistant", "brief"] as const,

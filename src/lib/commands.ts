@@ -1572,7 +1572,17 @@ export const getJiraIssueDetail = (id: string): Promise<JiraDetailResult> => inv
 
 // ---- Local assistant (llama.cpp router on this computer) ----
 
-export type AssistantRouterState = "off" | "down" | "ready" | "unauthorized" | "error";
+export type AssistantRouterState =
+  | "off"
+  | "down"
+  | "ready"
+  | "unauthorized"
+  | "error"
+  /* Only when the desktop's model answers for this computer. */
+  | "desktopOff"
+  | "desktopOffline"
+  | "desktopBusy"
+  | "pairAgain";
 
 export type AssistantStatus = {
   enabled: boolean;
@@ -1581,7 +1591,18 @@ export type AssistantStatus = {
   ourModel: string | null;
   ourModelLoaded: boolean;
   otherModel: string | null;
+  /** True when the desktop's model answers for this computer. */
+  remote?: boolean;
 };
+
+export type RemoteModelSettings = { on: boolean; host: string | null; paired: boolean };
+
+export const getRemoteModel = (): Promise<RemoteModelSettings> => invoke("get_remote_model");
+export const setRemoteModelOn = (on: boolean): Promise<RemoteModelSettings> =>
+  invoke("set_remote_model_on", { on });
+export const pairRemoteModel = (host: string, code: string): Promise<RemoteModelSettings> =>
+  invoke("pair_remote_model", { host, code });
+export const forgetRemoteModel = (): Promise<RemoteModelSettings> => invoke("forget_remote_model");
 
 export type ModelServerRunState = "off" | "starting" | "running" | "outside";
 

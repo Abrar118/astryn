@@ -23,8 +23,9 @@ const MAX_BRIEF_TIMES: usize = 4;
 const MIN_IDLE_MINUTES: u32 = 1;
 const MAX_IDLE_MINUTES: u32 = 120;
 const VALID_CHECK_MINUTES: [u32; 4] = [0, 15, 30, 60];
-const OFF_MSG: &str = "The assistant is off.";
+pub(crate) const OFF_MSG: &str = "The assistant is off.";
 pub(crate) const BUSY_MSG: &str = "Busy.";
+pub(crate) const DESKTOP_MSG: &str = "The desktop does this. This computer only uses its chat.";
 
 #[derive(Default)]
 pub struct AssistantState {
@@ -214,6 +215,10 @@ pub async fn connect(state: &AppState) -> Result<(Router, String), String> {
     let settings = load_settings(&state.pool).await?;
     if !settings.enabled {
         return Err(OFF_MSG.to_string());
+    }
+    // Background model work (brief, mail checks, summaries) is the desktop's job.
+    if super::remote_model::is_on(&state.pool).await? {
+        return Err(DESKTOP_MSG.to_string());
     }
     router_from_config(state).await
 }

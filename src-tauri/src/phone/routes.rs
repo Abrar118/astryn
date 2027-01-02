@@ -1,6 +1,7 @@
 //! HTTP routes, static asset trait, backend seam, and request/response handling
 //! for the phone web server.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,18 +13,20 @@ use axum::response::{IntoResponse, Response, Sse};
 use axum::routing::{delete, get, post, MethodRouter};
 use axum::Router;
 use futures_util::future::BoxFuture;
+use futures_util::stream;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter, Manager};
 use time::OffsetDateTime;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, mpsc, watch};
 
-use super::events::{Events, PhoneEvent};
+use super::events::{self, Events, PhoneEvent, SessionGone};
 use super::guard::{self, SessionId, SESSION_COOKIE_NAME};
 use super::pairing::Pairing;
 use super::{push, store};
+use crate::assistant::remote_model::{self, ModelError, ModelLine, ModelRequest, ModelView};
 use crate::assistant::router::ChatEvent;
 use crate::assistant::triage::RankedItem;
 use crate::assistant::{approvals, channels, chat, store as assistant_store, triage};
@@ -39,6 +42,7 @@ use crate::google::calendar;
 use crate::modules::ModuleId;
 use crate::news;
 
+const MODEL_HEARTBEAT: Duration = Duration::from_secs(5);
 const WRONG_CODE_DELAY: Duration = Duration::from_millis(500);
 const OTHER_MODEL_MSG: &str = "Another model is loaded on your PC.";
 const NEWS_OFF_MSG: &str = "News is turned off on your PC.";
@@ -76,6 +80,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/push"),
     ("DELETE", "/api/push"),
     ("POST", "/api/logout"),
+    ("GET", "/api/model"),
+    ("POST", "/api/model/chat"),
 ];
 
 /// Static asset source for the phone PWA.
@@ -155,6 +161,31 @@ pub trait Backend: Send + Sync + 'static {
     fn summarise_news(&self, id: i64) -> BoxFuture<'static, Result<news::view::StoryView, String>>;
     fn start_news_refresh(&self) -> Result<(), CmdError>;
     fn phones_changed(&self) {}
+    /// The model a paired computer can use. Off unless the app provides it.
+    fn model_view(&self) -> BoxFuture<'static, ModelView> {
+        Box::pin(async {
+            ModelView {
+                model: None,
+                loaded: false,
+                context: None,
+                busy: false,
+                on: false,
+            }
+        })
+    }
+    /// Runs the model for a paired computer and streams its words into `lines`.
+    fn model_chat(
+        &self,
+        _request: ModelRequest,
+        _keep_going: Arc<dyn Fn() -> bool + Send + Sync>,
+        lines: mpsc::UnboundedSender<ModelLine>,
+    ) -> BoxFuture<'static, ()> {
+        Box::pin(async move {
+            let _ = lines.send(ModelLine::Error {
+                error: ModelError::Off,
+            });
+        })
+    }
 }
 
 pub struct TauriBackend {
@@ -360,6 +391,24 @@ impl Backend for TauriBackend {
 
     fn phones_changed(&self) {
         let _ = self.app.emit(PHONE_CHANGED_EVENT, ());
+    }
+
+    fn model_view(&self) -> BoxFuture<'static, ModelView> {
+        let app = self.app.clone();
+        Box::pin(async move { remote_model::desktop_view(&app.state::<AppState>()).await })
+    }
+
+    fn model_chat(
+        &self,
+        request: ModelRequest,
+        keep_going: Arc<dyn Fn() -> bool + Send + Sync>,
+        lines: mpsc::UnboundedSender<ModelLine>,
+    ) -> BoxFuture<'static, ()> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let state = app.state::<AppState>();
+            remote_model::desktop_chat(&state, request, keep_going.as_ref(), lines).await;
+        })
     }
 }
 
@@ -1162,6 +1211,70 @@ async fn post_logout(
     resp
 }
 
+async fn get_model(State(ctx): State<Arc<PhoneCtx>>) -> Response {
+    json_response(StatusCode::OK, &ctx.backend.model_view().await)
+}
+
+struct ModelStream {
+    lines: mpsc::UnboundedReceiver<ModelLine>,
+    gone: broadcast::Receiver<SessionGone>,
+    shutdown: watch::Receiver<bool>,
+    session_id: i64,
+}
+
+/// One JSON line per piece of the answer, and blank lines while the model works
+/// so that a dropped connection is noticed. Ends when the pairing is removed or
+/// the server stops; dropping it stops the model.
+async fn next_model_line(mut s: ModelStream) -> Option<(Result<Bytes, Infallible>, ModelStream)> {
+    loop {
+        tokio::select! {
+            line = s.lines.recv() => {
+                let mut bytes = serde_json::to_vec(&line?).ok()?;
+                bytes.push(b'\n');
+                return Some((Ok(Bytes::from(bytes)), s));
+            }
+            () = tokio::time::sleep(MODEL_HEARTBEAT) => {
+                return Some((Ok(Bytes::from_static(b"\n")), s));
+            }
+            gone = s.gone.recv() => match gone {
+                Ok(SessionGone::One(id)) if id != s.session_id => continue,
+                _ => return None,
+            },
+            () = events::stopped(&mut s.shutdown) => return None,
+        }
+    }
+}
+
+async fn post_model_chat(
+    State(ctx): State<Arc<PhoneCtx>>,
+    Extension(SessionId(session_id)): Extension<SessionId>,
+    req: Request,
+) -> Response {
+    let body: ModelRequest = match read_json(req).await {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    if !body.is_valid() {
+        return guard::json_error(StatusCode::BAD_REQUEST, "Invalid request.");
+    }
+    let (tx, rx) = mpsc::unbounded_channel();
+    let stream = ModelStream {
+        lines: rx,
+        gone: ctx.events.watch_gone(),
+        shutdown: ctx.shutdown_rx.clone(),
+        session_id,
+    };
+    let watched = tx.clone();
+    let keep_going: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || !watched.is_closed());
+    tokio::spawn(ctx.backend.model_chat(body, keep_going, tx));
+    let mut resp = Response::new(Body::from_stream(stream::unfold(stream, next_model_line)));
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/x-ndjson"),
+    );
+    resp
+}
+
 fn route_method_router(method: &str, path: &str) -> MethodRouter<Arc<PhoneCtx>> {
     match (method, path) {
         ("GET", "/") => get(get_index),
@@ -1195,6 +1308,11 @@ fn route_method_router(method: &str, path: &str) -> MethodRouter<Arc<PhoneCtx>> 
         ("POST", "/api/push") => post(post_push),
         ("DELETE", "/api/push") => delete(delete_push),
         ("POST", "/api/logout") => post(post_logout),
+        ("GET", "/api/model") => get(get_model),
+        // The one route that takes more than the usual 64 KB.
+        ("POST", "/api/model/chat") => {
+            post(post_model_chat).layer(DefaultBodyLimit::max(remote_model::MAX_REQUEST_BYTES))
+        }
         _ => unreachable!("every ROUTES entry must map to a handler"),
     }
 }
