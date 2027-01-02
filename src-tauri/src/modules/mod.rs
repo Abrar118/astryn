@@ -33,6 +33,7 @@ pub enum ModuleId {
     GoogleChat,
     Gmail,
     GoogleClassroom,
+    Files,
 }
 
 impl ModuleId {
@@ -87,7 +88,7 @@ pub struct ModuleState {
 use Capability as C;
 use ModuleKind as K;
 
-static MANIFEST: [ModuleSpec; 20] = [
+static MANIFEST: [ModuleSpec; 21] = [
     ModuleSpec {
         id: ModuleId::Linear,
         kind: K::Provider,
@@ -228,6 +229,13 @@ static MANIFEST: [ModuleSpec; 20] = [
         provides: &[C::Tracker],
         requires: &[],
         optional: &[],
+    },
+    ModuleSpec {
+        id: ModuleId::Files,
+        kind: K::Feature,
+        provides: &[],
+        requires: &[],
+        optional: &[C::Llm],
     },
 ];
 
@@ -624,6 +632,10 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "list_jira_users"
         | "get_jira_me"
         | "get_jira_issue_detail" => Some(ModuleId::Jira),
+        "list_file_folders" | "add_file_folder" | "remove_file_folder" | "list_files"
+        | "read_file_text" | "read_file_pdf" | "file_fingerprint" | "save_file_text" => {
+            Some(ModuleId::Files)
+        }
         "list_google_drive_folders" => Some(ModuleId::GoogleDrive),
         "sync_google_chat"
         | "get_google_chat_catchup"
@@ -707,6 +719,7 @@ mod tests {
             ("google_chat.rs", include_str!("../commands/google_chat.rs")),
             ("gmail.rs", include_str!("../commands/gmail.rs")),
             ("news.rs", include_str!("../commands/news.rs")),
+            ("files.rs", include_str!("../commands/files.rs")),
         ] {
             let src = src.replace("\r\n", "\n");
             for chunk in src.split("#[tauri::command]").skip(1) {

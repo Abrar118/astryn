@@ -27,6 +27,7 @@ pub mod clickup;
 pub mod doc_links;
 pub mod doc_search;
 pub mod docs;
+pub mod files;
 pub mod github;
 pub mod gitlab;
 pub mod gmail;
@@ -108,6 +109,9 @@ pub fn compute_status(has_key: bool, cached_name: Option<String>) -> ConnectionS
 
 #[derive(Debug, thiserror::Error)]
 pub enum CmdError {
+    /// A plain sentence from the Files screen's checks.
+    #[error("{0}")]
+    Files(String),
     #[error("Could not access secure storage.")]
     SecretStore,
     #[error("No Linear key is configured.")]

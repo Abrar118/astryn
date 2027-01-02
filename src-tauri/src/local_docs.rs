@@ -86,19 +86,34 @@ pub fn scan_folder(root: &Path) -> std::io::Result<Scan> {
 }
 
 pub fn scan_folder_with(root: &Path, limits: Limits) -> std::io::Result<Scan> {
+    scan_folder_by(root, limits, is_listable)
+}
+
+/// The same walk with another choice of which files to list.
+pub fn scan_folder_by(root: &Path, limits: Limits, listable: Listable) -> std::io::Result<Scan> {
     let entries = fs::read_dir(root)?;
     let mut scan = Scan::default();
-    walk_entries(entries, "", 0, &limits, &mut scan);
+    walk_entries(entries, "", 0, &limits, listable, &mut scan);
     Ok(scan)
 }
 
-fn walk(dir: &Path, rel: &str, depth: usize, limits: &Limits, scan: &mut Scan) {
+/// Whether the file at this path, with this name, is listed.
+pub type Listable = fn(&Path, &str) -> bool;
+
+fn walk(dir: &Path, rel: &str, depth: usize, limits: &Limits, listable: Listable, scan: &mut Scan) {
     if let Ok(entries) = fs::read_dir(dir) {
-        walk_entries(entries, rel, depth, limits, scan);
+        walk_entries(entries, rel, depth, limits, listable, scan);
     }
 }
 
-fn walk_entries(entries: fs::ReadDir, rel: &str, depth: usize, limits: &Limits, scan: &mut Scan) {
+fn walk_entries(
+    entries: fs::ReadDir,
+    rel: &str,
+    depth: usize,
+    limits: &Limits,
+    listable: Listable,
+    scan: &mut Scan,
+) {
     // Collecting a directory's names is itself bounded by the entry budget, so a
     // single enormous folder can't be read in full either.
     let budget = limits.max_entries.saturating_sub(scan.visited);
@@ -146,11 +161,11 @@ fn walk_entries(entries: fs::ReadDir, rel: &str, depth: usize, limits: &Limits, 
                 kind: "tree".into(),
                 parent_path: rel.to_string(),
             });
-            walk(&entry.path(), &path, depth + 1, limits, scan);
+            walk(&entry.path(), &path, depth + 1, limits, listable, scan);
             if scan.file_count == files_before {
                 scan.nodes.truncate(at); // prune a folder with nothing to show
             }
-        } else if file_type.is_file() && is_listable(&entry.path(), &name) {
+        } else if file_type.is_file() && listable(&entry.path(), &name) {
             if scan.file_count >= limits.max_files {
                 scan.truncated = true;
                 return;

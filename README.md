@@ -102,6 +102,13 @@ The chat shows **Desktop offline**, **Desktop busy** or **Pair again** when the
 desktop can't answer. The brief, mail checks and news summaries stay on the
 desktop.
 
+### Files
+
+Turn on the **Files** module, open **Files** and add a folder. Markdown, text,
+LaTeX and PDF files in it open there. Astryn only reaches folders you pick,
+never hidden files or links that lead outside, and it never overwrites a file
+that another program changed.
+
 ### Local tasks
 
 - **A tracker that doesn't need Linear** — tasks live in SQLite as the source of truth, and can run alongside Linear or on their own.

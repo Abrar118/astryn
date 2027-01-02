@@ -19,6 +19,7 @@ import {
   BookText,
   BrainCircuit,
   Calendar,
+  FolderOpen,
   GraduationCap,
   LayoutDashboard,
   Link2,
@@ -62,6 +63,7 @@ export const VIEW_META: Record<NavView, { label: string; icon: IconComponent; mo
   docs: { label: "Docs", icon: BookText, module: "docs" },
   reports: { label: "Reports", icon: NotebookPen, module: "reports" },
   news: { label: "News", icon: Newspaper, module: "news" },
+  files: { label: "Files", icon: FolderOpen, module: "files" },
   settings: { label: "Settings", icon: SettingsIcon, module: "core" },
 };
 
@@ -79,7 +81,7 @@ export function ownerActive(owner: ViewOwner, isActive: IsActive): boolean {
   return MODULE_IDS.some((id) => isActive(id) && MODULES[id].provides.some((c) => owner.anyOf.includes(c)));
 }
 
-export type NavPlaceId = "today" | "work" | "calendar" | "news" | "docs" | "settings";
+export type NavPlaceId = "today" | "work" | "calendar" | "news" | "docs" | "files" | "settings";
 
 /** One of the six sidebar places: a named group of navigable screens. */
 export type NavPlace = {
@@ -98,6 +100,7 @@ export const NAV_PLACES: readonly NavPlace[] = [
   { id: "calendar", label: "Calendar", icon: Calendar, views: ["calendar"], section: "main" },
   { id: "news", label: "News", icon: Newspaper, views: ["news"], section: "main" },
   { id: "docs", label: "Docs", icon: BookText, views: ["docs"], section: "main" },
+  { id: "files", label: "Files", icon: FolderOpen, views: ["files"], section: "main" },
   { id: "settings", label: "Settings", icon: SettingsIcon, views: ["settings"], section: "footer" },
 ];
 
@@ -232,6 +235,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   "google-drive": { kind: "provider", provides: ["docs-source"], requires: [], optional: [], name: "Google Drive", icon: GoogleDriveIcon, description: "Google Docs, Slides, Markdown and text files in the Drive folders you pick, as a documentation source. Slides give their text only, no pictures.", removes: ["cached Google Docs and their search index (the folders you picked stay; your Google sign-in is kept)"] },
   "google-chat": { kind: "provider", provides: ["chat"], requires: [], optional: [], name: "Google Chat", icon: GoogleChatIcon, description: "Read by the assistant and notifications: unread spaces, DMs, mentions and threads from Google Chat.", removes: ["cached Google Chat messages (your Google sign-in is kept; sign out in Settings, Google)"] },
   gmail: { kind: "provider", provides: ["mail"], requires: [], optional: [], name: "Gmail", icon: GmailIcon, description: "Read by the assistant and notifications. Keeps the text of the last 30 days of inbox and sent mail on this computer.", removes: ["cached mail, including the message text of the last 30 days (your Google sign-in is kept; sign out in Settings, Google)"] },
+  files: { kind: "feature", provides: [], requires: [], optional: ["llm"], name: "Files", icon: FolderOpen, description: "Open and edit files in folders you pick: Markdown, text, LaTeX and PDF.", removes: ["the list of picked folders, change history and notes (your files are kept)"] },
   "google-classroom": { kind: "provider", provides: [], requires: [], optional: [], name: "Google Classroom", icon: GraduationCap, description: "Lets the assistant read your classes, work, due dates, grades and announcements. Read-only, fetched when you ask.", removes: [] },
 };
 

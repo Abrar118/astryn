@@ -1,4 +1,4 @@
-export type ViewKind = "dashboard" | "calendar" | "list" | "google-tasks" | "prs" | "bitbucket-prs" | "gitlab-mrs" | "docs" | "reports" | "news" | "settings" | "issue";
+export type ViewKind = "dashboard" | "calendar" | "list" | "google-tasks" | "prs" | "bitbucket-prs" | "gitlab-mrs" | "docs" | "reports" | "news" | "files" | "settings" | "issue";
 /**
  * A doc tab carries `docSourceId` alongside `docPath` because a path alone stops
  * identifying a document once several docs repos are configured — two of them
@@ -19,7 +19,7 @@ export type WorkspaceState = {
   seq: number; // monotonic tab-id counter
 };
 
-export const VIEWS: ViewKind[] = ["dashboard", "calendar", "list", "google-tasks", "prs", "bitbucket-prs", "gitlab-mrs", "docs", "reports", "news", "settings", "issue"];
+export const VIEWS: ViewKind[] = ["dashboard", "calendar", "list", "google-tasks", "prs", "bitbucket-prs", "gitlab-mrs", "docs", "reports", "news", "files", "settings", "issue"];
 export const MIN_PANE_PX = 320;
 
 export const FALLBACK: WorkspaceState = {

@@ -1318,7 +1318,8 @@ export type ModuleId =
   | "google-chat"
   | "gmail"
   | "google-classroom"
-  | "google-tasks";
+  | "google-tasks"
+  | "files";
 
 export type Capability =
   | "tracker"
@@ -1929,3 +1930,32 @@ export const newsImage = (articleId: number): Promise<string | null> =>
 
 export const summariseNewsStory = (id: number, replace = false): Promise<StoryView> =>
   invoke("summarise_news_story", { id, replace });
+
+// ---- Files ----
+
+export type FileFolder = { id: number; path: string; addedAt: string };
+export type FileListing = { nodes: DocNode[]; truncated: boolean };
+export type TextFile = {
+  /** With `\n` line endings, whatever the file uses. */
+  content: string;
+  fingerprint: string;
+  /** Why it can't be edited, when it can't. */
+  readOnly: string | null;
+};
+
+export const listFileFolders = (): Promise<FileFolder[]> => invoke("list_file_folders");
+export const addFileFolder = (): Promise<FileFolder | null> => invoke("add_file_folder");
+export const removeFileFolder = (id: number): Promise<void> => invoke("remove_file_folder", { id });
+export const listFiles = (folderId: number): Promise<FileListing> => invoke("list_files", { folderId });
+export const readFileText = (folderId: number, path: string): Promise<TextFile> =>
+  invoke("read_file_text", { folderId, path });
+export const readFilePdf = (folderId: number, path: string): Promise<ArrayBuffer> =>
+  invoke("read_file_pdf", { folderId, path });
+export const fileFingerprint = (folderId: number, path: string): Promise<string> =>
+  invoke("file_fingerprint", { folderId, path });
+export const saveFileText = (
+  folderId: number,
+  path: string,
+  content: string,
+  fingerprint: string,
+): Promise<string> => invoke("save_file_text", { folderId, path, content, fingerprint });

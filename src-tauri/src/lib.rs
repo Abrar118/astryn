@@ -8,6 +8,7 @@ mod commands;
 mod crash;
 mod db;
 mod doc_search;
+mod files;
 mod generators;
 mod github;
 mod gitlab;
@@ -430,6 +431,14 @@ pub fn run() {
             commands::reports::cancel_report,
             commands::reports::get_report_sections,
             commands::reports::set_report_sections,
+            commands::files::list_file_folders,
+            commands::files::add_file_folder,
+            commands::files::remove_file_folder,
+            commands::files::list_files,
+            commands::files::read_file_text,
+            commands::files::read_file_pdf,
+            commands::files::file_fingerprint,
+            commands::files::save_file_text,
             commands::assistant::assistant_status,
             commands::assistant::get_remote_model,
             commands::assistant::set_remote_model_on,

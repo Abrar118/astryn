@@ -301,6 +301,9 @@ pub async fn remove_module_data_logic(
         ModuleId::News => {
             crate::news::store::wipe(pool).await.map_err(db_err)?;
         }
+        ModuleId::Files => {
+            crate::files::store::wipe(pool).await.map_err(db_err)?;
+        }
         // Nothing persisted: in-memory state or read live only.
         ModuleId::Reports | ModuleId::LinkPreviews | ModuleId::GoogleClassroom => {}
     }
