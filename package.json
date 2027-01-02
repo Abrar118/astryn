@@ -46,7 +46,7 @@
     "lowlight": "^3.3.0",
     "lucide-react": "^1.21.0",
     "mermaid": "^11.15.0",
-    "pdfjs-dist": "5.7.284",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.1.0",
     "react-day-picker": "^9.14.0",
     "react-dom": "^19.1.0",
