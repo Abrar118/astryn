@@ -1963,8 +1963,8 @@ export const saveFileText = (
 
 /** What the assistant changed in a file and the owner has not yet accepted or undone. */
 export interface FileEdits {
-  /** The text before the first of these changes; empty for a new file. */
-  original: string;
+  /** The text before the first of these changes, empty for a new file; null for a made file. */
+  original: string | null;
   count: number;
   created: boolean;
 }
@@ -2002,6 +2002,20 @@ export type BuildOutcome =
   | { status: "failed"; errors: string };
 export const buildLatex = (folderId: number, path: string, replace: boolean): Promise<BuildOutcome> =>
   invoke("build_latex", { folderId, path, replace });
+
+export const readFileImage = (folderId: number, path: string): Promise<ArrayBuffer> =>
+  invoke("read_file_image", { folderId, path });
+/** A Word file or deck as a PDF. */
+export const previewFile = (folderId: number, path: string): Promise<ArrayBuffer> =>
+  invoke("preview_file", { folderId, path });
+export interface ToolsStatus {
+  docker: "missing" | "stopped" | "ready";
+  image: boolean;
+}
+export const toolsStatus = (): Promise<ToolsStatus> => invoke("tools_status");
+export const buildToolsImage = (): Promise<void> => invoke("build_tools_image");
+export const mermaidRendered = (id: number, svg: string | null): Promise<void> =>
+  invoke("mermaid_rendered", { id, svg });
 
 /** The open file a chat message is about. */
 export interface FilePart {

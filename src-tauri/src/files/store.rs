@@ -91,6 +91,9 @@ pub struct EditRow {
     /// `None` when the change created the file.
     pub before: Option<String>,
     pub after: String,
+    /// A made file's bytes from before; `after_fingerprint` is then set.
+    pub before_bytes: Option<Vec<u8>>,
+    pub after_fingerprint: Option<String>,
 }
 
 pub async fn add_edit(
@@ -123,7 +126,7 @@ pub async fn open_edits(
     path: &str,
 ) -> Result<Vec<EditRow>, String> {
     sqlx::query_as(
-        "SELECT id, before, after FROM file_edits
+        "SELECT id, before, after, before_bytes, after_fingerprint FROM file_edits
          WHERE folder_id = ?1 AND path = ?2 AND status = 'open' ORDER BY id",
     )
     .bind(folder_id)
@@ -136,12 +139,15 @@ pub async fn open_edits(
 /// Closes changes and drops their text, which is no longer needed.
 pub async fn set_edit_status(pool: &SqlitePool, ids: &[i64], status: &str) -> Result<(), String> {
     for id in ids {
-        sqlx::query("UPDATE file_edits SET status = ?2, before = NULL, after = '' WHERE id = ?1")
-            .bind(id)
-            .bind(status)
-            .execute(pool)
-            .await
-            .map_err(db)?;
+        sqlx::query(
+            "UPDATE file_edits SET status = ?2, before = NULL, before_bytes = NULL, after = ''
+             WHERE id = ?1",
+        )
+        .bind(id)
+        .bind(status)
+        .execute(pool)
+        .await
+        .map_err(db)?;
     }
     Ok(())
 }
@@ -223,8 +229,8 @@ pub async fn delete_note(pool: &SqlitePool, id: i64) -> Result<(), String> {
     Ok(())
 }
 
-/// The fingerprint of the PDF Astryn last wrote at `path`.
-pub async fn built_pdf(
+/// The fingerprint of the file Astryn last built or made at `path`.
+pub async fn made_fingerprint(
     pool: &SqlitePool,
     folder_id: i64,
     path: &str,
@@ -237,20 +243,101 @@ pub async fn built_pdf(
         .map_err(db)
 }
 
-pub async fn set_built_pdf(
+pub async fn set_made(
     pool: &SqlitePool,
     folder_id: i64,
     path: &str,
     fingerprint: &str,
+    script: Option<&str>,
 ) -> Result<(), String> {
     sqlx::query(
-        "INSERT OR REPLACE INTO file_builds (folder_id, path, fingerprint) VALUES (?1, ?2, ?3)",
+        "INSERT OR REPLACE INTO file_builds (folder_id, path, fingerprint, script)
+         VALUES (?1, ?2, ?3, ?4)",
     )
     .bind(folder_id)
     .bind(path)
     .bind(fingerprint)
+    .bind(script)
     .execute(pool)
     .await
     .map_err(db)?;
+    Ok(())
+}
+
+/// The script behind a slide deck Astryn made.
+pub async fn script(
+    pool: &SqlitePool,
+    folder_id: i64,
+    path: &str,
+) -> Result<Option<String>, String> {
+    let row: Option<Option<String>> =
+        sqlx::query_scalar("SELECT script FROM file_builds WHERE folder_id = ?1 AND path = ?2")
+            .bind(folder_id)
+            .bind(path)
+            .fetch_optional(pool)
+            .await
+            .map_err(db)?;
+    Ok(row.flatten())
+}
+
+/// Records a made file, with the bytes it replaced so that it can be undone.
+pub async fn add_result(
+    pool: &SqlitePool,
+    folder_id: i64,
+    path: &str,
+    before: Option<&[u8]>,
+    fingerprint: &str,
+    script: Option<&str>,
+    now: &str,
+) -> Result<(), String> {
+    sqlx::query(
+        "INSERT INTO file_edits
+             (folder_id, path, after, before_bytes, after_fingerprint, created_at)
+         VALUES (?1, ?2, '', ?3, ?4, ?5)",
+    )
+    .bind(folder_id)
+    .bind(path)
+    .bind(before)
+    .bind(fingerprint)
+    .bind(now)
+    .execute(pool)
+    .await
+    .map_err(db)?;
+    set_made(pool, folder_id, path, fingerprint, script).await
+}
+
+/// After an undo: the restored file counts as Astryn's only if Astryn made that
+/// exact version.
+pub async fn restore_made(
+    pool: &SqlitePool,
+    folder_id: i64,
+    path: &str,
+    restored: Option<&str>,
+) -> Result<(), String> {
+    let ours: bool = match restored {
+        Some(fingerprint) => sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM file_edits
+             WHERE folder_id = ?1 AND path = ?2 AND after_fingerprint = ?3)",
+        )
+        .bind(folder_id)
+        .bind(path)
+        .bind(fingerprint)
+        .fetch_one(pool)
+        .await
+        .map_err(db)?,
+        None => false,
+    };
+    let sql = if ours {
+        "UPDATE file_builds SET fingerprint = ?3 WHERE folder_id = ?1 AND path = ?2"
+    } else {
+        "DELETE FROM file_builds WHERE folder_id = ?1 AND path = ?2 AND ?3 IS ?3"
+    };
+    sqlx::query(sql)
+        .bind(folder_id)
+        .bind(path)
+        .bind(restored)
+        .execute(pool)
+        .await
+        .map_err(db)?;
     Ok(())
 }

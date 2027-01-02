@@ -50,6 +50,7 @@ const cmd = vi.hoisted(() => ({
   testSlackConnection: vi.fn(),
   getLlmConfig: vi.fn().mockResolvedValue(null),
   getRemoteModel: vi.fn().mockResolvedValue({ on: false, host: null, paired: false }),
+  toolsStatus: vi.fn().mockResolvedValue({ docker: "missing", image: false }),
   modelServerStatus: vi.fn().mockResolvedValue({ programSet: false, modelsSet: false, modelsName: null, state: "off", error: null, autostart: true, models: [], assistantModel: null }),
   assistantStatus: vi.fn().mockResolvedValue({ enabled: false, configured: false, router: "off", ourModel: null, ourModelLoaded: false, otherModel: null }),
   getAssistantSettings: vi.fn().mockResolvedValue({ enabled: false, briefTimes: [], idleMinutes: 5, calendarWrite: false }),

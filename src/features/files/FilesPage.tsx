@@ -75,7 +75,7 @@ export function FilesPage() {
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
         <p className="text-[14px] text-foreground">Pick a folder to work in.</p>
         <p className="max-w-sm text-[13px] text-muted-foreground">
-          Markdown, text, LaTeX and PDF files in it open here. The assistant can only reach folders you pick.
+          Markdown, text, LaTeX, PDF, Word, slide and picture files in it open here. The assistant can only reach folders you pick.
         </p>
         <Button type="button" size="sm" onClick={() => void add()}>
           Add folder

@@ -22,6 +22,7 @@ export const APPROVAL_KIND_LABELS: Record<string, string> = {
   open_pull_request: "Open pull request",
   save_knowledge_page: "Save knowledge page",
   save_skill: "Save skill",
+  add_container_package: "Add container package",
 };
 
 export function approvalKindLabel(kind: string): string {

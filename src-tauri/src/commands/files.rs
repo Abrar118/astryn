@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 
 use super::{AppState, CmdError};
 use crate::db::docs::DocNode;
-use crate::files::{edits, folder, latex, store};
+use crate::files::{container, edits, folder, jobs, latex, mermaid, store};
 use crate::google::calendar;
 
 #[derive(Debug, Serialize)]
@@ -242,4 +242,65 @@ pub async fn build_latex(
     latex::build(&state.pool, folder_id, &root, &path, replace)
         .await
         .map_err(CmdError::Files)
+}
+
+/// A picture's bytes, shown as an image and never as a page.
+#[tauri::command]
+pub async fn read_file_image(
+    state: State<'_, AppState>,
+    folder_id: i64,
+    path: String,
+) -> Result<tauri::ipc::Response, CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    let root = root(&state, folder_id).await?;
+    blocking(move || folder::read_bytes(&root, &path))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+/// A Word file or deck as a PDF, made in the container.
+#[tauri::command]
+pub async fn preview_file(
+    state: State<'_, AppState>,
+    folder_id: i64,
+    path: String,
+) -> Result<tauri::ipc::Response, CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    let root = root(&state, folder_id).await?;
+    jobs::preview(&root, &path)
+        .await
+        .map(tauri::ipc::Response::new)
+        .map_err(CmdError::Files)
+}
+
+#[tauri::command]
+pub async fn tools_status(state: State<'_, AppState>) -> Result<container::ToolsStatus, CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    tauri::async_runtime::spawn_blocking(container::status)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+#[tauri::command]
+pub async fn build_tools_image(state: State<'_, AppState>) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    let packages = container::packages(&state.pool)
+        .await
+        .map_err(CmdError::Files)?;
+    tauri::async_runtime::spawn_blocking(move || container::build_image(&packages))
+        .await
+        .map_err(|_| CmdError::Internal)?
+        .map_err(CmdError::Files)
+}
+
+/// The window's drawing of a Mermaid diagram it was asked for.
+#[tauri::command]
+pub async fn mermaid_rendered(
+    state: State<'_, AppState>,
+    id: u64,
+    svg: Option<String>,
+) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    mermaid::answer(id, svg);
+    Ok(())
 }

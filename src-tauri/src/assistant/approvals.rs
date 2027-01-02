@@ -607,6 +607,11 @@ pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
                 tasks::text_preview(&req.body)
             ))
         }
+        "add_container_package" => Ok(format!(
+            "Add the Python package {}=={} to the tools container",
+            req_str(obj, "name")?,
+            req_str(obj, "version")?
+        )),
         "set_reminder" => Ok(format!("Set reminder \"{}\"", req_str(obj, "text")?)),
         "complete_reminder" => {
             let id = tasks::validate_reminder_id(args)?;
@@ -873,6 +878,15 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
         tasks::validate_comment(args)?;
         return Ok(());
     }
+    if kind == "add_container_package" {
+        let package: crate::files::container::Package =
+            serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())?;
+        if args.as_object().is_none_or(|o| o.len() != 2) {
+            return Err("Invalid arguments.".to_string());
+        }
+        crate::files::container::check_package(&package.name, &package.version)?;
+        return Ok(());
+    }
     if kind == "set_reminder" {
         tools::validate_reminder(args, now)?;
         return Ok(());
@@ -1061,6 +1075,10 @@ pub async fn propose(
         let payload = tasks::reminder_payload(&rem);
         let summary = tasks::build_reminder_summary("Complete", &rem);
         return store_pending(pool, kind, &payload, summary, now).await;
+    }
+    if kind == "add_container_package" {
+        let summary = summarize(kind, args)?;
+        return store_pending(pool, kind, args, summary, now).await;
     }
     if kind == "set_reminder" {
         let (text, due_utc) = tools::validate_reminder(args, now_dt)?;
@@ -1787,6 +1805,7 @@ pub async fn approve(
     let linear_on = state.module_active(ModuleId::Linear);
     let google_tasks_on = state.module_active(ModuleId::GoogleTasks);
     let llm_on = state.module_active(ModuleId::Llm);
+    let files_on = state.module_active(ModuleId::Files);
     let peeked_task_module = store::get_approval(&state.pool, id)
         .await
         .ok()
@@ -1820,6 +1839,7 @@ pub async fn approve(
             },
             "comment_on_linear_issue" => linear_on,
             "set_reminder" | "complete_reminder" | "reopen_reminder" | "delete_reminder" => llm_on,
+            "add_container_package" => files_on,
             _ => agent_tools::tools::find(&state, kind).is_some(),
         },
         |kind, value| async move {
@@ -2183,6 +2203,11 @@ pub async fn approve(
                 .await?;
                 let _ = app_for_emit.emit("agent-data-changed", ());
                 Ok(msg)
+            } else if kind == "add_container_package" {
+                let package: crate::files::container::Package =
+                    serde_json::from_value(value).map_err(|_| "Invalid arguments.".to_string())?;
+                crate::files::container::add_package(&pool_for_mem, &package.name, &package.version)
+                    .await
             } else if kind == "set_reminder" || kind == "reopen_reminder" {
                 let msg = if kind == "set_reminder" {
                     run_set_reminder(&pool_for_tasks, &value, llm_on, &now_for_reminder).await?

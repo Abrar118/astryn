@@ -13,6 +13,8 @@ import {
   testLlmConnection,
 } from "@/lib/commands";
 import { ASSISTANT_KEYS } from "@/lib/assistantQueries";
+import { useModules } from "@/lib/modules";
+import { FilesToolsPanel } from "@/features/files/FilesToolsPanel";
 import { SectionHeader } from "../SectionHeader";
 import { AssistantPanel } from "./AssistantPanel";
 import { LangfusePanel } from "./LangfusePanel";
@@ -27,6 +29,7 @@ const DEFAULT_MODEL = "qwen4-35b-a3b";
 export function AiSection() {
   const qc = useQueryClient();
   const remote = Boolean(useRemoteModel().data?.on);
+  const { isActive } = useModules();
   // Local llama.cpp model connection (used by both the assistant and report write-ups).
   // The optional key is paste-once like other secrets — cleared from state immediately
   // and never echoed back.
@@ -225,6 +228,7 @@ export function AiSection() {
       {/* As many columns as fit; each panel stays whole. */}
       <div className="columns-[420px] gap-5 [&>*]:mb-5 [&>*]:break-inside-avoid">
         <RemoteModelPanel />
+        {isActive("files") && <FilesToolsPanel />}
         {!remote && <ModelServerPanel />}
         <AssistantPanel />
         <PhonePanel />

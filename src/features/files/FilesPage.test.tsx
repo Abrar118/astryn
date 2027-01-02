@@ -20,6 +20,8 @@ const commands = vi.hoisted(() => ({
   setFileNoteDone: vi.fn(),
   deleteFileNote: vi.fn(),
   buildLatex: vi.fn(),
+  readFileImage: vi.fn(),
+  previewFile: vi.fn(),
   errorText: (err: unknown) => String(err),
 }));
 const toastError = vi.hoisted(() => vi.fn());
@@ -153,6 +155,23 @@ describe("FilesPage", () => {
       [1, "p.tex", false],
       [1, "p.tex", true],
     ]);
+  });
+
+  it("shows a deck with undo, and previews it only when asked", async () => {
+    commands.listFiles.mockResolvedValue({
+      nodes: [{ path: "talk.pptx", name: "talk.pptx", kind: "blob", parentPath: "" }],
+      truncated: false,
+    });
+    commands.listFileEdits.mockResolvedValue({ original: null, count: 1, created: true });
+    commands.previewFile.mockRejectedValue("Docker isn't running. Start it, then try again.");
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /talk\.pptx/ }));
+
+    await screen.findByText("Astryn made this file.");
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    expect(commands.previewFile).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByText(/Docker isn't running/)).toBeTruthy();
   });
 
   it("asks for a folder when none is picked", async () => {

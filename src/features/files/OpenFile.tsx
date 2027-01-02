@@ -10,6 +10,8 @@ import {
   errorText,
   fileFingerprint,
   listFileEdits,
+  previewFile,
+  readFileImage,
   readFilePdf,
   readFileText,
   saveFileText,
@@ -140,11 +142,7 @@ function TextFileView({ folderId, path, pdfPath }: { folderId: number; path: str
     retry: false,
   });
   const disk = useDisk(folderId, path);
-  const edits = useQuery({
-    queryKey: FILE_KEYS.edits(folderId, path),
-    queryFn: () => listFileEdits(folderId, path),
-    refetchOnMount: "always",
-  });
+  const edits = useEdits(folderId, path);
   const [selection, setSelection] = useState("");
 
   const { building, errors, inTheWay, built, build, dismiss } = useBuild(folderId, () => saveRef.current());
@@ -209,21 +207,12 @@ function TextFileView({ folderId, path, pdfPath }: { folderId: number; path: str
     }
   };
 
-  const closeEdits = async (action: () => Promise<unknown>) => {
-    try {
-      await action();
-    } catch (err) {
-      gooeyToast.error("Couldn't undo", { description: errorText(err) });
-    }
-    await qc.invalidateQueries({ queryKey: ["files"] });
-  };
-
   const undo = async (all: boolean) => {
     if (draft) {
       gooeyToast.error("Save or reload your typing first");
       return;
     }
-    await closeEdits(() => undoFileEdits(folderId, path, all));
+    await edits.undo(all);
   };
 
   /** Keeps unsaved typing after the file changed, so that saving writes it. */
@@ -309,7 +298,7 @@ function TextFileView({ folderId, path, pdfPath }: { folderId: number; path: str
       {edits.data && (
         <EditsBar
           edits={edits.data}
-          onAccept={() => closeEdits(() => acceptFileEdits(folderId, path))}
+          onAccept={edits.accept}
           onUndo={undo}
         />
       )}
@@ -346,6 +335,100 @@ function TextFileView({ folderId, path, pdfPath }: { folderId: number; path: str
   );
 }
 
+/** The assistant's changes to one file, with accept and undo. */
+function useEdits(folderId: number, path: string) {
+  const qc = useQueryClient();
+  const edits = useQuery({
+    queryKey: FILE_KEYS.edits(folderId, path),
+    queryFn: () => listFileEdits(folderId, path),
+    refetchOnMount: "always",
+  });
+  const close = async (action: () => Promise<unknown>) => {
+    try {
+      await action();
+    } catch (err) {
+      gooeyToast.error("Couldn't undo", { description: errorText(err) });
+    }
+    await qc.invalidateQueries({ queryKey: ["files"] });
+  };
+  return {
+    data: edits.data,
+    accept: () => close(() => acceptFileEdits(folderId, path)),
+    undo: (all: boolean) => close(() => undoFileEdits(folderId, path, all)),
+  };
+}
+
+const MIME: Record<string, string> = { svg: "image/svg+xml", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
+
+function base64(bytes: ArrayBuffer): string {
+  let text = "";
+  const view = new Uint8Array(bytes);
+  for (let i = 0; i < view.length; i += 0x8000) text += String.fromCharCode(...view.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+/** A picture or a Word file or deck, which are looked at here and edited elsewhere. */
+function MadeFile({ folderId, path }: { folderId: number; path: string }) {
+  const disk = useDisk(folderId, path);
+  const edits = useEdits(folderId, path);
+  const image = fileView(path) === "image";
+  const version = disk.data ?? "";
+  const [previewing, setPreviewing] = useState(false);
+  const shown = useQuery({
+    queryKey: ["files", "made", folderId, path, version],
+    queryFn: async () => (image ? readFileImage(folderId, path) : previewFile(folderId, path)),
+    // A preview runs the container, so it waits to be asked for.
+    enabled: Boolean(version) && (image || previewing),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const failed = disk.error ?? shown.error;
+  const ending = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-2 px-3 py-1.5">
+        <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{path}</span>
+        {!image && !previewing && (
+          <Button type="button" size="xs" onClick={() => setPreviewing(true)}>
+            Preview
+          </Button>
+        )}
+      </div>
+      {edits.data && <EditsBar edits={edits.data} onAccept={edits.accept} onUndo={edits.undo} />}
+      {failed ? (
+        <p role="alert" className="whitespace-pre-wrap p-4 text-[13px] text-destructive">
+          {errorText(failed)}
+        </p>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-auto">
+          {!image && !previewing && (
+            <p className="p-4 text-[13px] text-muted-foreground">
+              Preview shows the pages. Animations only play in PowerPoint.
+            </p>
+          )}
+          {(image || previewing) && !shown.data && (
+            <p className="p-4 text-[13px] text-muted-foreground">Loading…</p>
+          )}
+          {shown.data && image && (
+            // As an <img>, so a script inside an SVG never runs.
+            <img
+              alt={path}
+              src={`data:${MIME[ending]};base64,${base64(shown.data)}`}
+              className="mx-auto max-w-full bg-white p-4"
+            />
+          )}
+          {shown.data && !image && (
+            <Suspense fallback={<p className="p-4 text-[13px] text-muted-foreground">Loading…</p>}>
+              <PdfViewer data={shown.data} />
+            </Suspense>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function OpenFile({
   folderId,
   path,
@@ -356,7 +439,11 @@ export function OpenFile({
   /** The PDF beside a .tex file, when there is one. */
   pdfPath?: string | null;
 }) {
-  return fileView(path) === "pdf" ? (
+  const view = fileView(path);
+  if (view === "office" || view === "image") {
+    return <MadeFile key={draftKey(folderId, path)} folderId={folderId} path={path} />;
+  }
+  return view === "pdf" ? (
     <PdfFile folderId={folderId} path={path} />
   ) : (
     <TextFileView key={draftKey(folderId, path)} folderId={folderId} path={path} pdfPath={pdfPath} />

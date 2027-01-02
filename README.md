@@ -117,6 +117,10 @@ highlighted text are sent with your next message about the file.
 your Mac or Linux PC (TeX Live or MacTeX). Packages that need shell escape
 don't build.
 
+Word files, slide decks and diagrams are made in a container that has no
+network. Install Docker or OrbStack, then press **Build** under **Settings → AI
+→ File tools** once (it downloads a few hundred megabytes).
+
 ### Local tasks
 
 - **A tracker that doesn't need Linear** — tasks live in SQLite as the source of truth, and can run alongside Linear or on their own.

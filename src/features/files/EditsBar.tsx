@@ -23,7 +23,9 @@ export function EditsBar({
   };
   const what = edits.created
     ? "Astryn made this file."
-    : edits.count === 1
+    : edits.original === null
+      ? "Astryn changed this file."
+      : edits.count === 1
       ? "Astryn made a change. The marks show it."
       : `Astryn made ${edits.count} changes. The marks show them.`;
   return (

@@ -226,8 +226,8 @@ pub async fn build_in(
     let pdf = pdf_path(rel)?;
     let (source, _) = folder::resolve(root, rel)?;
     let tool = find_in(dirs).ok_or_else(|| NO_LATEX_MSG.to_string())?;
-    let ours = store::built_pdf(pool, folder_id, &pdf).await?;
-    let on_disk = folder::pdf_fingerprint(root, &pdf)?;
+    let ours = store::made_fingerprint(pool, folder_id, &pdf).await?;
+    let on_disk = folder::result_fingerprint(root, &pdf)?;
     if !replace && on_disk.is_some() && on_disk != ours {
         return Ok(Outcome::NeedsConfirm { pdf });
     }
@@ -239,11 +239,11 @@ pub async fn build_in(
         Err(errors) => return Ok(Outcome::Failed { errors }),
     };
     // It may have changed while the build ran.
-    if !replace && folder::pdf_fingerprint(root, &pdf)? != on_disk {
+    if !replace && folder::result_fingerprint(root, &pdf)? != on_disk {
         return Ok(Outcome::NeedsConfirm { pdf });
     }
-    let fingerprint = folder::write_pdf(root, &pdf, &bytes)?;
-    store::set_built_pdf(pool, folder_id, &pdf, &fingerprint).await?;
+    let fingerprint = folder::write_result(root, &pdf, &bytes)?;
+    store::set_made(pool, folder_id, &pdf, &fingerprint, None).await?;
     Ok(Outcome::Built { pdf })
 }
 

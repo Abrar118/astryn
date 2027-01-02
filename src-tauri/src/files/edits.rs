@@ -91,8 +91,9 @@ pub async fn create(
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pending {
-    /// The text before the first of these changes; empty for a new file.
-    pub original: String,
+    /// The text before the first of these changes, empty for a new file; `None`
+    /// for a file a job made, which has no marks to show.
+    pub original: Option<String>,
     pub count: usize,
     pub created: bool,
 }
@@ -103,10 +104,13 @@ pub async fn pending(
     path: &str,
 ) -> Result<Option<Pending>, String> {
     let edits = store::open_edits(pool, folder_id, path).await?;
-    Ok(edits.first().map(|first| Pending {
-        original: first.before.clone().unwrap_or_default(),
-        count: edits.len(),
-        created: first.before.is_none(),
+    Ok(edits.first().map(|first| {
+        let made = edits.iter().any(|e| e.after_fingerprint.is_some());
+        Pending {
+            original: (!made).then(|| first.before.clone().unwrap_or_default()),
+            count: edits.len(),
+            created: first.before.is_none() && first.before_bytes.is_none(),
+        }
     }))
 }
 
@@ -131,6 +135,9 @@ pub async fn undo(
 ) -> Result<bool, String> {
     let edits = store::open_edits(pool, folder_id, path).await?;
     let last = edits.last().ok_or_else(|| NO_EDIT_MSG.to_string())?;
+    if last.after_fingerprint.is_some() {
+        return undo_made(pool, folder_id, root, path, &edits, all).await;
+    }
     let file = folder::read_text(root, path)?;
     if file.content != last.after {
         return Err(CHANGED_SINCE_MSG.to_string());
@@ -138,6 +145,7 @@ pub async fn undo(
     let mut first = edits.len() - 1;
     while all
         && first > 0
+        && edits[first - 1].after_fingerprint.is_none()
         && edits[first].before.as_deref() == Some(edits[first - 1].after.as_str())
     {
         first -= 1;
@@ -155,6 +163,45 @@ pub async fn undo(
     let ids: Vec<i64> = edits[first..].iter().map(|e| e.id).collect();
     store::set_edit_status(pool, &ids, "undone").await?;
     Ok(removed)
+}
+
+/// `undo` for files a job made, which are compared by fingerprint.
+async fn undo_made(
+    pool: &SqlitePool,
+    folder_id: i64,
+    root: &Path,
+    path: &str,
+    edits: &[store::EditRow],
+    all: bool,
+) -> Result<bool, String> {
+    let mut first = edits.len() - 1;
+    let on_disk = folder::result_fingerprint(root, path)?;
+    let Some(on_disk) = on_disk.filter(|f| Some(f) == edits[first].after_fingerprint.as_ref())
+    else {
+        return Err(CHANGED_SINCE_MSG.to_string());
+    };
+    while all
+        && first > 0
+        && edits[first - 1].after_fingerprint.is_some()
+        && edits[first - 1].after_fingerprint
+            == edits[first]
+                .before_bytes
+                .as_deref()
+                .map(folder::fingerprint)
+    {
+        first -= 1;
+    }
+    let restored = match &edits[first].before_bytes {
+        Some(before) => Some(folder::write_result(root, path, before)?),
+        None => {
+            folder::remove_result(root, path, &on_disk)?;
+            None
+        }
+    };
+    store::restore_made(pool, folder_id, path, restored.as_deref()).await?;
+    let ids: Vec<i64> = edits[first..].iter().map(|e| e.id).collect();
+    store::set_edit_status(pool, &ids, "undone").await?;
+    Ok(restored.is_none())
 }
 
 #[cfg(test)]
@@ -232,7 +279,7 @@ mod tests {
         assert_eq!(read(&dir), "first\r\nsecond\r\n");
         let open = pending(&pool, id, "a.md").await.unwrap().unwrap();
         assert_eq!(open.count, 2);
-        assert_eq!(open.original, "alpha\nbeta\n");
+        assert_eq!(open.original.as_deref(), Some("alpha\nbeta\n"));
 
         assert!(!undo(&pool, id, dir.path(), "a.md", false).await.unwrap());
         assert_eq!(read(&dir), "first\r\nbeta\r\n");

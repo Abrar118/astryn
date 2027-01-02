@@ -9,6 +9,8 @@ pub enum View {
     Latex,
     Text,
     Pdf,
+    Office,
+    Image,
 }
 
 #[derive(Debug)]
@@ -46,6 +48,19 @@ pub const KINDS: &[Kind] = &[
         create: false,
         edit: false,
     },
+    // Made by container jobs; looked at here, edited elsewhere.
+    Kind {
+        view: View::Office,
+        endings: &["docx", "pptx"],
+        create: false,
+        edit: false,
+    },
+    Kind {
+        view: View::Image,
+        endings: &["png", "jpg", "jpeg", "svg"],
+        create: false,
+        edit: false,
+    },
 ];
 
 /// The type a file name opens as; `None` for anything the Files screen can't show.
@@ -63,7 +78,7 @@ mod tests {
         assert_eq!(of("a.MD").map(|k| k.view), Some(View::Markdown));
         assert_eq!(of("paper.tex").map(|k| k.view), Some(View::Latex));
         assert_eq!(of("x.pdf").map(|k| k.edit), Some(false));
-        assert!(of("photo.png").is_none());
+        assert!(of("photo.webp").is_none());
         assert!(of("Makefile").is_none());
     }
 }

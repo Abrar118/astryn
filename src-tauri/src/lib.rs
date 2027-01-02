@@ -134,6 +134,7 @@ pub fn run() {
             _ => {}
         })
         .setup(|app| {
+            files::mermaid::set_app(app.handle());
             // DB lives in the app data dir (~/Library/Application Support/com.orion.astryn
             // on macOS), created by init_pool if missing. NOT ~/Documents: that folder is
             // TCC-protected on macOS, so a launchd/Finder-launched app is denied access and
@@ -447,6 +448,11 @@ pub fn run() {
             commands::files::set_file_note_done,
             commands::files::delete_file_note,
             commands::files::build_latex,
+            commands::files::read_file_image,
+            commands::files::preview_file,
+            commands::files::tools_status,
+            commands::files::build_tools_image,
+            commands::files::mermaid_rendered,
             commands::assistant::assistant_status,
             commands::assistant::get_remote_model,
             commands::assistant::set_remote_model_on,

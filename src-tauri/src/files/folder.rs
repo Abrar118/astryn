@@ -71,7 +71,7 @@ pub fn list(root: &Path) -> Result<(Vec<DocNode>, bool), String> {
 
 fn max_bytes(view: View) -> u64 {
     match view {
-        View::Pdf => PDF_MAX_BYTES,
+        View::Pdf | View::Office | View::Image => PDF_MAX_BYTES,
         _ => TEXT_MAX_BYTES,
     }
 }
@@ -230,8 +230,8 @@ fn decode(bytes: &[u8], editable: bool) -> TextFile {
 
 pub fn read_text(root: &Path, rel: &str) -> Result<TextFile, String> {
     let (path, kind) = resolve(root, rel)?;
-    if kind.view == View::Pdf {
-        return Err(OUTSIDE_MSG.to_string());
+    if matches!(kind.view, View::Pdf | View::Office | View::Image) {
+        return Err("That file has no text to read or change.".to_string());
     }
     let bytes = read_capped(&path, TEXT_MAX_BYTES)?;
     Ok(decode(&bytes, kind.edit))
@@ -254,26 +254,46 @@ pub fn read_start(path: &Path, max: u64) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-/// The fingerprint of the PDF at `rel`, or `None` when there is none.
-pub fn pdf_fingerprint(root: &Path, rel: &str) -> Result<Option<String>, String> {
+/// The bytes of any file the screen knows, checked to be inside the folder.
+pub fn read_bytes(root: &Path, rel: &str) -> Result<Vec<u8>, String> {
+    let (path, _) = resolve(root, rel)?;
+    read_capped(&path, PDF_MAX_BYTES)
+}
+
+/// Where a built or made file goes, whether or not it is there yet.
+pub fn check_result_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    plain_rel(rel)?;
+    if fs::symlink_metadata(root.join(rel)).is_ok() {
+        // Refuses a link that leads outside.
+        return Ok(resolve(root, rel)?.0);
+    }
+    kinds::of(file_name(rel)).ok_or_else(|| NOT_CREATABLE_MSG.to_string())?;
+    new_path(root, rel)
+}
+
+/// The fingerprint of the file at `rel`, or `None` when there is none.
+pub fn result_fingerprint(root: &Path, rel: &str) -> Result<Option<String>, String> {
     plain_rel(rel)?;
     if fs::symlink_metadata(root.join(rel)).is_err() {
         return Ok(None);
     }
-    Ok(Some(fingerprint(&read_pdf(root, rel)?)))
+    Ok(Some(fingerprint(&read_bytes(root, rel)?)))
 }
 
-/// Writes a built PDF into the folder, over one that is there. Returns its
-/// fingerprint.
-pub fn write_pdf(root: &Path, rel: &str, bytes: &[u8]) -> Result<String, String> {
-    let path = if fs::symlink_metadata(root.join(rel)).is_ok() {
-        // Refuses a link that leads outside.
-        resolve(root, rel)?.0
-    } else {
-        new_path(root, rel)?
-    };
+/// Writes a built or made file, over one that is there. Returns its fingerprint.
+pub fn write_result(root: &Path, rel: &str, bytes: &[u8]) -> Result<String, String> {
+    let path = check_result_path(root, rel)?;
     replace_file(&path, bytes)?;
     Ok(fingerprint(bytes))
+}
+
+/// Removes a made file, only if nothing has changed it since.
+pub fn remove_result(root: &Path, rel: &str, expected: &str) -> Result<(), String> {
+    let (path, _) = resolve(root, rel)?;
+    if fingerprint(&read_capped(&path, PDF_MAX_BYTES)?) != expected {
+        return Err(CHANGED_MSG.to_string());
+    }
+    fs::remove_file(path).map_err(|_| WRITE_MSG.to_string())
 }
 
 /// The fingerprint on disk now, to notice changes made elsewhere.

@@ -18,6 +18,10 @@ const AssistantDrawer = lazy(() =>
   import("@/features/assistant/AssistantDrawer").then((m) => ({ default: m.AssistantDrawer })),
 );
 
+const MermaidRenderer = lazy(() =>
+  import("@/features/files/MermaidRenderer").then((m) => ({ default: m.MermaidRenderer })),
+);
+
 function AssistantEvents() {
   useAssistantEvents();
   return null;
@@ -51,6 +55,11 @@ function Shell() {
   return (
     <div className="relative flex h-screen bg-sidebar text-foreground">
       {assistantActive && <AssistantEvents />}
+      {assistantActive && isActive("files") && (
+        <Suspense fallback={null}>
+          <MermaidRenderer />
+        </Suspense>
+      )}
       <Sidebar isSyncing={isSyncing} refresh={refresh} />
       <SplitLayout />
       {assistantActive && (assistantLoaded || assistantOpen) && (
