@@ -82,3 +82,141 @@ pub async fn wipe(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     }
     Ok(())
 }
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct EditRow {
+    pub id: i64,
+    /// `None` when the change created the file.
+    pub before: Option<String>,
+    pub after: String,
+}
+
+pub async fn add_edit(
+    pool: &SqlitePool,
+    folder_id: i64,
+    path: &str,
+    before: Option<&str>,
+    after: &str,
+    now: &str,
+) -> Result<(), String> {
+    sqlx::query(
+        "INSERT INTO file_edits (folder_id, path, before, after, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )
+    .bind(folder_id)
+    .bind(path)
+    .bind(before)
+    .bind(after)
+    .bind(now)
+    .execute(pool)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+
+/// Changes neither accepted nor undone, oldest first.
+pub async fn open_edits(
+    pool: &SqlitePool,
+    folder_id: i64,
+    path: &str,
+) -> Result<Vec<EditRow>, String> {
+    sqlx::query_as(
+        "SELECT id, before, after FROM file_edits
+         WHERE folder_id = ?1 AND path = ?2 AND status = 'open' ORDER BY id",
+    )
+    .bind(folder_id)
+    .bind(path)
+    .fetch_all(pool)
+    .await
+    .map_err(db)
+}
+
+/// Closes changes and drops their text, which is no longer needed.
+pub async fn set_edit_status(pool: &SqlitePool, ids: &[i64], status: &str) -> Result<(), String> {
+    for id in ids {
+        sqlx::query("UPDATE file_edits SET status = ?2, before = NULL, after = '' WHERE id = ?1")
+            .bind(id)
+            .bind(status)
+            .execute(pool)
+            .await
+            .map_err(db)?;
+    }
+    Ok(())
+}
+
+pub const MAX_QUOTE_CHARS: usize = 2_000;
+pub const MAX_COMMENT_CHARS: usize = 1_000;
+
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteRow {
+    pub id: i64,
+    pub page: Option<i64>,
+    pub quote: String,
+    pub comment: String,
+    pub status: String,
+}
+
+pub async fn notes(pool: &SqlitePool, folder_id: i64, path: &str) -> Result<Vec<NoteRow>, String> {
+    sqlx::query_as(
+        "SELECT id, page, quote, comment, status FROM file_notes
+         WHERE folder_id = ?1 AND path = ?2 ORDER BY id",
+    )
+    .bind(folder_id)
+    .bind(path)
+    .fetch_all(pool)
+    .await
+    .map_err(db)
+}
+
+pub async fn add_note(
+    pool: &SqlitePool,
+    folder_id: i64,
+    path: &str,
+    page: Option<i64>,
+    quote: &str,
+    comment: &str,
+    now: &str,
+) -> Result<(), String> {
+    let (quote, comment) = (quote.trim(), comment.trim());
+    if quote.is_empty() || comment.is_empty() {
+        return Err("A note needs highlighted text and a comment.".to_string());
+    }
+    let quote: String = quote.chars().take(MAX_QUOTE_CHARS).collect();
+    if comment.chars().count() > MAX_COMMENT_CHARS {
+        return Err("A note can be at most 1,000 characters.".to_string());
+    }
+    sqlx::query(
+        "INSERT INTO file_notes (folder_id, path, page, quote, comment, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )
+    .bind(folder_id)
+    .bind(path)
+    .bind(page)
+    .bind(quote)
+    .bind(comment)
+    .bind(now)
+    .execute(pool)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+
+pub async fn set_note_done(pool: &SqlitePool, id: i64, done: bool) -> Result<(), String> {
+    sqlx::query("UPDATE file_notes SET status = ?2 WHERE id = ?1")
+        .bind(id)
+        .bind(if done { "done" } else { "open" })
+        .execute(pool)
+        .await
+        .map_err(db)?;
+    Ok(())
+}
+
+pub async fn delete_note(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    sqlx::query("DELETE FROM file_notes WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(db)?;
+    Ok(())
+}

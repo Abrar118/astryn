@@ -12,6 +12,13 @@ const commands = vi.hoisted(() => ({
   readFilePdf: vi.fn(),
   fileFingerprint: vi.fn(),
   saveFileText: vi.fn(),
+  listFileEdits: vi.fn(),
+  acceptFileEdits: vi.fn(),
+  undoFileEdits: vi.fn(),
+  listFileNotes: vi.fn(),
+  addFileNote: vi.fn(),
+  setFileNoteDone: vi.fn(),
+  deleteFileNote: vi.fn(),
   errorText: (err: unknown) => String(err),
 }));
 const toastError = vi.hoisted(() => vi.fn());
@@ -53,6 +60,8 @@ beforeEach(() => {
   commands.readFileText.mockResolvedValue({ content: "# Hi", fingerprint: "v1", readOnly: null });
   commands.fileFingerprint.mockResolvedValue("v1");
   commands.saveFileText.mockResolvedValue("v2");
+  commands.listFileEdits.mockResolvedValue(null);
+  commands.listFileNotes.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -89,6 +98,38 @@ describe("FilesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     await waitFor(() => expect(editor.value).toBe("theirs"));
     expect(commands.saveFileText).not.toHaveBeenCalled();
+  });
+
+  it("keeps typing when the file changed underneath, and saves it over the new version", async () => {
+    renderPage();
+    const editor = await openFile();
+    fireEvent.change(editor, { target: { value: "my typing" } });
+    commands.fileFingerprint.mockResolvedValue("theirs");
+    // The disk is checked every two seconds.
+    fireEvent.click(await screen.findByRole("button", { name: "Keep my text" }, { timeout: 4_000 }));
+    expect(editor.value).toBe("my typing");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(commands.saveFileText).toHaveBeenCalledWith(1, "a.md", "my typing", "theirs"));
+  }, 10_000);
+
+  it("offers accept and undo for the assistant's changes", async () => {
+    commands.listFileEdits.mockResolvedValue({ original: "# Old", count: 2, created: false });
+    commands.undoFileEdits.mockResolvedValue(false);
+    commands.acceptFileEdits.mockResolvedValue(undefined);
+    renderPage();
+    await openFile();
+    await screen.findByText("Astryn made 2 changes. The marks show them.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo last" }));
+    await waitFor(() => expect(commands.undoFileEdits).toHaveBeenCalledWith(1, "a.md", false));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Accept" })).toHaveProperty("disabled", false));
+
+    commands.listFileEdits.mockResolvedValue(null);
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(commands.acceptFileEdits).toHaveBeenCalledWith(1, "a.md"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Accept" })).toBeNull());
   });
 
   it("asks for a folder when none is picked", async () => {

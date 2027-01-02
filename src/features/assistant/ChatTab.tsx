@@ -4,6 +4,7 @@ import { memo,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type RefObject,
 } from "react";
@@ -12,11 +13,12 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp, FileText, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useOptionalAssistantPanel } from "@/lib/assistantPanel";
 import { useOptionalWorkspace } from "@/lib/tabs";
 import { requestSettingsSection } from "@/features/settings/settingsSection";
+import { getOpenContext, subscribeOpenContext } from "@/features/files/openContext";
 import { cn } from "@/lib/utils";
 import {
   ASSISTANT_KEYS,
@@ -159,6 +161,12 @@ export function ChatTab({
   const [startingServer, setStartingServer] = useState(false);
   const [otherModels, setOtherModels] = useState<Record<number, { name: string; text: string } | undefined>>({});
   const [announcement, setAnnouncement] = useState("");
+
+  const openFile = useSyncExternalStore(subscribeOpenContext, getOpenContext);
+  /** A file the owner chose to leave out of their messages. */
+  const [leftOut, setLeftOut] = useState<string | null>(null);
+  const openKey = openFile ? `${openFile.folderId}:${openFile.path}` : null;
+  const about = openFile && openKey !== leftOut ? openFile : null;
 
   const runningRef = useRef(false);
   const mountedRef = useRef(true);
@@ -323,6 +331,23 @@ export function ChatTab({
     setErrorFor(targetChannelId, undefined);
     setOtherModelFor(targetChannelId, undefined);
     setAnnouncement("");
+    // Unsaved typing is saved first, so the assistant reads what is on screen.
+    const file = about
+      ? { folderId: about.folderId, path: about.path, selection: about.selection || null }
+      : null;
+    if (about) {
+      try {
+        await about.save();
+      } catch (err) {
+        runningRef.current = false;
+        setRunningChannelId(null);
+        setErrorFor(targetChannelId, {
+          message: `Couldn't save ${about.path}, so nothing was sent. ${errorText(err)}`,
+          serverDown: false,
+        });
+        return;
+      }
+    }
     setDraftFor(targetChannelId, "");
     setPendingUser(trimmed);
     setLiveAnswer("");
@@ -337,10 +362,12 @@ export function ChatTab({
         eventsRef.current.push(event);
       }
       scheduleFlush();
+      // A file tool may just have changed a file, so the screen reads it again.
+      if (file && event.type === "toolResult") void qc.invalidateQueries({ queryKey: ["files"] });
     });
 
     try {
-      await assistantSend(targetChannelId, trimmed, replace, channel);
+      await assistantSend(targetChannelId, trimmed, replace, channel, file);
       clearPendingStream();
       await Promise.all([
         qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.historyOf(targetChannelId) }),
@@ -650,6 +677,33 @@ export function ChatTab({
               <Square className="size-3" aria-hidden />
               Stop
             </Button>
+          </div>
+        )}
+
+        {openFile && (
+          <div className="flex items-center gap-1.5 px-3 text-[12px] text-muted-foreground">
+            <FileText className="size-3.5 shrink-0" aria-hidden />
+            {about ? (
+              <>
+                <span className="min-w-0 truncate">
+                  About {about.path}
+                  {about.selection ? " (highlighted text)" : ""}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Leave the file out"
+                  onClick={() => setLeftOut(openKey)}
+                >
+                  <X className="size-3.5" aria-hidden />
+                </Button>
+              </>
+            ) : (
+              <Button type="button" variant="ghost" size="xs" onClick={() => setLeftOut(null)}>
+                Ask about {openFile.path}
+              </Button>
+            )}
           </div>
         )}
 

@@ -109,6 +109,10 @@ LaTeX and PDF files in it open there. Astryn only reaches folders you pick,
 never hidden files or links that lead outside, and it never overwrites a file
 that another program changed.
 
+With a file open, the assistant panel asks about that file. Highlight a part,
+say what to change, then accept or undo the marked changes. Notes on
+highlighted text are sent with your next message about the file.
+
 ### Local tasks
 
 - **A tracker that doesn't need Linear** — tasks live in SQLite as the source of truth, and can run alongside Linear or on their own.

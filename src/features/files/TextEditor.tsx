@@ -4,6 +4,7 @@ import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } f
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { markdown } from "@codemirror/lang-markdown";
+import { unifiedMergeView } from "@codemirror/merge";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { tags } from "@lezer/highlight";
@@ -46,15 +47,30 @@ type Props = {
   label: string;
   onChange: (value: string) => void;
   onSave: () => void;
+  /** The text to compare with; changes since then are marked. */
+  original?: string | null;
   /** The highlighted text, or "" when nothing is highlighted. */
   onSelect?: (text: string) => void;
 };
 
 /** A CodeMirror editor. Remount it (with `key`) to open another file. */
-export function TextEditor({ value, view, readOnly = false, label, onChange, onSave, onSelect }: Props) {
+const compare = (original: string | null) =>
+  original === null ? [] : unifiedMergeView({ original, mergeControls: false });
+
+export function TextEditor({
+  value,
+  view,
+  readOnly = false,
+  label,
+  original = null,
+  onChange,
+  onSave,
+  onSelect,
+}: Props) {
   const holder = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const locked = useRef(new Compartment());
+  const marks = useRef(new Compartment());
   const handlers = useRef({ onChange, onSave, onSelect });
   handlers.current = { onChange, onSave, onSelect };
 
@@ -82,6 +98,7 @@ export function TextEditor({ value, view, readOnly = false, label, onChange, onS
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ "aria-label": label }),
           locked.current.of([EditorState.readOnly.of(readOnly)]),
+          marks.current.of(compare(original)),
           theme,
           EditorView.updateListener.of((update) => {
             if (update.docChanged) handlers.current.onChange(update.state.doc.toString());
@@ -112,6 +129,10 @@ export function TextEditor({ value, view, readOnly = false, label, onChange, onS
   useEffect(() => {
     editor.current?.dispatch({ effects: locked.current.reconfigure([EditorState.readOnly.of(readOnly)]) });
   }, [readOnly]);
+
+  useEffect(() => {
+    editor.current?.dispatch({ effects: marks.current.reconfigure(compare(original)) });
+  }, [original]);
 
   return <div ref={holder} className="min-h-0 flex-1 overflow-hidden" />;
 }

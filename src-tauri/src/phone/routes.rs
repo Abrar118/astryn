@@ -261,7 +261,11 @@ impl Backend for TauriBackend {
         let app = self.app.clone();
         Box::pin(async move {
             let mut on_event = on_event;
-            chat::send(&app, channel_id, text, false, &mut |event| on_event(event)).await
+            // A phone can't reach files on this computer, so it never names one.
+            chat::send(&app, channel_id, text, false, None, &mut |event| {
+                on_event(event)
+            })
+            .await
         })
     }
 

@@ -8,9 +8,8 @@ use time::OffsetDateTime;
 
 use super::{AppState, CmdError};
 use crate::db::docs::DocNode;
-use crate::files::{folder, store};
+use crate::files::{edits, folder, store};
 use crate::google::calendar;
-use crate::modules::ModuleId;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,4 +139,93 @@ pub async fn save_file_text(
     state.require(crate::modules::ModuleId::Files)?;
     let root = root(&state, folder_id).await?;
     blocking(move || folder::save_text(&root, &path, &content, &fingerprint)).await
+}
+
+#[tauri::command]
+pub async fn list_file_edits(
+    state: State<'_, AppState>,
+    folder_id: i64,
+    path: String,
+) -> Result<Option<edits::Pending>, CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    edits::pending(&state.pool, folder_id, &path)
+        .await
+        .map_err(CmdError::Files)
+}
+
+#[tauri::command]
+pub async fn accept_file_edits(
+    state: State<'_, AppState>,
+    folder_id: i64,
+    path: String,
+) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    edits::accept(&state.pool, folder_id, &path)
+        .await
+        .map_err(CmdError::Files)
+}
+
+#[tauri::command]
+pub async fn undo_file_edits(
+    state: State<'_, AppState>,
+    folder_id: i64,
+    path: String,
+    all: bool,
+) -> Result<bool, CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    let root = root(&state, folder_id).await?;
+    edits::undo(&state.pool, folder_id, &root, &path, all)
+        .await
+        .map_err(CmdError::Files)
+}
+
+#[tauri::command]
+pub async fn list_file_notes(
+    state: State<'_, AppState>,
+    folder_id: i64,
+    path: String,
+) -> Result<Vec<store::NoteRow>, CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    store::notes(&state.pool, folder_id, &path)
+        .await
+        .map_err(CmdError::Files)
+}
+
+#[tauri::command]
+pub async fn add_file_note(
+    state: State<'_, AppState>,
+    folder_id: i64,
+    path: String,
+    page: Option<i64>,
+    quote: String,
+    comment: String,
+) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    // The path is only kept if it names a file in the folder.
+    let root = root(&state, folder_id).await?;
+    folder::resolve(&root, &path).map_err(CmdError::Files)?;
+    let now = calendar::format_instant(OffsetDateTime::now_utc());
+    store::add_note(&state.pool, folder_id, &path, page, &quote, &comment, &now)
+        .await
+        .map_err(CmdError::Files)
+}
+
+#[tauri::command]
+pub async fn set_file_note_done(
+    state: State<'_, AppState>,
+    id: i64,
+    done: bool,
+) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    store::set_note_done(&state.pool, id, done)
+        .await
+        .map_err(CmdError::Files)
+}
+
+#[tauri::command]
+pub async fn delete_file_note(state: State<'_, AppState>, id: i64) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    store::delete_note(&state.pool, id)
+        .await
+        .map_err(CmdError::Files)
 }

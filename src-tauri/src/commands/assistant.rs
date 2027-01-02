@@ -507,10 +507,11 @@ pub async fn assistant_send(
     channel_id: i64,
     text: String,
     replace: bool,
+    file: Option<crate::files::chat::FilePart>,
     on_event: Channel<ChatEvent>,
 ) -> Result<store::MessageRow, CmdError> {
     state.require(crate::modules::ModuleId::Llm)?;
-    chat::send(&app, channel_id, text, replace, &mut |event| {
+    chat::send(&app, channel_id, text, replace, file, &mut |event| {
         let _ = on_event.send(event);
     })
     .await

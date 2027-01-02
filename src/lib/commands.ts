@@ -1763,7 +1763,8 @@ export const assistantSend = (
   text: string,
   replace: boolean,
   onEvent: Channel<ChatEvent>,
-): Promise<AssistantMessage> => invoke("assistant_send", { channelId, text, replace, onEvent });
+  file: FilePart | null = null,
+): Promise<AssistantMessage> => invoke("assistant_send", { channelId, text, replace, file, onEvent });
 export const assistantCancel = (): Promise<void> => invoke("assistant_cancel");
 export const assistantHistory = (channelId: number): Promise<AssistantMessage[]> =>
   invoke("assistant_history", { channelId });
@@ -1959,3 +1960,45 @@ export const saveFileText = (
   content: string,
   fingerprint: string,
 ): Promise<string> => invoke("save_file_text", { folderId, path, content, fingerprint });
+
+/** What the assistant changed in a file and the owner has not yet accepted or undone. */
+export interface FileEdits {
+  /** The text before the first of these changes; empty for a new file. */
+  original: string;
+  count: number;
+  created: boolean;
+}
+export const listFileEdits = (folderId: number, path: string): Promise<FileEdits | null> =>
+  invoke("list_file_edits", { folderId, path });
+export const acceptFileEdits = (folderId: number, path: string): Promise<void> =>
+  invoke("accept_file_edits", { folderId, path });
+/** Returns true when undoing removed a file the assistant had made. */
+export const undoFileEdits = (folderId: number, path: string, all: boolean): Promise<boolean> =>
+  invoke("undo_file_edits", { folderId, path, all });
+
+export interface FileNote {
+  id: number;
+  page: number | null;
+  quote: string;
+  comment: string;
+  status: "open" | "done";
+}
+export const listFileNotes = (folderId: number, path: string): Promise<FileNote[]> =>
+  invoke("list_file_notes", { folderId, path });
+export const addFileNote = (
+  folderId: number,
+  path: string,
+  page: number | null,
+  quote: string,
+  comment: string,
+): Promise<void> => invoke("add_file_note", { folderId, path, page, quote, comment });
+export const setFileNoteDone = (id: number, done: boolean): Promise<void> =>
+  invoke("set_file_note_done", { id, done });
+export const deleteFileNote = (id: number): Promise<void> => invoke("delete_file_note", { id });
+
+/** The open file a chat message is about. */
+export interface FilePart {
+  folderId: number;
+  path: string;
+  selection: string | null;
+}

@@ -53,6 +53,7 @@ vi.mock("@/lib/modules", () => ({
 }));
 vi.mock("@/lib/commands", () => commands);
 
+import { setOpenContext } from "@/features/files/openContext";
 import { ChatTab } from "./ChatTab";
 
 type TestChannel = { onmessage?: (event: ChatEvent) => void };
@@ -312,6 +313,29 @@ describe("ChatTab", () => {
     expect(container.querySelector(".activity img, .activity a")).toBeNull();
   });
 
+  it("saves the open file first and sends it with the message", async () => {
+    const order: string[] = [];
+    const save = vi.fn(async () => void order.push("save"));
+    commands.assistantSend.mockImplementation(async () => {
+      order.push("send");
+      return { id: 11, role: "assistant", content: "Done.", createdAt: "2027-01-02T10:00:00Z" };
+    });
+    setOpenContext({ folderId: 3, path: "a.md", selection: "one line", save });
+    renderChat();
+    expect(await screen.findByText("About a.md (highlighted text)")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Shorten it" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => expect(order).toEqual(["save", "send"]));
+    expect(commands.assistantSend).toHaveBeenCalledWith(1, "Shorten it", false, expect.anything(), {
+      folderId: 3,
+      path: "a.md",
+      selection: "one line",
+    });
+    setOpenContext(null);
+  });
+
   it("keeps the text in the box on failure and offers to set up or start the server", async () => {
     commands.modelServerStatus.mockResolvedValue(BASE_SERVER);
     commands.assistantSend.mockRejectedValueOnce("The model server isn't running.");
@@ -358,7 +382,7 @@ describe("ChatTab", () => {
       expect(commands.startModelServer).toHaveBeenCalledTimes(1);
       expect(commands.assistantSend).toHaveBeenCalledTimes(2);
     });
-    expect(commands.assistantSend).toHaveBeenLastCalledWith(1, "What is due?", false, expect.anything());
+    expect(commands.assistantSend).toHaveBeenLastCalledWith(1, "What is due?", false, expect.anything(), null);
   });
 
   it("asks before replacing another loaded model and sends replace=true only after clicking Replace", async () => {
@@ -380,7 +404,7 @@ describe("ChatTab", () => {
 
     expect(await screen.findByText("llama-3 is loaded. Replace it with Qwen?")).toBeInTheDocument();
     expect(commands.assistantSend).toHaveBeenCalledTimes(1);
-    expect(commands.assistantSend).toHaveBeenNthCalledWith(1, 1, "Check mail", false, expect.anything());
+    expect(commands.assistantSend).toHaveBeenNthCalledWith(1, 1, "Check mail", false, expect.anything(), null);
     expect(textarea.value).toBe("Check mail");
 
     // Cancel keeps the text and does not retry.
@@ -394,7 +418,7 @@ describe("ChatTab", () => {
     fireEvent.click(replaceBtn);
 
     await waitFor(() => {
-      expect(commands.assistantSend).toHaveBeenLastCalledWith(1, "Check mail", true, expect.anything());
+      expect(commands.assistantSend).toHaveBeenLastCalledWith(1, "Check mail", true, expect.anything(), null);
     });
   });
 
@@ -445,7 +469,7 @@ describe("ChatTab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
     await waitFor(() => {
-      expect(commands.assistantSend).toHaveBeenCalledWith(2, "Plan sprint", false, expect.anything());
+      expect(commands.assistantSend).toHaveBeenCalledWith(2, "Plan sprint", false, expect.anything(), null);
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Work" }));
@@ -615,7 +639,7 @@ describe("ChatTab", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => {
-      expect(commands.assistantSend).toHaveBeenLastCalledWith(1, "Retry me", false, expect.anything());
+      expect(commands.assistantSend).toHaveBeenLastCalledWith(1, "Retry me", false, expect.anything(), null);
     });
   });
 });

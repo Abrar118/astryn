@@ -1,12 +1,25 @@
-import { lazy, Suspense, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { gooeyToast } from "goey-toast";
 import { Button } from "@/components/ui/button";
-import { errorText, fileFingerprint, readFilePdf, readFileText, saveFileText, type TextFile } from "@/lib/commands";
+import {
+  acceptFileEdits,
+  errorText,
+  fileFingerprint,
+  listFileEdits,
+  readFilePdf,
+  readFileText,
+  saveFileText,
+  undoFileEdits,
+  type TextFile,
+} from "@/lib/commands";
 import { draftKey, draftsVersion, getDraft, setDraft, subscribeDrafts } from "./drafts";
+import { EditsBar } from "./EditsBar";
 import { fileView } from "./kinds";
+import { Notes } from "./Notes";
+import { setOpenContext } from "./openContext";
 import { TextEditor } from "./TextEditor";
 
 const PdfViewer = lazy(() => import("@/features/docs/PdfViewer"));
@@ -19,6 +32,7 @@ export const FILE_KEYS = {
   list: (folderId: number) => ["files", "list", folderId] as const,
   text: (folderId: number, path: string) => ["files", "text", folderId, path] as const,
   disk: (folderId: number, path: string) => ["files", "disk", folderId, path] as const,
+  edits: (folderId: number, path: string) => ["files", "edits", folderId, path] as const,
   pdf: (folderId: number, path: string, version: string) => ["files", "pdf", folderId, path, version] as const,
 };
 
@@ -71,15 +85,7 @@ function PdfFile({ folderId, path }: { folderId: number; path: string }) {
   );
 }
 
-function TextFileView({
-  folderId,
-  path,
-  onSelect,
-}: {
-  folderId: number;
-  path: string;
-  onSelect?: (text: string) => void;
-}) {
+function TextFileView({ folderId, path }: { folderId: number; path: string }) {
   const qc = useQueryClient();
   const view = fileView(path)!;
   const key = draftKey(folderId, path);
@@ -95,6 +101,19 @@ function TextFileView({
     retry: false,
   });
   const disk = useDisk(folderId, path);
+  const edits = useQuery({
+    queryKey: FILE_KEYS.edits(folderId, path),
+    queryFn: () => listFileEdits(folderId, path),
+    refetchOnMount: "always",
+  });
+  const [selection, setSelection] = useState("");
+
+  // The chat reads the newest save function, so it is kept in a ref.
+  const saveRef = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    setOpenContext({ folderId, path, selection, save: () => saveRef.current() });
+    return () => setOpenContext(null);
+  }, [folderId, path, selection]);
 
   if (file.error) {
     return (
@@ -115,11 +134,10 @@ function TextFileView({
     else setDraft(key, { content: next, base });
   };
 
-  const save = async () => {
+  /** Writes unsaved typing. Rejects when the file can't be written. */
+  const write = async () => {
     const current = getDraft(key);
-    if (!current || readOnly || saving) return;
-    setSaving(true);
-    try {
+    if (!current || readOnly) return;
       const fingerprint = await saveFileText(folderId, path, current.content, current.base);
       qc.setQueryData<TextFile>(FILE_KEYS.text(folderId, path), {
         content: current.content,
@@ -130,12 +148,42 @@ function TextFileView({
       // Anything typed while saving stays unsaved, on top of what was written.
       const now = getDraft(key);
       setDraft(key, now && now.content !== current.content ? { content: now.content, base: fingerprint } : null);
+  };
+  saveRef.current = write;
+
+  const save = async () => {
+    if (!getDraft(key) || readOnly || saving) return;
+    setSaving(true);
+    try {
+      await write();
     } catch (err) {
       gooeyToast.error("Couldn't save the file", { description: errorText(err) });
       void disk.refetch();
     } finally {
       setSaving(false);
     }
+  };
+
+  const closeEdits = async (action: () => Promise<unknown>) => {
+    try {
+      await action();
+    } catch (err) {
+      gooeyToast.error("Couldn't undo", { description: errorText(err) });
+    }
+    await qc.invalidateQueries({ queryKey: ["files"] });
+  };
+
+  const undo = async (all: boolean) => {
+    if (draft) {
+      gooeyToast.error("Save or reload your typing first");
+      return;
+    }
+    await closeEdits(() => undoFileEdits(folderId, path, all));
+  };
+
+  /** Keeps unsaved typing after the file changed, so that saving writes it. */
+  const keepMine = () => {
+    if (draft && disk.data) setDraft(key, { content: draft.content, base: disk.data });
   };
 
   const reload = async () => {
@@ -164,12 +212,24 @@ function TextFileView({
           <span className="min-w-0 flex-1">
             This file changed on disk.{draft ? " Reloading drops your unsaved edits." : ""}
           </span>
+          {draft && (
+            <Button type="button" variant="outline" size="xs" onClick={keepMine}>
+              Keep my text
+            </Button>
+          )}
           <Button type="button" variant="outline" size="xs" onClick={() => void reload()}>
             Reload
           </Button>
         </Notice>
       )}
       {file.data.readOnly && <Notice>{file.data.readOnly}</Notice>}
+      {edits.data && (
+        <EditsBar
+          edits={edits.data}
+          onAccept={() => closeEdits(() => acceptFileEdits(folderId, path))}
+          onUndo={undo}
+        />
+      )}
       {preview ? (
         <div className="astryn-prose min-h-0 flex-1 overflow-y-auto px-5 py-3">
           <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: ({ alt }) => <span>{alt ?? ""}</span> }}>
@@ -185,25 +245,19 @@ function TextFileView({
           readOnly={readOnly}
           onChange={onChange}
           onSave={() => void save()}
-          onSelect={onSelect}
+          onSelect={setSelection}
+          original={edits.data?.original ?? null}
         />
       )}
+      <Notes folderId={folderId} path={path} selection={selection} />
     </div>
   );
 }
 
-export function OpenFile({
-  folderId,
-  path,
-  onSelect,
-}: {
-  folderId: number;
-  path: string;
-  onSelect?: (text: string) => void;
-}) {
+export function OpenFile({ folderId, path }: { folderId: number; path: string }) {
   return fileView(path) === "pdf" ? (
     <PdfFile folderId={folderId} path={path} />
   ) : (
-    <TextFileView key={draftKey(folderId, path)} folderId={folderId} path={path} onSelect={onSelect} />
+    <TextFileView key={draftKey(folderId, path)} folderId={folderId} path={path} />
   );
 }
