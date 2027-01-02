@@ -23,6 +23,8 @@ pub const GMAIL_READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly
 /// Read, send, label and archive, but not delete for good. Asked instead of
 /// read-only while the assistant may change Gmail.
 pub const GMAIL_MODIFY: &str = "https://www.googleapis.com/auth/gmail.modify";
+/// Asked only while the owner lets the assistant send chat messages.
+pub const CHAT_CREATE: &str = "https://www.googleapis.com/auth/chat.messages.create";
 pub const CLASSROOM_COURSES_READONLY: &str =
     "https://www.googleapis.com/auth/classroom.courses.readonly";
 pub const CLASSROOM_COURSEWORK_ME_READONLY: &str =
@@ -125,6 +127,7 @@ fn extra_for(m: ModuleId, extra: &[&'static str]) -> Vec<&'static str> {
     let owned = match m {
         ModuleId::GoogleCalendar => CALENDAR_EVENTS,
         ModuleId::Gmail => GMAIL_MODIFY,
+        ModuleId::GoogleChat => CHAT_CREATE,
         _ => return Vec::new(),
     };
     extra.iter().copied().filter(|s| *s == owned).collect()

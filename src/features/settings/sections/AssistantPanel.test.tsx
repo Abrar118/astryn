@@ -56,7 +56,7 @@ const baseSettings: AssistantSettings = {
   briefTimes: [],
   idleMinutes: 5,
   calendarWrite: false,
-  gmailWrite: false,
+  gmailWrite: false, chatWrite: false,
   checkMinutes: 0,
 };
 
@@ -218,7 +218,7 @@ describe("AssistantPanel", () => {
       briefTimes: ["08:30", "17:00"],
       idleMinutes: 15,
       calendarWrite: false,
-      gmailWrite: false,
+      gmailWrite: false, chatWrite: false,
       checkMinutes: 0,
     };
     commands.assistantStatus.mockResolvedValue({ ...baseStatus, enabled: false, router: "off" });
@@ -239,7 +239,7 @@ describe("AssistantPanel", () => {
       briefTimes: ["08:30", "17:00"],
       idleMinutes: 15,
       calendarWrite: false,
-      gmailWrite: false,
+      gmailWrite: false, chatWrite: false,
       checkMinutes: 0,
     });
   });
@@ -250,7 +250,7 @@ describe("AssistantPanel", () => {
       briefTimes: ["08:30"],
       idleMinutes: 10,
       calendarWrite: false,
-      gmailWrite: false,
+      gmailWrite: false, chatWrite: false,
       checkMinutes: 0,
     };
     commands.getAssistantSettings.mockResolvedValue(initial);
@@ -271,7 +271,7 @@ describe("AssistantPanel", () => {
         briefTimes: ["08:30"],
         idleMinutes: 10,
         calendarWrite: true,
-        gmailWrite: false,
+        gmailWrite: false, chatWrite: false,
         checkMinutes: 0,
       });
     });
@@ -341,7 +341,7 @@ describe("AssistantPanel", () => {
         briefTimes: ["09:00", "18:00"],
         idleMinutes: 5,
         calendarWrite: false,
-        gmailWrite: false,
+        gmailWrite: false, chatWrite: false,
         checkMinutes: 30,
       });
     });

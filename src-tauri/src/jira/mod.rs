@@ -2,6 +2,7 @@
 //! error taxonomy and site-URL validation. Read-only: nothing here writes to Jira.
 
 pub mod adf;
+pub mod create;
 pub mod issues;
 
 use std::sync::atomic::AtomicU64;
@@ -190,8 +191,9 @@ impl JiraClient {
     }
 
     pub async fn call(&self, conn: &JiraConn, req: JiraRequest) -> Result<Value, JiraError> {
-        let allowed =
-            req.path.starts_with("/rest/api/3/") || req.path.starts_with("/rest/agile/1.0/");
+        let allowed = ["/rest/api/3/", "/rest/agile/1.0/", "/rest/software/1.0/"]
+            .iter()
+            .any(|prefix| req.path.starts_with(prefix));
         if !allowed || req.path.contains("//") {
             return Err(JiraError::Malformed);
         }

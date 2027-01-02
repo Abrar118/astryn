@@ -12,7 +12,7 @@ use time::{Duration, OffsetDateTime};
 
 use super::calendar::{format_instant, parse_instant};
 
-const API: &str = "https://chat.googleapis.com/v1";
+pub const API: &str = "https://chat.googleapis.com/v1";
 
 /// Nothing older than this is "unread", even in a space that was never read.
 pub const LOOKBACK_DAYS: i64 = 14;

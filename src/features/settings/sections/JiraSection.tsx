@@ -8,7 +8,9 @@ import { ConnectionReadout, SettingsPanel, SettingsZone } from "../SettingsPanel
 import {
   clearJiraCredentials,
   errorText,
+  getJiraBoards,
   getJiraStatus,
+  setJiraBoard,
   setJiraCredentials,
   setJiraProjects,
   testJiraConnection,
@@ -98,6 +100,46 @@ function ProjectPicker({ saved }: { saved: string[] }) {
   );
 }
 
+/** For spaces with more than one board: the one Astryn shows and creates tickets on. */
+function BoardPicker({ projectKeys }: { projectKeys: string[] }) {
+  const qc = useQueryClient();
+  const queryKey = ["jira-boards", projectKeys.join(",")];
+  const { data } = useQuery({ queryKey, queryFn: getJiraBoards, enabled: projectKeys.length > 0 });
+  const choose = useMutation({
+    mutationFn: (v: { key: string; board: string | null }) => setJiraBoard(v.key, v.board),
+    onSuccess: () => qc.invalidateQueries({ queryKey }),
+    onError: (err) => gooeyToast.error("Could not save the board", { description: errorText(err) }),
+  });
+  const several = (data ?? []).filter((space) => space.boards.length > 1);
+  if (several.length === 0) return null;
+
+  return (
+    <SettingsZone title="Boards" hint="Pick the board for each space that has more than one.">
+      {several.map((space) => (
+        <label key={space.projectKey} className="flex items-center justify-between gap-3">
+          <span className="font-mono text-[12px] text-muted-foreground">{space.projectKey}</span>
+          <select
+            aria-label={`Board for ${space.projectKey}`}
+            value={space.chosen ?? ""}
+            disabled={choose.isPending}
+            onChange={(e) =>
+              choose.mutate({ key: space.projectKey, board: e.currentTarget.value || null })
+            }
+            className="dash-control rounded-md bg-foreground/[0.06] px-2 py-1 text-[12px] text-foreground"
+          >
+            <option value="">Not picked</option>
+            {space.boards.map((board) => (
+              <option key={board.id} value={board.id}>
+                {board.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
+    </SettingsZone>
+  );
+}
+
 export function JiraSection() {
   const qc = useQueryClient();
   const [site, setSite] = useState<string | null>(null);
@@ -160,7 +202,7 @@ export function JiraSection() {
 
   return (
     <>
-      <SectionHeader title="Jira" description="Shows Jira Cloud tickets, read-only. Edit them in Jira." />
+      <SectionHeader title="Jira" description="Shows Jira Cloud tickets. The assistant changes one only after your OK." />
       <SettingsPanel label="Jira connection">
         <ConnectionReadout
           state={status?.state}
@@ -222,14 +264,15 @@ export function JiraSection() {
             />
           </div>
           <p className="text-[12px] text-muted-foreground sm:col-span-2">
-            Create a classic API token at id.atlassian.com (Security, API tokens). Astryn only reads: it needs the{" "}
-            <code>read:jira-work</code> and <code>read:jira-user</code> permissions and never writes to Jira.
+            Create a classic API token at id.atlassian.com (Security, API tokens). It acts as your account, so
+            Astryn writes only what you approve: comments, status moves and new tickets.
           </p>
           <div className="sm:col-span-2">
             <Button type="submit" disabled={busy}>Save Jira credentials</Button>
           </div>
         </form>
         {status && status.state !== "not_configured" && <ProjectPicker saved={status.projectKeys} />}
+        {status?.state === "connected" && <BoardPicker projectKeys={status.projectKeys} />}
       </SettingsPanel>
     </>
   );

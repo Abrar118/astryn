@@ -301,12 +301,19 @@ where
             Err(e) if fatal(&e) => return Err(e),
             Err(_) => continue,
         };
+        let chosen = jdb::chosen_board(pool, key).await.ok().flatten();
         let board = async {
-            let list = fetch(JiraRequest::get(format!(
-                "/rest/agile/1.0/board?projectKeyOrId={key}&maxResults=1"
-            )))
-            .await?;
-            let id = parse_first_board_id(&list).ok_or(JiraError::Api)?;
+            // The owner's pick, else the first board of the space.
+            let id = match chosen {
+                Some(id) => id,
+                None => {
+                    let list = fetch(JiraRequest::get(format!(
+                        "/rest/agile/1.0/board?projectKeyOrId={key}&maxResults=1"
+                    )))
+                    .await?;
+                    parse_first_board_id(&list).ok_or(JiraError::Api)?
+                }
+            };
             let config = fetch(JiraRequest::get(format!(
                 "/rest/agile/1.0/board/{id}/configuration"
             )))
@@ -553,6 +560,79 @@ fn runner(
         let (client, conn) = (client.clone(), conn.clone());
         Box::pin(async move { client.call(&conn, req).await })
     }
+}
+
+/// One connected request, with the rate limit armed on a 429.
+pub(crate) async fn jira_call(
+    state: &AppState,
+    req: JiraRequest,
+) -> Result<serde_json::Value, JiraError> {
+    let conn = load_conn(state.jira.credentials.clone(), &state.pool)
+        .await
+        .map_err(|_| JiraError::Auth)?;
+    if now_epoch() < state.jira.rate_limited_until.load(Ordering::SeqCst) {
+        return Err(JiraError::RateLimited(None));
+    }
+    let result = state.jira.client.call(&conn, req).await;
+    if let Err(JiraError::RateLimited(secs)) = &result {
+        arm_rate_limit(*secs, &state.jira.rate_limited_until);
+    }
+    result
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceBoards {
+    pub project_key: String,
+    pub boards: Vec<crate::jira::create::Named>,
+    pub chosen: Option<String>,
+}
+
+/// The boards of each picked space. A space whose boards can't be read has none.
+#[tauri::command]
+pub async fn get_jira_boards(state: State<'_, AppState>) -> Result<Vec<SpaceBoards>, CmdError> {
+    state.require(crate::modules::ModuleId::Jira)?;
+    let keys = jdb::load_project_keys(&state.pool).await.map_err(db_err)?;
+    let mut out = Vec::new();
+    for key in keys.into_iter().filter(|k| valid_project_key(k)) {
+        let path = format!("/rest/agile/1.0/board?projectKeyOrId={key}&maxResults=50");
+        let boards = jira_call(&state, JiraRequest::get(path))
+            .await
+            .and_then(|v| crate::jira::create::parse_boards(&v))
+            .unwrap_or_default();
+        let chosen = jdb::chosen_board(&state.pool, &key)
+            .await
+            .map_err(db_err)?
+            .map(|id| id.to_string());
+        out.push(SpaceBoards {
+            project_key: key,
+            boards,
+            chosen,
+        });
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn set_jira_board(
+    state: State<'_, AppState>,
+    project_key: String,
+    board_id: Option<String>,
+) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Jira)?;
+    if !valid_project_key(&project_key) {
+        return Err(CmdError::InvalidInput);
+    }
+    let board = board_id
+        .map(|id| id.parse::<i64>().map_err(|_| CmdError::InvalidInput))
+        .transpose()?;
+    jdb::choose_board(&state.pool, &project_key, board)
+        .await
+        .map_err(db_err)?;
+    // The next sync lays the columns out again from the picked board.
+    crate::db::save_setting(&state.pool, jdb::COLUMNS_SYNCED_KEY, "0")
+        .await
+        .map_err(db_err)
 }
 
 #[tauri::command]

@@ -18,7 +18,9 @@
 //! memory with their expiry and are never persisted or returned to TypeScript.
 
 pub mod calendar;
+pub mod calendar_edit;
 pub mod chat;
+pub mod chat_send;
 pub mod classroom;
 pub mod client;
 pub mod drive;

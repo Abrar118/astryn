@@ -626,6 +626,19 @@ pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
             Ok(out)
         }
         "archive_mail" => Ok(archive(args)?.summary()),
+        "create_jira_ticket" => Ok(jira_ticket(args)?.summary_line()),
+        "move_jira_to_board" => Ok(jira_move(args)?.summary_line()),
+        "update_calendar_event" | "delete_calendar_event" => {
+            Ok(event_action(kind, args)?.summary())
+        }
+        "send_chat_message" => {
+            let message = chat_message(args)?;
+            Ok(format!(
+                "Send to {} in Google Chat: {}",
+                message.conversation,
+                tasks::text_preview(&message.text)
+            ))
+        }
         "add_container_package" => Ok(format!(
             "Add the Python package {}=={} to the tools container",
             req_str(obj, "name")?,
@@ -908,6 +921,18 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
     if kind == "archive_mail" {
         return archive(args)?.check();
     }
+    if matches!(kind, "update_calendar_event" | "delete_calendar_event") {
+        return event_action(kind, args).map(|_| ());
+    }
+    if kind == "send_chat_message" {
+        return chat_message(args)?.check();
+    }
+    if kind == "create_jira_ticket" {
+        return jira_ticket(args)?.check();
+    }
+    if kind == "move_jira_to_board" {
+        return jira_move(args)?.check();
+    }
     if kind == "add_container_package" {
         let package: crate::files::container::Package =
             serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())?;
@@ -1108,7 +1133,15 @@ pub async fn propose(
     }
     if matches!(
         kind,
-        "add_container_package" | "send_mail" | "reply_mail" | "archive_mail"
+        "add_container_package"
+            | "send_mail"
+            | "reply_mail"
+            | "archive_mail"
+            | "update_calendar_event"
+            | "delete_calendar_event"
+            | "send_chat_message"
+            | "create_jira_ticket"
+            | "move_jira_to_board"
     ) {
         let summary = summarize(kind, args)?;
         return store_pending(pool, kind, args, summary, now).await;
@@ -1747,6 +1780,56 @@ fn outgoing(args: &Value) -> Result<crate::google::gmail_send::Outgoing, String>
     serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())
 }
 
+fn jira_ticket(args: &Value) -> Result<crate::jira::create::Ticket, String> {
+    serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())
+}
+
+fn jira_move(args: &Value) -> Result<crate::jira::create::Move, String> {
+    serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())
+}
+
+/// Creates the approved ticket. One that lands in the backlog gets a second
+/// card, which moves it onto the board only if the owner approves that too.
+pub(crate) async fn run_create_jira_ticket<F, Fut>(
+    pool: &SqlitePool,
+    ticket: &crate::jira::create::Ticket,
+    now: &str,
+    send: F,
+) -> Result<String, String>
+where
+    F: Fn(JiraRequest) -> Fut,
+    Fut: Future<Output = Result<Value, JiraError>>,
+{
+    let mut created = crate::jira::create::create(ticket, send).await?;
+    if let (true, Some(board_id)) = (created.in_backlog, ticket.board_id) {
+        let next = json!({ "key": created.key, "boardId": board_id, "board": ticket.board });
+        // The ticket exists either way, so a card that can't be saved is no failure.
+        if Box::pin(propose(pool, "move_jira_to_board", &next, now))
+            .await
+            .is_ok()
+        {
+            created
+                .message
+                .push_str(" A card to move it onto the board is waiting for you.");
+        }
+    }
+    Ok(created.message)
+}
+
+fn chat_message(args: &Value) -> Result<crate::google::chat_send::Message, String> {
+    serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())
+}
+
+/// A calendar change and a delete must not be approved as each other.
+fn event_action(kind: &str, args: &Value) -> Result<crate::google::calendar_edit::Action, String> {
+    let action: crate::google::calendar_edit::Action =
+        serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())?;
+    if action.changes.is_some() != (kind == "update_calendar_event") {
+        return Err("Invalid arguments.".to_string());
+    }
+    Ok(action)
+}
+
 fn archive(args: &Value) -> Result<crate::assistant::mail_actions::Archive, String> {
     serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())
 }
@@ -1893,6 +1976,7 @@ pub async fn approve(
     let llm_on = state.module_active(ModuleId::Llm);
     let files_on = state.module_active(ModuleId::Files);
     let gmail_on = tools::gmail_write_active(&state).await;
+    let chat_on = tools::chat_write_active(&state).await;
     let peeked_task_module = store::get_approval(&state.pool, id)
         .await
         .ok()
@@ -1928,6 +2012,9 @@ pub async fn approve(
             "set_reminder" | "complete_reminder" | "reopen_reminder" | "delete_reminder" => llm_on,
             "add_container_package" => files_on,
             "send_mail" | "reply_mail" | "archive_mail" => gmail_on,
+            "update_calendar_event" | "delete_calendar_event" => cal_enabled,
+            "send_chat_message" => chat_on,
+            "create_jira_ticket" | "move_jira_to_board" => jira_ready,
             _ => agent_tools::tools::find(&state, kind).is_some(),
         },
         |kind, value| async move {
@@ -2307,6 +2394,68 @@ pub async fn approve(
                     },
                 )
                 .await
+            } else if kind == "update_calendar_event" || kind == "delete_calendar_event" {
+                if !cal_enabled {
+                    return Err(MODULE_OFF_MSG.to_string());
+                }
+                let action = event_action(&kind, &value)?;
+                let handle = app_for_run
+                    .state::<AppState>()
+                    .google
+                    .account(&action.account_id);
+                let get = handle.clone();
+                let done = crate::google::calendar_edit::run(
+                    &action,
+                    |url| async move { get.get_json(&url).await },
+                    |method, url, body| async move {
+                        handle.send_json(method, &url, body.as_ref()).await
+                    },
+                )
+                .await;
+                let _ = app_for_run.emit("agent-data-changed", ());
+                done
+            } else if kind == "create_jira_ticket" || kind == "move_jira_to_board" {
+                if !jira_ready {
+                    return Err(MODULE_OFF_MSG.to_string());
+                }
+                let state = app_for_run.state::<AppState>();
+                let call = |req| crate::commands::jira::jira_call(&state, req);
+                if kind == "move_jira_to_board" {
+                    return jira_move(&value)?.run(call).await;
+                }
+                let done = run_create_jira_ticket(
+                    &pool_for_mem,
+                    &jira_ticket(&value)?,
+                    &now_for_mem,
+                    call,
+                )
+                .await;
+                let _ = app_for_run.emit(APPROVALS_CHANGED_EVENT, ());
+                done
+            } else if kind == "send_chat_message" {
+                if !chat_on {
+                    return Err(MODULE_OFF_MSG.to_string());
+                }
+                let message = chat_message(&value)?;
+                let account = crate::db::google::load_account(&pool_for_mem, &message.account_id)
+                    .await
+                    .map_err(|_| "Internal error.".to_string())?
+                    .filter(|a| a.services.contains(&ModuleId::GoogleChat))
+                    .ok_or_else(|| "That account isn't connected any more.".to_string())?;
+                if !account.scopes.iter().any(|s| s == scopes::CHAT_CREATE) {
+                    return Err(
+                        "Sign in to that Google account again in Settings to let Astryn send messages."
+                            .to_string(),
+                    );
+                }
+                let handle = app_for_run.state::<AppState>().google.account(&account.id);
+                message
+                    .send(|url, body| async move {
+                        handle
+                            .send_json(reqwest::Method::POST, &url, Some(&body))
+                            .await
+                    })
+                    .await
             } else if kind == "archive_mail" {
                 if !gmail_on {
                     return Err(MODULE_OFF_MSG.to_string());
@@ -2527,6 +2676,75 @@ mod tests {
         let mut none = args.clone();
         none["threads"] = json!([]);
         assert!(propose(&pool, "archive_mail", &none, now).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_ticket_is_made_once_on_approval_and_a_backlog_landing_offers_a_move() {
+        let (_dir, pool) = temp_pool().await;
+        let now = "2027-01-02T10:00:00Z";
+        let args = json!({
+            "project": "APP", "issueTypeId": "1", "issueType": "Task",
+            "summary": "Fix login", "boardId": 7, "board": "App board"
+        });
+        let (id, summary) = propose(&pool, "create_jira_ticket", &args, now)
+            .await
+            .unwrap();
+        assert_eq!(summary, "Create Task in APP: Fix login");
+        let row = store::get_approval(&pool, id).await.unwrap().unwrap();
+        let posts = Arc::new(AtomicUsize::new(0));
+        for attempt in 0..2 {
+            let (pool_run, posts) = (pool.clone(), posts.clone());
+            let done = approve_inner(
+                &pool,
+                id,
+                &digest(&row.kind, &row.payload),
+                OffsetDateTime::now_utc(),
+                |_| true,
+                |_, value| async move {
+                    run_create_jira_ticket(&pool_run, &jira_ticket(&value)?, now, |req| {
+                        if req.path == "/rest/api/3/issue" {
+                            posts.fetch_add(1, Ordering::SeqCst);
+                        }
+                        std::future::ready(Ok(json!({
+                            "key": "APP-1", "issues": [{ "key": "APP-1" }]
+                        })))
+                    })
+                    .await
+                },
+            )
+            .await;
+            assert_eq!(done.is_ok(), attempt == 0);
+        }
+        assert_eq!(posts.load(Ordering::SeqCst), 1);
+        let moves: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM assistant_approvals
+             WHERE kind = 'move_jira_to_board' AND status = 'pending'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(moves, 1);
+    }
+
+    #[tokio::test]
+    async fn an_event_change_and_a_delete_cannot_stand_in_for_each_other() {
+        let (_dir, pool) = temp_pool().await;
+        let now = "2027-01-02T10:00:00Z";
+        let delete = json!({
+            "accountId": "a1", "account": "me@x.example", "calendarId": "c", "eventId": "e",
+            "etag": "1", "event": "Lunch", "when": "today", "which": "only this one",
+            "notified": ["ann@x.example"]
+        });
+        let (_, summary) = propose(&pool, "delete_calendar_event", &delete, now)
+            .await
+            .unwrap();
+        assert_eq!(
+            summary,
+            "Delete \"Lunch\" (today), only this one. Notifies ann@x.example"
+        );
+        assert!(propose(&pool, "update_calendar_event", &delete, now)
+            .await
+            .is_err());
     }
 
     async fn temp_pool() -> (tempfile::TempDir, SqlitePool) {

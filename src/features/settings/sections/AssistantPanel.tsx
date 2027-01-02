@@ -152,6 +152,7 @@ export function AssistantPanel() {
         idleMinutes: settings.idleMinutes,
         calendarWrite: settings.calendarWrite,
         gmailWrite: settings.gmailWrite,
+        chatWrite: settings.chatWrite,
         checkMinutes: settings.checkMinutes,
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
@@ -177,6 +178,7 @@ export function AssistantPanel() {
         idleMinutes: settings.idleMinutes,
         calendarWrite: on,
         gmailWrite: settings.gmailWrite,
+        chatWrite: settings.chatWrite,
         checkMinutes: settings.checkMinutes,
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
@@ -200,6 +202,31 @@ export function AssistantPanel() {
         idleMinutes: settings.idleMinutes,
         calendarWrite: settings.calendarWrite,
         gmailWrite: on,
+        chatWrite: settings.chatWrite,
+        checkMinutes: settings.checkMinutes,
+      });
+      qc.setQueryData(ASSISTANT_KEYS.settings, saved);
+      void qc.invalidateQueries({ queryKey: ["google-status"] });
+    } catch (err) {
+      gooeyToast.error("Couldn't update the assistant", { description: errorText(err) });
+      void qc.invalidateQueries({ queryKey: ASSISTANT_KEYS.settings });
+      void qc.invalidateQueries({ queryKey: ["google-status"] });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleChatWrite = async (on: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const saved = await setAssistantSettings({
+        enabled: settings.enabled,
+        briefTimes: settings.briefTimes,
+        idleMinutes: settings.idleMinutes,
+        calendarWrite: settings.calendarWrite,
+        gmailWrite: settings.gmailWrite,
+        chatWrite: on,
         checkMinutes: settings.checkMinutes,
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
@@ -271,6 +298,7 @@ export function AssistantPanel() {
         idleMinutes,
         calendarWrite: settings.calendarWrite,
         gmailWrite: settings.gmailWrite,
+        chatWrite: settings.chatWrite,
         checkMinutes,
       });
       qc.setQueryData(ASSISTANT_KEYS.settings, saved);
@@ -408,6 +436,18 @@ export function AssistantPanel() {
         }
       />
       {settings.gmailWrite ? <MailSortPanel /> : null}
+      <SettingsZone
+        title="Let the assistant send chat messages"
+        hint="Google Chat only, asking you each time. That account must be signed in again once."
+        aside={
+          <Switch
+            label="Let the assistant send chat messages"
+            checked={settings.chatWrite}
+            disabled={busy}
+            onChange={(on) => void toggleChatWrite(on)}
+          />
+        }
+      />
       <SettingsZone
         title="May create calendar events"
         hint="Asks you each time. Calendar accounts must be reconnected once."

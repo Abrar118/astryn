@@ -653,6 +653,7 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "preview_mail_sort"
         | "set_mail_sort_sender"
         | "apply_mail_sort" => Some(ModuleId::Gmail),
+        "get_jira_boards" | "set_jira_board" => Some(ModuleId::Jira),
         "list_news"
         | "get_news_story"
         | "set_news_saved"

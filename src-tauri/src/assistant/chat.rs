@@ -202,6 +202,7 @@ pub fn build_system_prompt(
          For anything about the week or planning days, call get_week first; to move a task, use reschedule_task.\n\
          To email someone or to reply, use send_mail or reply_mail if you have them; they wait for the owner's approval. Never say a mail was sent unless its result says so.\n\
          To tidy mail, use label_mail or archive_mail if you have them; archive_mail waits for the owner's approval.\n\
+         To create a Jira ticket, change or delete an event, or send a chat message, use the matching tool if you have it; each waits for the owner's approval. Never guess a missing Jira field or which part of a repeating event is meant; ask.\n\
          To change Linear issues or Google Tasks, find the task first with find_tasks or get_week, read details with get_task, and check valid option ids with task_options before proposing create_task, edit_task, delete_task_item, or comment_on_linear_issue. Ask the owner when it is unclear which task is meant.\n\
          Use list_docs_sources and sync_docs to refresh local documentation copies when asked.\n\
          Use list_reminders for reminders; set_reminder, complete_reminder, reopen_reminder and delete_reminder require the owner's approval. To mark a Linear or Google task not done, use edit_task.\n\
@@ -1346,6 +1347,7 @@ For anything about the owner's mail, messages, tasks, calendar or files, look it
 For anything about the week or planning days, call get_week first; to move a task, use reschedule_task.
 To email someone or to reply, use send_mail or reply_mail if you have them; they wait for the owner's approval. Never say a mail was sent unless its result says so.\n\
 To tidy mail, use label_mail or archive_mail if you have them; archive_mail waits for the owner's approval.\n\
+To create a Jira ticket, change or delete an event, or send a chat message, use the matching tool if you have it; each waits for the owner's approval. Never guess a missing Jira field or which part of a repeating event is meant; ask.\n\
              To change Linear issues or Google Tasks, find the task first with find_tasks or get_week, read details with get_task, and check valid option ids with task_options before proposing create_task, edit_task, delete_task_item, or comment_on_linear_issue. Ask the owner when it is unclear which task is meant.
 Use list_docs_sources and sync_docs to refresh local documentation copies when asked.
 Use list_reminders for reminders; set_reminder, complete_reminder, reopen_reminder and delete_reminder require the owner's approval. To mark a Linear or Google task not done, use edit_task.

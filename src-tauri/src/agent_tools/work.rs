@@ -1002,3 +1002,140 @@ mod tests {
         assert!(list_linear_inbox(&off).await.is_err());
     }
 }
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FreeTimeArgs {
+    from: String,
+    to: String,
+    minutes: i64,
+    day_start: Option<String>,
+    day_end: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatSearchArgs {
+    query: String,
+    days: Option<i64>,
+}
+
+const MAX_FREE_DAYS: i64 = 14;
+
+fn clock_time(text: &str) -> Option<time::Time> {
+    let (h, m) = text.split_once(':')?;
+    time::Time::from_hms(h.parse().ok()?, m.parse().ok()?, 0).ok()
+}
+
+/// Free slots from Google's own busy times, across every shown calendar.
+pub async fn find_free_time(state: &AppState, args: Value) -> R {
+    use crate::google::calendar_edit::free_slots;
+    let a = parse::<FreeTimeArgs>(args)?;
+    let day = |t: &str| {
+        time::Date::parse(t, &time::format_description::well_known::Iso8601::DATE)
+            .map_err(|_| "Dates must be YYYY-MM-DD.".to_string())
+    };
+    let (first, last) = (day(&a.from)?, day(&a.to)?);
+    if last < first || (last - first).whole_days() > MAX_FREE_DAYS {
+        return Err("The range must be at most 14 days.".to_string());
+    }
+    if !(15..=480).contains(&a.minutes) {
+        return Err("minutes must be 15 to 480.".to_string());
+    }
+    let hour = |t: &Option<String>, default: &str| {
+        clock_time(t.as_deref().unwrap_or(default))
+            .ok_or_else(|| "Times must be HH:MM.".to_string())
+    };
+    let open = hour(&a.day_start, "09:00")?;
+    let close = hour(&a.day_end, "18:00")?;
+    if close <= open {
+        return Err("dayEnd must be after dayStart.".to_string());
+    }
+    let offset = crate::assistant::approvals::dhaka_offset();
+    let rfc = |t: time::OffsetDateTime| crate::google::calendar::format_instant(t);
+    let time_min = rfc(first.with_time(open).assume_offset(offset));
+    let time_max = rfc(last.with_time(close).assume_offset(offset));
+
+    let calendars = gdb::list_calendars(&state.pool)
+        .await
+        .map_err(|_| "Internal error.".to_string())?;
+    let mut by_account: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    for c in calendars.iter().filter(|c| c.selected) {
+        by_account.entry(&c.account_id).or_default().push(&c.id);
+    }
+    if by_account.is_empty() {
+        return Err("No calendar is shown in Astryn.".to_string());
+    }
+    let mut busy = Vec::new();
+    let mut not_covered = Vec::new();
+    for (account, ids) in by_account {
+        let items: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+        let body = json!({ "timeMin": time_min, "timeMax": time_max, "items": items });
+        let url = format!("{}/freeBusy", crate::google::calendar::API);
+        let reply = state
+            .google
+            .account(account)
+            .send_json(reqwest::Method::POST, &url, Some(&body))
+            .await
+            .map_err(|e| crate::commands::google::map_google_err(e).to_string())?;
+        for id in ids {
+            let calendar = &reply["calendars"][id];
+            if calendar.is_null() || calendar["errors"].is_array() {
+                not_covered.push(id.to_string());
+                continue;
+            }
+            for span in calendar["busy"].as_array().into_iter().flatten() {
+                let at = |key: &str| {
+                    span[key]
+                        .as_str()
+                        .and_then(crate::google::calendar::parse_instant)
+                };
+                if let (Some(start), Some(end)) = (at("start"), at("end")) {
+                    busy.push((start, end));
+                }
+            }
+        }
+    }
+    let slots = free_slots(
+        &busy,
+        (first, last),
+        (open, close),
+        offset,
+        time::OffsetDateTime::now_utc(),
+        a.minutes,
+    );
+    Ok(json!({ "free": slots, "calendarsNotCovered": not_covered }))
+}
+
+pub async fn search_chat_messages(state: &AppState, args: Value) -> R {
+    let a = parse::<ChatSearchArgs>(args)?;
+    let query = a.query.trim();
+    if query.chars().count() < 2 {
+        return Err("Search for at least 2 characters.".to_string());
+    }
+    let days = a.days.unwrap_or(30).clamp(1, 90);
+    let since = time::OffsetDateTime::now_utc() - time::Duration::days(days);
+    let (api, me) = google_chat::live_account(state)
+        .await
+        .map_err(|e| e.to_string())?;
+    let hits = google_chat::live_search(api.as_ref(), me.as_deref(), query, since)
+        .await
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<Value> = hits
+        .into_iter()
+        .map(|h| {
+            json!({
+                "spaceId": h.space_id,
+                "threadId": h.thread_id,
+                "conversation": h.conversation,
+                "from": h.who,
+                "time": h.time,
+                "text": cut_chars(&h.text, MAX_CHAT_SNIPPET_CHARS),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "messages": rows,
+        "note": "Only the most recently active conversations were searched."
+    }))
+}

@@ -585,6 +585,35 @@ pub fn definitions_with(
 fn jira_tool_definitions() -> Vec<Value> {
     vec![
         function_def(
+            "list_jira_create_options",
+            "What a new Jira ticket needs. With no project: the spaces and their boards. With project: its ticket types. With project and issueType: the fields the owner must give.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Space key, e.g. PROJ." },
+                    "issueType": { "type": "string" }
+                },
+                "additionalProperties": false
+            }),
+        ),
+        function_def(
+            "create_jira_ticket",
+            "Propose a new Jira ticket. Use list_jira_create_options first. Never invent a field value; ask the owner. Requires the owner's approval before anything is sent.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string" },
+                    "issueType": { "type": "string" },
+                    "summary": { "type": "string" },
+                    "description": { "type": "string" },
+                    "fields": { "type": "object", "description": "Other fields by name, e.g. {\"Priority\": \"High\"}." },
+                    "board": { "type": "string", "description": "Board name, when the space has several and the owner named one." }
+                },
+                "required": ["project", "issueType", "summary"],
+                "additionalProperties": false
+            }),
+        ),
+        function_def(
             "list_jira_transitions",
             "List available status transitions for a cached Jira ticket (id, name, toStatus).",
             json!({
@@ -624,6 +653,329 @@ fn jira_tool_definitions() -> Vec<Value> {
             }),
         ),
     ]
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateOptionsArgs {
+    project: Option<String>,
+    issue_type: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateTicketArgs {
+    project: String,
+    issue_type: String,
+    summary: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    fields: serde_json::Map<String, Value>,
+    board: Option<String>,
+}
+
+async fn jira_get(state: &AppState, path: String) -> Result<Value, String> {
+    crate::commands::jira::jira_call(state, JiraRequest::get(path))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// A space the owner picked for sync, by key.
+async fn picked_space(state: &AppState, key: &str) -> Result<String, String> {
+    let keys = jdb::load_project_keys(&state.pool)
+        .await
+        .map_err(|_| "Internal error.".to_string())?;
+    keys.iter()
+        .find(|k| k.eq_ignore_ascii_case(key.trim()))
+        .filter(|k| jira::create::valid_project_key(k))
+        .cloned()
+        .ok_or_else(|| format!("project must be one of: {}.", keys.join(", ")))
+}
+
+async fn space_boards(state: &AppState, key: &str) -> Vec<jira::create::Named> {
+    let path = format!("/rest/agile/1.0/board?projectKeyOrId={key}&maxResults=50");
+    match jira_get(state, path).await {
+        Ok(v) => jira::create::parse_boards(&v).unwrap_or_default(),
+        // No permission to see boards must not stop a ticket.
+        Err(_) => Vec::new(),
+    }
+}
+
+async fn issue_type(
+    state: &AppState,
+    project: &str,
+    wanted: &str,
+) -> Result<jira::create::Named, String> {
+    let path = format!("/rest/api/3/issue/createmeta/{project}/issuetypes?maxResults=100");
+    let types = jira::create::parse_issue_types(&jira_get(state, path).await?)
+        .map_err(|e| e.to_string())?;
+    types
+        .iter()
+        .find(|t| t.name.eq_ignore_ascii_case(wanted.trim()) || t.id == wanted.trim())
+        .cloned()
+        .ok_or_else(|| {
+            let names: Vec<&str> = types.iter().map(|t| t.name.as_str()).collect();
+            format!("issueType must be one of: {}.", names.join(", "))
+        })
+}
+
+async fn type_fields(
+    state: &AppState,
+    project: &str,
+    type_id: &str,
+) -> Result<Vec<jira::create::Field>, String> {
+    if !type_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(INVALID_ARGS.to_string());
+    }
+    let path =
+        format!("/rest/api/3/issue/createmeta/{project}/issuetypes/{type_id}?maxResults=100");
+    jira::create::parse_fields(&jira_get(state, path).await?).map_err(|e| e.to_string())
+}
+
+async fn create_options(state: &AppState, args: &Value) -> Result<String, String> {
+    let args: CreateOptionsArgs =
+        serde_json::from_value(args.clone()).map_err(|_| INVALID_ARGS.to_string())?;
+    let Some(project) = args.project else {
+        let keys = jdb::load_project_keys(&state.pool)
+            .await
+            .map_err(|_| "Internal error.".to_string())?;
+        let mut spaces = Vec::new();
+        for key in keys.iter().filter(|k| jira::create::valid_project_key(k)) {
+            let boards: Vec<String> = space_boards(state, key)
+                .await
+                .into_iter()
+                .map(|b| b.name)
+                .collect();
+            spaces.push(json!({ "project": key, "boards": boards }));
+        }
+        return Ok(json!({ "spaces": spaces }).to_string());
+    };
+    let project = picked_space(state, &project).await?;
+    let Some(wanted) = args.issue_type else {
+        let path = format!("/rest/api/3/issue/createmeta/{project}/issuetypes?maxResults=100");
+        let types = jira::create::parse_issue_types(&jira_get(state, path).await?)
+            .map_err(|e| e.to_string())?;
+        return Ok(json!({ "issueTypes": types }).to_string());
+    };
+    let kind = issue_type(state, &project, &wanted).await?;
+    let fields = type_fields(state, &project, &kind.id).await?;
+    let needed: Vec<String> = fields
+        .iter()
+        .filter(|f| jira::create::is_needed(f))
+        .map(jira::create::required_text)
+        .collect();
+    Ok(json!({ "mustAskTheOwnerFor": needed }).to_string())
+}
+
+/// Checks the ticket against what the space needs and picks its board.
+async fn draft_ticket(state: &AppState, args: &Value) -> Result<jira::create::Ticket, String> {
+    let args: CreateTicketArgs =
+        serde_json::from_value(args.clone()).map_err(|_| INVALID_ARGS.to_string())?;
+    let project = picked_space(state, &args.project).await?;
+    let kind = issue_type(state, &project, &args.issue_type).await?;
+    let fields = type_fields(state, &project, &kind.id).await?;
+    let (api, details) =
+        jira::create::build_fields(&fields, &args.fields, !args.description.trim().is_empty())?;
+    let boards = space_boards(state, &project).await;
+    let chosen = jdb::chosen_board(&state.pool, &project)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .map(|id| id.to_string());
+    let board = match args.board.as_deref().or(chosen.as_deref()) {
+        Some(wanted) => Some(
+            boards
+                .iter()
+                .find(|b| b.id == wanted || b.name.eq_ignore_ascii_case(wanted))
+                .ok_or_else(|| "That board isn't one of this space's boards.".to_string())?,
+        ),
+        None if boards.len() > 1 => {
+            let names: Vec<&str> = boards.iter().map(|b| b.name.as_str()).collect();
+            return Err(format!(
+                "This space has several boards. Ask the owner which one: {}.",
+                names.join(", ")
+            ));
+        }
+        None => boards.first(),
+    };
+    let ticket = jira::create::Ticket {
+        project,
+        issue_type_id: kind.id,
+        issue_type: kind.name,
+        summary: args.summary.trim().to_string(),
+        description: args.description,
+        fields: api,
+        details,
+        board_id: board.and_then(|b| b.id.parse().ok()),
+        board: board.map(|b| b.name.clone()).unwrap_or_default(),
+    };
+    ticket.check()?;
+    Ok(ticket)
+}
+
+/// Sending chat needs its own setting, which asks Google for the permission.
+pub(crate) async fn chat_write_active(state: &AppState) -> bool {
+    state.module_active(ModuleId::GoogleChat)
+        && engine::load_settings(&state.pool)
+            .await
+            .is_ok_and(|s| s.chat_write)
+}
+
+fn chat_tool_definitions() -> Vec<Value> {
+    vec![function_def(
+        "send_chat_message",
+        "Propose a Google Chat message to a conversation, or a reply in one of its threads. Take spaceId (the conversation id) from list_chats or search_chat_messages. Requires the owner's approval before anything is sent.",
+        json!({
+            "type": "object",
+            "properties": {
+                "spaceId": { "type": "string" },
+                "threadId": { "type": "string" },
+                "text": { "type": "string" }
+            },
+            "required": ["spaceId", "text"],
+            "additionalProperties": false
+        }),
+    )]
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SendChatArgs {
+    space_id: String,
+    thread_id: Option<String>,
+    text: String,
+}
+
+/// Turns a chat call into the exact message and conversation the owner sees.
+async fn draft_chat(state: &AppState, args: &Value) -> Result<google::chat_send::Message, String> {
+    let args: SendChatArgs =
+        serde_json::from_value(args.clone()).map_err(|_| INVALID_ARGS.to_string())?;
+    if !google::chat::valid_id(&args.space_id) {
+        return Err(INVALID_ARGS.to_string());
+    }
+    let account = google_db::accounts_for_service(&state.pool, ModuleId::GoogleChat)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "Google Chat isn't connected.".to_string())?;
+    let cached: Option<String> =
+        sqlx::query_scalar("SELECT name FROM google_chat_spaces WHERE id = ?1")
+            .bind(&args.space_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(|_| "Internal error.".to_string())?;
+    let conversation = match cached.filter(|n| !n.trim().is_empty()) {
+        Some(name) => name,
+        None => {
+            let (api, me) = crate::commands::google_chat::live_account(state)
+                .await
+                .map_err(|e| e.to_string())?;
+            crate::commands::google_chat::live_conversations(api.as_ref(), me.as_deref(), None)
+                .await
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|c| c.id == args.space_id)
+                .map(|c| c.name)
+                .ok_or_else(|| {
+                    "That conversation isn't among the recent ones, so its name can't be shown."
+                        .to_string()
+                })?
+        }
+    };
+    let message = google::chat_send::Message {
+        account_id: account.id,
+        space_id: args.space_id,
+        thread_id: args.thread_id,
+        conversation,
+        text: args.text,
+    };
+    message.check()?;
+    Ok(message)
+}
+
+fn calendar_change_definitions() -> Vec<Value> {
+    let guests = json!({ "type": "array", "items": { "type": "string" } });
+    let scope = json!({
+        "type": "string",
+        "enum": ["one", "series"],
+        "description": "For a repeating event: only this one, or the whole series. Ask the owner if unsure."
+    });
+    vec![
+        function_def(
+            "update_calendar_event",
+            "Propose changing an event: time, title, place, notes or guests. Take accountId, calendarId and id (as eventId) from get_calendar. Times are like create_calendar_event's. Requires the owner's approval.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "accountId": { "type": "string" },
+                    "calendarId": { "type": "string" },
+                    "eventId": { "type": "string" },
+                    "scope": scope,
+                    "title": { "type": "string" },
+                    "start": { "type": "string" },
+                    "end": { "type": "string" },
+                    "location": { "type": "string" },
+                    "description": { "type": "string" },
+                    "addGuests": guests,
+                    "removeGuests": guests
+                },
+                "required": ["accountId", "calendarId", "eventId"],
+                "additionalProperties": false
+            }),
+        ),
+        function_def(
+            "delete_calendar_event",
+            "Propose deleting an event or a whole series. Take accountId, calendarId and id (as eventId) from get_calendar. Requires the owner's approval.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "accountId": { "type": "string" },
+                    "calendarId": { "type": "string" },
+                    "eventId": { "type": "string" },
+                    "scope": scope
+                },
+                "required": ["accountId", "calendarId", "eventId"],
+                "additionalProperties": false
+            }),
+        ),
+    ]
+}
+
+/// Reads the event as it is now and describes the change.
+async fn draft_event_action(
+    state: &AppState,
+    name: &str,
+    args: &Value,
+) -> Result<google::calendar_edit::Action, String> {
+    let request: google::calendar_edit::Request =
+        serde_json::from_value(args.clone()).map_err(|_| INVALID_ARGS.to_string())?;
+    let account = google_db::load_account(&state.pool, &request.account_id)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .filter(|a| a.services.contains(&ModuleId::GoogleCalendar))
+        .ok_or_else(|| "That calendar account isn't connected.".to_string())?;
+    if !account
+        .scopes
+        .iter()
+        .any(|s| s == google::scopes::CALENDAR_EVENTS)
+    {
+        return Err(
+            "Sign in to that Google account again in Settings to let Astryn change events."
+                .to_string(),
+        );
+    }
+    let handle = state.google.account(&account.id);
+    google::calendar_edit::draft(
+        request,
+        name == "delete_calendar_event",
+        account.email.as_deref().unwrap_or_default(),
+        |url| {
+            let handle = handle.clone();
+            async move { handle.get_json(&url).await }
+        },
+    )
+    .await
 }
 
 /// Sending needs the setting that asks Google for the permission.
@@ -812,6 +1164,12 @@ pub async fn definitions(state: &AppState) -> Vec<Value> {
     }
     if gmail_write_active(state).await {
         out.extend(gmail_tool_definitions());
+    }
+    if chat_write_active(state).await {
+        out.extend(chat_tool_definitions());
+    }
+    if state.module_active(ModuleId::GoogleCalendar) && calendar_write {
+        out.extend(calendar_change_definitions());
     }
     out
 }
@@ -1470,6 +1828,50 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
     let now_str = calendar::format_instant(now);
 
     match name {
+        "list_jira_create_options" => {
+            if !crate::commands::jira::jira_connected(&state).await {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            Ok(Outcome::Result(cut_result(
+                create_options(&state, &args).await?,
+            )))
+        }
+        "create_jira_ticket" => {
+            if !crate::commands::jira::jira_connected(&state).await {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let ticket = draft_ticket(&state, &args).await?;
+            let payload = serde_json::to_value(ticket).map_err(|_| INVALID_ARGS.to_string())?;
+            let (approval, summary) =
+                approvals::propose(&state.pool, name, &payload, &now_str).await?;
+            let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
+            Ok(Outcome::Waiting { approval, summary })
+        }
+        "send_chat_message" => {
+            if !chat_write_active(&state).await {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let message = draft_chat(&state, &args).await?;
+            let payload = serde_json::to_value(message).map_err(|_| INVALID_ARGS.to_string())?;
+            let (approval, summary) =
+                approvals::propose(&state.pool, name, &payload, &now_str).await?;
+            let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
+            Ok(Outcome::Waiting { approval, summary })
+        }
+        "update_calendar_event" | "delete_calendar_event" => {
+            let write_on = engine::load_settings(&state.pool)
+                .await
+                .is_ok_and(|s| s.calendar_write);
+            if !(state.module_active(ModuleId::GoogleCalendar) && write_on) {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let action = draft_event_action(&state, name, &args).await?;
+            let payload = serde_json::to_value(action).map_err(|_| INVALID_ARGS.to_string())?;
+            let (approval, summary) =
+                approvals::propose(&state.pool, name, &payload, &now_str).await?;
+            let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
+            Ok(Outcome::Waiting { approval, summary })
+        }
         "label_mail" => {
             if !gmail_write_active(&state).await {
                 return Err(UNKNOWN_TOOL.to_string());
@@ -2235,6 +2637,7 @@ mod tests {
             &engine::Settings {
                 calendar_write: true,
                 gmail_write: false,
+                chat_write: false,
                 ..engine::Settings::default()
             },
         )
@@ -2256,6 +2659,7 @@ mod tests {
             &engine::Settings {
                 calendar_write: true,
                 gmail_write: false,
+                chat_write: false,
                 ..engine::Settings::default()
             },
         )

@@ -1582,6 +1582,15 @@ export const testJiraConnection = (): Promise<JiraStatus> => invoke("test_jira_c
 export const listJiraProjects = (): Promise<JiraProject[]> => invoke("list_jira_projects");
 export const setJiraProjects = (keys: string[]): Promise<string[]> => invoke("set_jira_projects", { keys });
 export const syncJira = (full = false): Promise<SyncResult> => invoke("sync_jira", { full });
+export type JiraSpaceBoards = {
+  projectKey: string;
+  boards: { id: string; name: string }[];
+  /** The board id the owner picked, if any. */
+  chosen: string | null;
+};
+export const getJiraBoards = (): Promise<JiraSpaceBoards[]> => invoke("get_jira_boards");
+export const setJiraBoard = (projectKey: string, boardId: string | null): Promise<void> =>
+  invoke("set_jira_board", { projectKey, boardId });
 export const listJiraTasks = (args: IssueFilters): Promise<IssueListItem[]> => invoke("list_jira_tasks", { args });
 export const listJiraCalendar = (args: { start: string; end: string } & IssueFilters): Promise<CalendarIssue[]> =>
   invoke("list_jira_calendar", { args });
@@ -1689,6 +1698,7 @@ export type AssistantSettings = {
   calendarWrite: boolean;
   /** Lets the assistant send, label and archive mail; asks Google for that. */
   gmailWrite: boolean;
+  chatWrite: boolean;
   checkMinutes: number;
 };
 

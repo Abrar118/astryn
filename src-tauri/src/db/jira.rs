@@ -101,6 +101,36 @@ pub async fn wipe_all(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     tx.commit().await
 }
 
+const BOARDS_KEY: &str = "jira_boards";
+
+async fn chosen_boards(
+    pool: &SqlitePool,
+) -> Result<std::collections::BTreeMap<String, i64>, sqlx::Error> {
+    Ok(crate::db::load_setting(pool, BOARDS_KEY)
+        .await?
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default())
+}
+
+/// The board the owner picked for a space, if any.
+pub async fn chosen_board(pool: &SqlitePool, key: &str) -> Result<Option<i64>, sqlx::Error> {
+    Ok(chosen_boards(pool).await?.get(key).copied())
+}
+
+pub async fn choose_board(
+    pool: &SqlitePool,
+    key: &str,
+    board: Option<i64>,
+) -> Result<(), sqlx::Error> {
+    let mut boards = chosen_boards(pool).await?;
+    match board {
+        Some(id) => boards.insert(key.to_string(), id),
+        None => boards.remove(key),
+    };
+    let text = serde_json::to_string(&boards).unwrap_or_default();
+    crate::db::save_setting(pool, BOARDS_KEY, &text).await
+}
+
 pub async fn load_project_keys(pool: &SqlitePool) -> Result<Vec<String>, sqlx::Error> {
     Ok(super::load_setting(pool, PROJECTS_KEY)
         .await?

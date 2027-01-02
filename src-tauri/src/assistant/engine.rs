@@ -19,6 +19,7 @@ const BRIEF_TIMES_KEY: &str = "assistant_brief_times";
 const IDLE_MINUTES_KEY: &str = "assistant_idle_minutes";
 const CALENDAR_WRITE_KEY: &str = "assistant_calendar_write";
 const GMAIL_WRITE_KEY: &str = "assistant_gmail_write";
+const CHAT_WRITE_KEY: &str = "assistant_chat_write";
 const CHECK_MINUTES_KEY: &str = "assistant_check_minutes";
 const MAX_BRIEF_TIMES: usize = 4;
 const MIN_IDLE_MINUTES: u32 = 1;
@@ -60,6 +61,8 @@ pub struct Settings {
     pub calendar_write: bool,
     #[serde(default)]
     pub gmail_write: bool,
+    #[serde(default)]
+    pub chat_write: bool,
     /// Interval in minutes for checking new mail/chat with the model (0, 15, 30, or 60).
     #[serde(default)]
     pub check_minutes: u32,
@@ -73,6 +76,7 @@ impl Default for Settings {
             idle_minutes: 5,
             calendar_write: false,
             gmail_write: false,
+            chat_write: false,
             check_minutes: 0,
         }
     }
@@ -152,6 +156,10 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<Settings, String> {
         .await
         .map_err(|_| "Internal error.".to_string())?
         .is_some_and(|v| matches!(v.trim(), "true" | "1"));
+    let chat_write = db::load_setting(pool, CHAT_WRITE_KEY)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+        .is_some_and(|v| matches!(v.trim(), "true" | "1"));
 
     let check_minutes = db::load_setting(pool, CHECK_MINUTES_KEY)
         .await
@@ -166,6 +174,7 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<Settings, String> {
         idle_minutes,
         calendar_write,
         gmail_write,
+        chat_write,
         check_minutes,
     })
 }
@@ -201,6 +210,10 @@ pub async fn save_settings(pool: &SqlitePool, settings: &Settings) -> Result<(),
             } else {
                 "false"
             },
+        ),
+        (
+            CHAT_WRITE_KEY,
+            if settings.chat_write { "true" } else { "false" },
         ),
         (CHECK_MINUTES_KEY, check_minutes.as_str()),
     ] {
@@ -695,6 +708,7 @@ mod tests {
             idle_minutes: 15,
             calendar_write: true,
             gmail_write: false,
+            chat_write: false,
             check_minutes: 30,
         };
         save_settings(&state.pool, &saved).await.unwrap();
@@ -710,6 +724,7 @@ mod tests {
                 idle_minutes: 15,
                 calendar_write: true,
                 gmail_write: false,
+                chat_write: false,
                 check_minutes: 30,
             }
         );
@@ -752,6 +767,7 @@ mod tests {
                     idle_minutes: idle,
                     calendar_write: false,
                     gmail_write: false,
+                    chat_write: false,
                     check_minutes: 0,
                 },
             )
@@ -770,6 +786,7 @@ mod tests {
                     idle_minutes: 5,
                     calendar_write: false,
                     gmail_write: false,
+                    chat_write: false,
                     check_minutes: 0,
                 },
             )
@@ -792,6 +809,7 @@ mod tests {
                 idle_minutes: 5,
                 calendar_write: false,
                 gmail_write: false,
+                chat_write: false,
                 check_minutes: 0,
             },
         )
@@ -807,6 +825,7 @@ mod tests {
                     idle_minutes: bad_idle,
                     calendar_write: false,
                     gmail_write: false,
+                    chat_write: false,
                     check_minutes: 0,
                 },
             )

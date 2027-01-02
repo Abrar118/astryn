@@ -359,6 +359,61 @@ pub async fn live_messages<A: ChatApi>(
         .collect())
 }
 
+const SEARCH_DAYS_PAGE: usize = 100;
+const SEARCH_HITS: usize = 30;
+
+pub struct ChatHit {
+    pub space_id: String,
+    pub thread_id: Option<String>,
+    pub conversation: String,
+    pub who: String,
+    pub time: String,
+    pub text: String,
+}
+
+/// Messages containing `query` since `since`, in the most recently active
+/// conversations. Chat has no search for users, so each one is read.
+pub async fn live_search<A: ChatApi>(
+    api: &A,
+    me: Option<&str>,
+    query: &str,
+    since: OffsetDateTime,
+) -> Result<Vec<ChatHit>, CmdError> {
+    let mut spaces = chat::parse_spaces(&api.spaces().await.map_err(map_google_err)?);
+    spaces.retain(|s| s.last_active.is_some_and(|t| t >= since));
+    spaces.sort_by_key(|s| std::cmp::Reverse(s.last_active));
+    spaces.truncate(LIVE_SPACES);
+    let wanted = query.to_lowercase();
+    let filter = chat::after_filter(since);
+    let mut hits = Vec::new();
+    for space in &spaces {
+        let messages = match api.messages(&space.id, &filter, SEARCH_DAYS_PAGE).await {
+            Ok(items) => chat::parse_messages(&items),
+            Err(e) if skippable(&e) => continue,
+            Err(e) => return Err(map_google_err(e)),
+        };
+        let others: Vec<&ParsedMessage> =
+            messages.iter().filter(|m| !chat::is_mine(m, me)).collect();
+        let name = chat::conversation_name(space, &others);
+        for m in messages
+            .iter()
+            .filter(|m| m.text.to_lowercase().contains(&wanted))
+        {
+            hits.push(ChatHit {
+                space_id: space.id.clone(),
+                thread_id: m.thread_id.clone(),
+                conversation: name.clone(),
+                who: who(m, me),
+                time: m.created_at.clone(),
+                text: m.text.clone(),
+            });
+        }
+    }
+    hits.sort_by(|a, b| b.time.cmp(&a.time));
+    hits.truncate(SEARCH_HITS);
+    Ok(hits)
+}
+
 /// The connected account and the viewer's own Chat id, if a sync has found it.
 pub async fn live_account(
     state: &AppState,

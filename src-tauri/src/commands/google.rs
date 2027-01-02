@@ -172,16 +172,18 @@ pub struct GoogleStatus {
 
 /// Extra OAuth scopes needed while the assistant is allowed to create calendar
 /// events or to change Gmail.
-pub async fn calendar_extra_scopes(pool: &SqlitePool) -> &'static [&'static str] {
-    let (calendar, gmail) = crate::assistant::engine::load_settings(pool)
-        .await
-        .map_or((false, false), |s| (s.calendar_write, s.gmail_write));
-    match (calendar, gmail) {
-        (true, true) => &[scopes::CALENDAR_EVENTS, scopes::GMAIL_MODIFY],
-        (true, false) => &[scopes::CALENDAR_EVENTS],
-        (false, true) => &[scopes::GMAIL_MODIFY],
-        (false, false) => &[],
-    }
+pub async fn calendar_extra_scopes(pool: &SqlitePool) -> Vec<&'static str> {
+    let Ok(settings) = crate::assistant::engine::load_settings(pool).await else {
+        return Vec::new();
+    };
+    [
+        (settings.calendar_write, scopes::CALENDAR_EVENTS),
+        (settings.gmail_write, scopes::GMAIL_MODIFY),
+        (settings.chat_write, scopes::CHAT_CREATE),
+    ]
+    .into_iter()
+    .filter_map(|(on, scope)| on.then_some(scope))
+    .collect()
 }
 
 pub fn build_account_status(
@@ -238,7 +240,7 @@ pub async fn status_logic(
     let statuses = accounts
         .into_iter()
         .zip(tokens)
-        .map(|(a, has_token)| build_account_status(has_token, a, enabled, calendar_extra))
+        .map(|(a, has_token)| build_account_status(has_token, a, enabled, &calendar_extra))
         .collect();
     Ok(GoogleStatus {
         client_id,
@@ -424,7 +426,7 @@ pub async fn plan_sign_in_scopes(
     }
     let calendar_extra = calendar_extra_scopes(pool).await;
     Ok((
-        scopes::scopes_for_modules(&wanted, calendar_extra),
+        scopes::scopes_for_modules(&wanted, &calendar_extra),
         login_hint,
     ))
 }
@@ -1291,6 +1293,7 @@ mod tests {
             &crate::assistant::engine::Settings {
                 calendar_write: true,
                 gmail_write: false,
+                chat_write: false,
                 ..crate::assistant::engine::Settings::default()
             },
         )

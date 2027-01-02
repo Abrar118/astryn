@@ -9,6 +9,8 @@ const cmd = vi.hoisted(() => ({
   setJiraCredentials: vi.fn(async () => undefined),
   clearJiraCredentials: vi.fn(async () => undefined),
   testJiraConnection: vi.fn(),
+  getJiraBoards: vi.fn().mockResolvedValue([]),
+  setJiraBoard: vi.fn(),
   setJiraProjects: vi.fn(async (keys: string[]) => keys),
   listJiraProjects: vi.fn(async () => [
     { id: "1", key: "ALPHA", name: "Alpha" },

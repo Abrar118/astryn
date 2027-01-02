@@ -693,6 +693,7 @@ mod tests {
                 idle_minutes: 5,
                 calendar_write: false,
                 gmail_write: false,
+                chat_write: false,
                 check_minutes: 0,
             },
         )

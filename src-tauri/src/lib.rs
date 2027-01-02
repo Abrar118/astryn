@@ -629,6 +629,8 @@ pub fn run() {
             commands::mail_sort::preview_mail_sort,
             commands::mail_sort::set_mail_sort_sender,
             commands::mail_sort::apply_mail_sort,
+            commands::jira::get_jira_boards,
+            commands::jira::set_jira_board,
             commands::news::list_news,
             commands::news::get_news_story,
             commands::news::set_news_saved,
