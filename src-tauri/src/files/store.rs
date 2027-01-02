@@ -61,6 +61,7 @@ pub async fn remove_folder(pool: &SqlitePool, id: i64) -> Result<(), String> {
     for sql in [
         "DELETE FROM file_edits WHERE folder_id = ?1",
         "DELETE FROM file_notes WHERE folder_id = ?1",
+        "DELETE FROM file_builds WHERE folder_id = ?1",
         "DELETE FROM file_folders WHERE id = ?1",
     ] {
         sqlx::query(sql)
@@ -76,6 +77,7 @@ pub async fn wipe(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     for sql in [
         "DELETE FROM file_edits",
         "DELETE FROM file_notes",
+        "DELETE FROM file_builds",
         "DELETE FROM file_folders",
     ] {
         sqlx::query(sql).execute(pool).await?;
@@ -218,5 +220,37 @@ pub async fn delete_note(pool: &SqlitePool, id: i64) -> Result<(), String> {
         .execute(pool)
         .await
         .map_err(db)?;
+    Ok(())
+}
+
+/// The fingerprint of the PDF Astryn last wrote at `path`.
+pub async fn built_pdf(
+    pool: &SqlitePool,
+    folder_id: i64,
+    path: &str,
+) -> Result<Option<String>, String> {
+    sqlx::query_scalar("SELECT fingerprint FROM file_builds WHERE folder_id = ?1 AND path = ?2")
+        .bind(folder_id)
+        .bind(path)
+        .fetch_optional(pool)
+        .await
+        .map_err(db)
+}
+
+pub async fn set_built_pdf(
+    pool: &SqlitePool,
+    folder_id: i64,
+    path: &str,
+    fingerprint: &str,
+) -> Result<(), String> {
+    sqlx::query(
+        "INSERT OR REPLACE INTO file_builds (folder_id, path, fingerprint) VALUES (?1, ?2, ?3)",
+    )
+    .bind(folder_id)
+    .bind(path)
+    .bind(fingerprint)
+    .execute(pool)
+    .await
+    .map_err(db)?;
     Ok(())
 }

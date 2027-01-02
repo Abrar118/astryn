@@ -6,20 +6,27 @@ import { addFileNote, deleteFileNote, errorText, listFileNotes, setFileNoteDone 
 
 const notesKey = (folderId: number, path: string) => ["files", "notes", folderId, path] as const;
 
+export function useFileNotes(folderId: number, path: string) {
+  return useQuery({ queryKey: notesKey(folderId, path), queryFn: () => listFileNotes(folderId, path) });
+}
+
 /** Comments on highlighted text. Open ones go with a chat message about the file. */
 export function Notes({
   folderId,
   path,
   selection,
+  page = null,
 }: {
   folderId: number;
   path: string;
   selection: string;
+  /** The PDF page the highlight is on. */
+  page?: number | null;
 }) {
   const qc = useQueryClient();
-  const notes = useQuery({ queryKey: notesKey(folderId, path), queryFn: () => listFileNotes(folderId, path) });
+  const notes = useFileNotes(folderId, path);
   /** The highlight the note being written is about. */
-  const [quote, setQuote] = useState<string | null>(null);
+  const [quote, setQuote] = useState<{ text: string; page: number | null } | null>(null);
   const [comment, setComment] = useState("");
 
   const run = async (action: () => Promise<void>) => {
@@ -35,7 +42,7 @@ export function Notes({
 
   const add = async () => {
     if (!quote || !comment.trim()) return;
-    if (await run(() => addFileNote(folderId, path, null, quote, comment))) {
+    if (await run(() => addFileNote(folderId, path, quote.page, quote.text, comment))) {
       setQuote(null);
       setComment("");
     }
@@ -73,7 +80,7 @@ export function Notes({
         </form>
       ) : (
         selection && (
-          <Button type="button" variant="outline" size="xs" className="self-start" onClick={() => setQuote(selection)}>
+          <Button type="button" variant="outline" size="xs" className="self-start" onClick={() => setQuote({ text: selection, page })}>
             Add note on highlight
           </Button>
         )
@@ -86,7 +93,10 @@ export function Notes({
                 <span className={note.status === "done" ? "text-muted-foreground line-through" : "text-foreground"}>
                   {note.comment}
                 </span>
-                <span className="text-muted-foreground"> on “{note.quote}”</span>
+                <span className="text-muted-foreground">
+                  {" "}
+                  {note.page ? `p. ${note.page}, ` : ""}on “{note.quote}”
+                </span>
               </span>
               <Button
                 type="button"

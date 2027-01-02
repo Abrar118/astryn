@@ -1996,6 +1996,13 @@ export const setFileNoteDone = (id: number, done: boolean): Promise<void> =>
   invoke("set_file_note_done", { id, done });
 export const deleteFileNote = (id: number): Promise<void> => invoke("delete_file_note", { id });
 
+export type BuildOutcome =
+  | { status: "built"; pdf: string }
+  | { status: "needsConfirm"; pdf: string }
+  | { status: "failed"; errors: string };
+export const buildLatex = (folderId: number, path: string, replace: boolean): Promise<BuildOutcome> =>
+  invoke("build_latex", { folderId, path, replace });
+
 /** The open file a chat message is about. */
 export interface FilePart {
   folderId: number;

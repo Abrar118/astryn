@@ -5,4 +5,5 @@ pub mod chat;
 pub mod edits;
 pub mod folder;
 pub mod kinds;
+pub mod latex;
 pub mod store;

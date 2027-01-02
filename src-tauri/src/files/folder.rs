@@ -133,6 +133,12 @@ fn resolve_new(root: &Path, rel: &str) -> Result<PathBuf, String> {
     if !kind.create {
         return Err(NOT_CREATABLE_MSG.to_string());
     }
+    new_path(root, rel)
+}
+
+/// The checked place for a file that doesn't exist yet.
+fn new_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    plain_rel(rel)?;
     let root = fs::canonicalize(root).map_err(|_| BAD_FOLDER_MSG.to_string())?;
     let target = root.join(rel);
     let parent = target.parent().ok_or_else(|| OUTSIDE_MSG.to_string())?;
@@ -237,6 +243,37 @@ pub fn read_pdf(root: &Path, rel: &str) -> Result<Vec<u8>, String> {
         return Err(OUTSIDE_MSG.to_string());
     }
     read_capped(&path, PDF_MAX_BYTES)
+}
+
+/// The first `max` bytes of a file as text; empty when it can't be read.
+pub fn read_start(path: &Path, max: u64) -> String {
+    let mut buf = Vec::new();
+    if let Ok(file) = fs::File::open(path) {
+        let _ = file.take(max).read_to_end(&mut buf);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// The fingerprint of the PDF at `rel`, or `None` when there is none.
+pub fn pdf_fingerprint(root: &Path, rel: &str) -> Result<Option<String>, String> {
+    plain_rel(rel)?;
+    if fs::symlink_metadata(root.join(rel)).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(fingerprint(&read_pdf(root, rel)?)))
+}
+
+/// Writes a built PDF into the folder, over one that is there. Returns its
+/// fingerprint.
+pub fn write_pdf(root: &Path, rel: &str, bytes: &[u8]) -> Result<String, String> {
+    let path = if fs::symlink_metadata(root.join(rel)).is_ok() {
+        // Refuses a link that leads outside.
+        resolve(root, rel)?.0
+    } else {
+        new_path(root, rel)?
+    };
+    replace_file(&path, bytes)?;
+    Ok(fingerprint(bytes))
 }
 
 /// The fingerprint on disk now, to notice changes made elsewhere.

@@ -19,6 +19,7 @@ const commands = vi.hoisted(() => ({
   addFileNote: vi.fn(),
   setFileNoteDone: vi.fn(),
   deleteFileNote: vi.fn(),
+  buildLatex: vi.fn(),
   errorText: (err: unknown) => String(err),
 }));
 const toastError = vi.hoisted(() => vi.fn());
@@ -130,6 +131,28 @@ describe("FilesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(commands.acceptFileEdits).toHaveBeenCalledWith(1, "a.md"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Accept" })).toBeNull());
+  });
+
+  it("builds a .tex file and asks before replacing a PDF it didn't make", async () => {
+    commands.listFiles.mockResolvedValue({
+      nodes: [{ path: "p.tex", name: "p.tex", kind: "blob", parentPath: "" }],
+      truncated: false,
+    });
+    commands.buildLatex
+      .mockResolvedValueOnce({ status: "needsConfirm", pdf: "p.pdf" })
+      .mockResolvedValueOnce({ status: "failed", errors: "! Undefined control sequence." });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /p\.tex/ }));
+    await screen.findByLabelText("Text of p.tex");
+
+    fireEvent.click(screen.getByRole("button", { name: "Build" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Replace it" }));
+
+    expect(await screen.findByText("! Undefined control sequence.")).toBeTruthy();
+    expect(commands.buildLatex.mock.calls).toEqual([
+      [1, "p.tex", false],
+      [1, "p.tex", true],
+    ]);
   });
 
   it("asks for a folder when none is picked", async () => {

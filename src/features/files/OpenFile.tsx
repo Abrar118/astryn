@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -6,6 +6,7 @@ import { gooeyToast } from "goey-toast";
 import { Button } from "@/components/ui/button";
 import {
   acceptFileEdits,
+  buildLatex,
   errorText,
   fileFingerprint,
   listFileEdits,
@@ -18,7 +19,7 @@ import {
 import { draftKey, draftsVersion, getDraft, setDraft, subscribeDrafts } from "./drafts";
 import { EditsBar } from "./EditsBar";
 import { fileView } from "./kinds";
-import { Notes } from "./Notes";
+import { Notes, useFileNotes } from "./Notes";
 import { setOpenContext } from "./openContext";
 import { TextEditor } from "./TextEditor";
 
@@ -66,6 +67,12 @@ function PdfFile({ folderId, path }: { folderId: number; path: string }) {
     gcTime: 0,
     placeholderData: (previous) => previous,
   });
+  const notes = useFileNotes(folderId, path);
+  const marks = useMemo(
+    () => (notes.data ?? []).filter((n) => n.status === "open"),
+    [notes.data],
+  );
+  const [selected, setSelected] = useState<{ page: number; text: string } | null>(null);
   const failed = disk.error ?? pdf.error;
   if (failed) {
     return (
@@ -75,17 +82,49 @@ function PdfFile({ folderId, path }: { folderId: number; path: string }) {
     );
   }
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      {pdf.data && (
-        <Suspense fallback={<p className="p-4 text-[13px] text-muted-foreground">Loading…</p>}>
-          <PdfViewer data={pdf.data} />
-        </Suspense>
-      )}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {pdf.data && (
+          <Suspense fallback={<p className="p-4 text-[13px] text-muted-foreground">Loading…</p>}>
+            <PdfViewer data={pdf.data} marks={marks} onSelect={(page, text) => setSelected({ page, text })} />
+          </Suspense>
+        )}
+      </div>
+      <Notes folderId={folderId} path={path} selection={selected?.text ?? ""} page={selected?.page} />
     </div>
   );
 }
 
-function TextFileView({ folderId, path }: { folderId: number; path: string }) {
+/** The Build button's state for one .tex file. */
+function useBuild(folderId: number, beforeBuild: () => Promise<void>) {
+  const qc = useQueryClient();
+  const [building, setBuilding] = useState(false);
+  const [errors, setErrors] = useState<string | null>(null);
+  const [inTheWay, setInTheWay] = useState<string | null>(null);
+  const [built, setBuilt] = useState(false);
+
+  const build = async (path: string, replace: boolean) => {
+    setBuilding(true);
+    setErrors(null);
+    setInTheWay(null);
+    try {
+      await beforeBuild();
+      const outcome = await buildLatex(folderId, path, replace);
+      if (outcome.status === "failed") setErrors(outcome.errors);
+      else if (outcome.status === "needsConfirm") setInTheWay(outcome.pdf);
+      else setBuilt(true);
+      await qc.invalidateQueries({ queryKey: ["files"] });
+    } catch (err) {
+      setErrors(errorText(err));
+    } finally {
+      setBuilding(false);
+    }
+  };
+
+  return { building, errors, inTheWay, built, build, dismiss: () => (setErrors(null), setInTheWay(null)) };
+}
+
+function TextFileView({ folderId, path, pdfPath }: { folderId: number; path: string; pdfPath: string | null }) {
   const qc = useQueryClient();
   const view = fileView(path)!;
   const key = draftKey(folderId, path);
@@ -108,6 +147,9 @@ function TextFileView({ folderId, path }: { folderId: number; path: string }) {
   });
   const [selection, setSelection] = useState("");
 
+  const { building, errors, inTheWay, built, build, dismiss } = useBuild(folderId, () => saveRef.current());
+  const [showPdf, setShowPdf] = useState<boolean | null>(null);
+
   // The chat reads the newest save function, so it is kept in a ref.
   const saveRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
@@ -124,6 +166,9 @@ function TextFileView({ folderId, path }: { folderId: number; path: string }) {
   }
   if (!file.data) return <p className="p-4 text-[13px] text-muted-foreground">Loading…</p>;
 
+  const canBuild = path.toLowerCase().endsWith(".tex");
+  // Shown on request, and by itself after a build made it.
+  const pdfShown = Boolean(pdfPath) && (showPdf ?? built);
   const content = draft?.content ?? file.data.content;
   const base = draft?.base ?? file.data.fingerprint;
   const changed = Boolean(disk.data && !file.isFetching && disk.data !== base);
@@ -203,10 +248,48 @@ function TextFileView({ folderId, path }: { folderId: number; path: string }) {
             {preview ? "Edit" : "Preview"}
           </Button>
         )}
+        {canBuild && pdfPath && (
+          <Button type="button" variant="ghost" size="xs" aria-pressed={pdfShown} onClick={() => setShowPdf(!pdfShown)}>
+            {pdfShown ? "Hide PDF" : "Show PDF"}
+          </Button>
+        )}
+        {canBuild && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            disabled={building || changed}
+            onClick={() => {
+              setShowPdf(null);
+              void build(path, false);
+            }}
+          >
+            {building ? "Building…" : "Build"}
+          </Button>
+        )}
         <Button type="button" size="xs" disabled={!draft || readOnly || saving || changed} onClick={() => void save()}>
           Save
         </Button>
       </div>
+      {inTheWay && (
+        <Notice>
+          <span className="min-w-0 flex-1">There is already a {inTheWay} that Astryn didn't make.</span>
+          <Button type="button" variant="outline" size="xs" onClick={() => void build(path, true)}>
+            Replace it
+          </Button>
+          <Button type="button" variant="ghost" size="xs" onClick={dismiss}>
+            Keep it
+          </Button>
+        </Notice>
+      )}
+      {errors && (
+        <div role="alert" className="flex max-h-40 shrink-0 gap-2 overflow-y-auto bg-muted px-3 py-1.5">
+          <pre className="min-w-0 flex-1 whitespace-pre-wrap text-[12px] text-destructive">{errors}</pre>
+          <Button type="button" variant="ghost" size="xs" onClick={dismiss}>
+            Dismiss
+          </Button>
+        </div>
+      )}
       {changed && (
         <Notice>
           <span className="min-w-0 flex-1">
@@ -230,6 +313,8 @@ function TextFileView({ folderId, path }: { folderId: number; path: string }) {
           onUndo={undo}
         />
       )}
+      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {preview ? (
         <div className="astryn-prose min-h-0 flex-1 overflow-y-auto px-5 py-3">
           <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: ({ alt }) => <span>{alt ?? ""}</span> }}>
@@ -249,15 +334,31 @@ function TextFileView({ folderId, path }: { folderId: number; path: string }) {
           original={edits.data?.original ?? null}
         />
       )}
+      </div>
+      {pdfShown && pdfPath && (
+        <div className="flex min-h-0 min-w-0 flex-1 border-l border-border">
+          <PdfFile key={pdfPath} folderId={folderId} path={pdfPath} />
+        </div>
+      )}
+      </div>
       <Notes folderId={folderId} path={path} selection={selection} />
     </div>
   );
 }
 
-export function OpenFile({ folderId, path }: { folderId: number; path: string }) {
+export function OpenFile({
+  folderId,
+  path,
+  pdfPath = null,
+}: {
+  folderId: number;
+  path: string;
+  /** The PDF beside a .tex file, when there is one. */
+  pdfPath?: string | null;
+}) {
   return fileView(path) === "pdf" ? (
     <PdfFile folderId={folderId} path={path} />
   ) : (
-    <TextFileView key={draftKey(folderId, path)} folderId={folderId} path={path} />
+    <TextFileView key={draftKey(folderId, path)} folderId={folderId} path={path} pdfPath={pdfPath} />
   );
 }

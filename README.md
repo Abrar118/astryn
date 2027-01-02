@@ -113,6 +113,10 @@ With a file open, the assistant panel asks about that file. Highlight a part,
 say what to change, then accept or undo the marked changes. Notes on
 highlighted text are sent with your next message about the file.
 
+**Build** turns a `.tex` file into a PDF beside it, using the LaTeX already on
+your Mac or Linux PC (TeX Live or MacTeX). Packages that need shell escape
+don't build.
+
 ### Local tasks
 
 - **A tracker that doesn't need Linear** — tasks live in SQLite as the source of truth, and can run alongside Linear or on their own.

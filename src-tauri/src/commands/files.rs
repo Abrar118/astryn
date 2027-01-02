@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 
 use super::{AppState, CmdError};
 use crate::db::docs::DocNode;
-use crate::files::{edits, folder, store};
+use crate::files::{edits, folder, latex, store};
 use crate::google::calendar;
 
 #[derive(Debug, Serialize)]
@@ -226,6 +226,20 @@ pub async fn set_file_note_done(
 pub async fn delete_file_note(state: State<'_, AppState>, id: i64) -> Result<(), CmdError> {
     state.require(crate::modules::ModuleId::Files)?;
     store::delete_note(&state.pool, id)
+        .await
+        .map_err(CmdError::Files)
+}
+
+#[tauri::command]
+pub async fn build_latex(
+    state: State<'_, AppState>,
+    folder_id: i64,
+    path: String,
+    replace: bool,
+) -> Result<latex::Outcome, CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    let root = root(&state, folder_id).await?;
+    latex::build(&state.pool, folder_id, &root, &path, replace)
         .await
         .map_err(CmdError::Files)
 }

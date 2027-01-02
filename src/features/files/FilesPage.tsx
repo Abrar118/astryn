@@ -86,6 +86,9 @@ export function FilesPage() {
 
   const shown = path && listing.data?.nodes.some((n) => n.path === path && n.kind === "blob") ? path : null;
 
+  const beside = shown?.replace(/\.tex$/i, ".pdf");
+  const pdfPath = beside !== shown && listing.data?.nodes.some((n) => n.path === beside) ? beside : null;
+
   return (
     <div className="flex h-full min-h-0">
       <aside aria-label="Folder" className="flex w-64 shrink-0 flex-col gap-2 border-r border-border p-2">
@@ -134,7 +137,7 @@ export function FilesPage() {
       </aside>
       <section aria-label="File" className="flex min-w-0 flex-1 flex-col">
         {shown ? (
-          <OpenFile folderId={folder.id} path={shown} />
+          <OpenFile folderId={folder.id} path={shown} pdfPath={pdfPath} />
         ) : (
           <p className="m-auto text-[13px] text-muted-foreground">Choose a file.</p>
         )}

@@ -446,6 +446,7 @@ pub fn run() {
             commands::files::add_file_note,
             commands::files::set_file_note_done,
             commands::files::delete_file_note,
+            commands::files::build_latex,
             commands::assistant::assistant_status,
             commands::assistant::get_remote_model,
             commands::assistant::set_remote_model_on,
