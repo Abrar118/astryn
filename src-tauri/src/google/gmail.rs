@@ -94,6 +94,8 @@ pub struct ParsedMail {
     pub rfc_message_id: Option<String>,
     /// Plain text. Untrusted; never log it.
     pub body_text: Option<String>,
+    /// The owner's own label ids, comma separated.
+    pub labels: String,
 }
 
 impl ParsedMail {
@@ -247,6 +249,12 @@ pub fn parse_message(v: &Value) -> Option<ParsedMail> {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
         body_text: v.get("payload").and_then(super::gmail_body::body_text),
+        labels: labels
+            .iter()
+            .filter(|l| l.starts_with("Label_"))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(","),
     })
 }
 

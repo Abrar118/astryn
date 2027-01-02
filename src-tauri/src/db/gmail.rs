@@ -84,8 +84,8 @@ async fn upsert_mail(
         "INSERT INTO gmail_messages
            (account_id, id, thread_id, from_name, from_addr, subject, snippet, date_ms, category,
             important, starred, unread, in_inbox, sent, to_addrs, cc_addrs, list_mail,
-            rfc_message_id, body_text)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
+            rfc_message_id, body_text, labels)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)
          ON CONFLICT(account_id, id) DO UPDATE SET
            thread_id = excluded.thread_id, from_name = excluded.from_name,
            from_addr = excluded.from_addr, subject = excluded.subject,
@@ -95,7 +95,7 @@ async fn upsert_mail(
            in_inbox = excluded.in_inbox, sent = excluded.sent,
            to_addrs = excluded.to_addrs, cc_addrs = excluded.cc_addrs,
            list_mail = excluded.list_mail, rfc_message_id = excluded.rfc_message_id,
-           body_text = excluded.body_text",
+           body_text = excluded.body_text, labels = excluded.labels",
     )
     .bind(account_id)
     .bind(&m.id)
@@ -116,6 +116,7 @@ async fn upsert_mail(
     .bind(m.list_mail)
     .bind(&m.rfc_message_id)
     .bind(&m.body_text)
+    .bind(&m.labels)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -265,6 +266,14 @@ pub async fn wipe_gmail_cache(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .bind(CATCH_UP_KEY)
         .execute(&mut *tx)
         .await?;
+    // Sorting keeps senders and subjects, so it goes with the mail.
+    for sql in [
+        "DELETE FROM mail_sort",
+        "DELETE FROM mail_corrections",
+        "DELETE FROM mail_sort_accounts",
+    ] {
+        sqlx::query(sql).execute(&mut *tx).await?;
+    }
     tx.commit().await
 }
 
@@ -285,6 +294,12 @@ pub async fn wipe_gmail_cache_for_account(
         .bind(CATCH_UP_KEY)
         .execute(&mut *tx)
         .await?;
+    for sql in [
+        "DELETE FROM mail_sort WHERE account_id = ?1",
+        "DELETE FROM mail_sort_accounts WHERE account_id = ?1",
+    ] {
+        sqlx::query(sql).bind(account_id).execute(&mut *tx).await?;
+    }
     tx.commit().await
 }
 
@@ -309,6 +324,7 @@ struct MailRow {
     cc_addrs: String,
     list_mail: bool,
     rfc_message_id: Option<String>,
+    labels: String,
     body_text: Option<String>,
 }
 
@@ -335,6 +351,7 @@ fn into_account_mail(r: MailRow) -> AccountMail {
             list_mail: r.list_mail,
             rfc_message_id: r.rfc_message_id,
             body_text: r.body_text,
+            labels: r.labels,
         },
     }
 }
@@ -345,7 +362,7 @@ fn select_sql(body: &str, tail: &str) -> String {
         "SELECT m.account_id, NULLIF(a.email, '') AS account_email,
                 m.id, m.thread_id, m.from_name, m.from_addr, m.subject, m.snippet, m.date_ms,
                 m.category, m.important, m.starred, m.unread, m.in_inbox, m.sent,
-                m.to_addrs, m.cc_addrs, m.list_mail, m.rfc_message_id, {body} AS body_text
+                m.to_addrs, m.cc_addrs, m.list_mail, m.rfc_message_id, m.labels, {body} AS body_text
          FROM gmail_messages m
          LEFT JOIN google_accounts a ON a.id = m.account_id
          {tail}"

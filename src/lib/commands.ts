@@ -1288,6 +1288,28 @@ export type GmailSyncSummary = {
 };
 
 export const syncGmail = (): Promise<GmailSyncSummary> => invoke("sync_gmail");
+
+export type MailTag = "personal" | "important" | "can_wait";
+export type MailSortGroup = { sender: string; tag: MailTag | "none"; count: number; subject: string };
+export type MailSortAccount = {
+  accountId: string;
+  email: string;
+  /** Only personal Gmail addresses can be sorted. */
+  personal: boolean;
+  on: boolean;
+  cleanupDone: boolean;
+  preview: MailSortGroup[];
+};
+export const getMailSort = (): Promise<MailSortAccount[]> => invoke("get_mail_sort");
+export const setMailSort = (accountId: string, on: boolean): Promise<void> =>
+  invoke("set_mail_sort", { accountId, on });
+/** Tags one batch for the preview; resolves to how many threads are left. */
+export const previewMailSort = (accountId: string): Promise<number> =>
+  invoke("preview_mail_sort", { accountId });
+export const setMailSortSender = (accountId: string, sender: string, tag: MailTag): Promise<void> =>
+  invoke("set_mail_sort_sender", { accountId, sender, tag });
+export const applyMailSort = (accountId: string): Promise<number> =>
+  invoke("apply_mail_sort", { accountId });
 export const listGmailInbox = (): Promise<GmailInbox> => invoke("list_gmail_inbox");
 /** The cached messages of one thread, oldest first. */
 export const getGmailThread = (accountId: string, threadId: string): Promise<GmailMessage[]> =>

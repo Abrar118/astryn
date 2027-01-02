@@ -8,7 +8,7 @@ import {
 } from "./api";
 import { formatDhakaDateTime } from "./events";
 import { Icon, Segmented, Sheet, StatusMark, type StatusKind } from "./ui";
-import { approvalKindLabel, sendsSomething, shownOnCard } from "../lib/approvalLabels";
+import { approvalKindLabel, cardFields, sendsSomething, shownOnCard } from "../lib/approvalLabels";
 import { pageChange } from "../lib/lineDiff";
 
 const LONG_TEXT_CHARS = 240;
@@ -200,7 +200,7 @@ function PayloadDetails({ kind, raw }: { kind: string; raw: string }) {
   }
 
   if (isPlainObject(parsed)) {
-    const entries = Object.entries(parsed).filter(([field]) => shownOnCard(kind, field));
+    const entries = Object.entries(cardFields(kind, parsed)).filter(([field]) => shownOnCard(kind, field));
     if (entries.length === 0) {
       return <p className="form-help">No fields</p>;
     }

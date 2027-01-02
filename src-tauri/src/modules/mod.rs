@@ -647,7 +647,12 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "list_gmail_inbox"
         | "get_gmail_thread"
         | "list_unanswered_mail"
-        | "gmail_open_link" => Some(ModuleId::Gmail),
+        | "gmail_open_link"
+        | "get_mail_sort"
+        | "set_mail_sort"
+        | "preview_mail_sort"
+        | "set_mail_sort_sender"
+        | "apply_mail_sort" => Some(ModuleId::Gmail),
         "list_news"
         | "get_news_story"
         | "set_news_saved"
@@ -720,6 +725,7 @@ mod tests {
             ),
             ("google_chat.rs", include_str!("../commands/google_chat.rs")),
             ("gmail.rs", include_str!("../commands/gmail.rs")),
+            ("mail_sort.rs", include_str!("../commands/mail_sort.rs")),
             ("news.rs", include_str!("../commands/news.rs")),
             ("files.rs", include_str!("../commands/files.rs")),
         ] {

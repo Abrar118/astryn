@@ -562,6 +562,7 @@ mod tests {
 
         // Unread mail preserved under `default`.
         apply_migration(&pool, "0081").await;
+        apply_migration(&pool, "0091").await;
         let mails = gmail::list_mails(&pool).await.unwrap();
         assert_eq!(mails.len(), 1);
         assert_eq!(mails[0].account_id, "default");
@@ -627,6 +628,8 @@ mod tests {
         }
 
         apply_migration(&pool, "0081").await;
+        // The reader also asks for the labels column added later.
+        apply_migration(&pool, "0091").await;
 
         let mails = gmail::list_mails(&pool).await.unwrap();
         assert_eq!(mails.len(), 2);

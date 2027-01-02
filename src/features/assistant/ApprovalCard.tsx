@@ -9,7 +9,7 @@ import {
   rejectAssistantAction,
   type AssistantApproval,
 } from "@/lib/commands";
-import { approvalKindLabel, sendsSomething, shownOnCard } from "@/lib/approvalLabels";
+import { approvalKindLabel, cardFields, sendsSomething, shownOnCard } from "@/lib/approvalLabels";
 import { pageChange } from "@/lib/lineDiff";
 
 const LONG_TEXT_CHARS = 240;
@@ -221,7 +221,9 @@ function PayloadDetails({ kind, raw }: { kind: string; raw: string }) {
   }
 
   if (isPlainObject(parsed)) {
-    const entries = Object.entries(parsed).filter(([field]) => shownOnCard(kind, field));
+    const entries = Object.entries(cardFields(kind, parsed)).filter(([field]) =>
+      shownOnCard(kind, field),
+    );
     if (entries.length === 0) {
       return <p className="text-[12px] text-muted-foreground">No fields</p>;
     }

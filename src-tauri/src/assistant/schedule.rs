@@ -554,6 +554,7 @@ pub fn start(app: AppHandle, on_push: impl Fn(ScheduledPush) + Send + Sync + 'st
             let state = model_app.state::<AppState>();
             let items = notices::check_with_model(&state, OffsetDateTime::now_utc()).await;
             show_notices(&model_app, on_model_notice.as_ref(), items);
+            crate::commands::mail_sort::run_due(&state).await;
         }
     });
     tauri::async_runtime::spawn(async move {

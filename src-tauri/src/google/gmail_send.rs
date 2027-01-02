@@ -135,6 +135,14 @@ pub fn send_url() -> String {
     format!("{API}/messages/send")
 }
 
+pub fn modify_url(thread_id: &str) -> String {
+    format!("{API}/threads/{thread_id}/modify")
+}
+
+pub fn labels_url() -> String {
+    format!("{API}/labels")
+}
+
 pub fn thread_url(thread_id: &str) -> String {
     format!("{API}/threads/{thread_id}?format=full")
 }

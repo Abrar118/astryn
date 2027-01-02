@@ -625,6 +625,7 @@ pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
             let _ = write!(&mut out, ": {}", clean_text(&mail.subject));
             Ok(out)
         }
+        "archive_mail" => Ok(archive(args)?.summary()),
         "add_container_package" => Ok(format!(
             "Add the Python package {}=={} to the tools container",
             req_str(obj, "name")?,
@@ -904,6 +905,9 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
         }
         return Ok(());
     }
+    if kind == "archive_mail" {
+        return archive(args)?.check();
+    }
     if kind == "add_container_package" {
         let package: crate::files::container::Package =
             serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())?;
@@ -1102,7 +1106,10 @@ pub async fn propose(
         let summary = tasks::build_reminder_summary("Complete", &rem);
         return store_pending(pool, kind, &payload, summary, now).await;
     }
-    if matches!(kind, "add_container_package" | "send_mail" | "reply_mail") {
+    if matches!(
+        kind,
+        "add_container_package" | "send_mail" | "reply_mail" | "archive_mail"
+    ) {
         let summary = summarize(kind, args)?;
         return store_pending(pool, kind, args, summary, now).await;
     }
@@ -1740,6 +1747,10 @@ fn outgoing(args: &Value) -> Result<crate::google::gmail_send::Outgoing, String>
     serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())
 }
 
+fn archive(args: &Value) -> Result<crate::assistant::mail_actions::Archive, String> {
+    serde_json::from_value(args.clone()).map_err(|_| "Invalid arguments.".to_string())
+}
+
 pub(crate) const MAY_HAVE_BEEN_SENT_MSG: &str = "May have been sent. Check Sent mail.";
 const RECONNECT_GMAIL_MSG: &str =
     "Sign in to that Google account again in Settings to let Astryn send mail.";
@@ -1916,7 +1927,7 @@ pub async fn approve(
             "comment_on_linear_issue" => linear_on,
             "set_reminder" | "complete_reminder" | "reopen_reminder" | "delete_reminder" => llm_on,
             "add_container_package" => files_on,
-            "send_mail" | "reply_mail" => gmail_on,
+            "send_mail" | "reply_mail" | "archive_mail" => gmail_on,
             _ => agent_tools::tools::find(&state, kind).is_some(),
         },
         |kind, value| async move {
@@ -2296,6 +2307,30 @@ pub async fn approve(
                     },
                 )
                 .await
+            } else if kind == "archive_mail" {
+                if !gmail_on {
+                    return Err(MODULE_OFF_MSG.to_string());
+                }
+                let account_id = value
+                    .get("accountId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "Invalid arguments.".to_string())?;
+                let handle = app_for_run.state::<AppState>().google.account(account_id);
+                let done = crate::assistant::mail_actions::run_archive(
+                    &pool_for_mem,
+                    &value,
+                    |url, body| {
+                        let handle = handle.clone();
+                        async move {
+                            handle
+                                .send_json(reqwest::Method::POST, &url, Some(&body))
+                                .await
+                        }
+                    },
+                )
+                .await;
+                let _ = app_for_run.emit("agent-data-changed", ());
+                done
             } else if kind == "add_container_package" {
                 let package: crate::files::container::Package =
                     serde_json::from_value(value).map_err(|_| "Invalid arguments.".to_string())?;
@@ -2471,6 +2506,27 @@ mod tests {
         extra["bcc"] = json!(["evil@z.example"]);
         assert!(propose(&pool, "send_mail", &extra, now).await.is_err());
         assert!(propose(&pool, "reply_mail", &args, now).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn archiving_waits_for_approval_and_the_card_names_the_mail() {
+        let (_dir, pool) = temp_pool().await;
+        let now = "2027-01-02T10:00:00Z";
+        let args = json!({
+            "accountId": "a1", "account": "me@x.example",
+            "threads": [{ "id": "t1", "from": "Ann", "subject": "Lunch" }]
+        });
+        let (id, summary) = propose(&pool, "archive_mail", &args, now).await.unwrap();
+        assert_eq!(summary, "Archive \"Lunch\" from Ann in me@x.example");
+        let row = store::get_approval(&pool, id).await.unwrap().unwrap();
+        assert_eq!(row.status, "pending");
+
+        let mut extra = args.clone();
+        extra["action"] = json!("delete");
+        assert!(propose(&pool, "archive_mail", &extra, now).await.is_err());
+        let mut none = args.clone();
+        none["threads"] = json!([]);
+        assert!(propose(&pool, "archive_mail", &none, now).await.is_err());
     }
 
     async fn temp_pool() -> (tempfile::TempDir, SqlitePool) {

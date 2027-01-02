@@ -12,8 +12,8 @@ use time::format_description::well_known::{Iso8601, Rfc3339};
 use time::{Date, Duration, OffsetDateTime};
 
 use super::{
-    approvals, engine, knowledge, projects, pull_request, sessions, skills, store, tasks, triage,
-    week,
+    approvals, engine, knowledge, mail_actions, projects, pull_request, sessions, skills, store,
+    tasks, triage, week,
 };
 use crate::agent_tools;
 use crate::agent_tools::tools::Gate;
@@ -665,6 +665,34 @@ fn gmail_tool_definitions() -> Vec<Value> {
                     "replyAll": { "type": "boolean" }
                 },
                 "required": ["accountId", "threadId", "body"],
+                "additionalProperties": false
+            }),
+        ),
+        function_def(
+            "label_mail",
+            "Add or remove the owner's existing Gmail labels on mail threads. Done at once.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "accountId": { "type": "string" },
+                    "threadIds": people,
+                    "add": people,
+                    "remove": people
+                },
+                "required": ["accountId", "threadIds"],
+                "additionalProperties": false
+            }),
+        ),
+        function_def(
+            "archive_mail",
+            "Propose taking mail threads out of the inbox. One approval covers the group.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "accountId": { "type": "string" },
+                    "threadIds": people
+                },
+                "required": ["accountId", "threadIds"],
                 "additionalProperties": false
             }),
         ),
@@ -1442,6 +1470,43 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
     let now_str = calendar::format_instant(now);
 
     match name {
+        "label_mail" => {
+            if !gmail_write_active(&state).await {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let handle = args
+                .get("accountId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| INVALID_ARGS.to_string())?;
+            let handle = state.google.account(handle);
+            let done = mail_actions::run_label(&state.pool, &args, |url, body| {
+                let handle = handle.clone();
+                async move {
+                    match body {
+                        Some(body) => {
+                            handle
+                                .send_json(reqwest::Method::POST, &url, Some(&body))
+                                .await
+                        }
+                        None => handle.get_json(&url).await,
+                    }
+                }
+            })
+            .await?;
+            let _ = app.emit("agent-data-changed", ());
+            Ok(Outcome::Result(done))
+        }
+        "archive_mail" => {
+            if !gmail_write_active(&state).await {
+                return Err(UNKNOWN_TOOL.to_string());
+            }
+            let archive = mail_actions::draft_archive(&state.pool, &args).await?;
+            let payload = serde_json::to_value(archive).map_err(|_| INVALID_ARGS.to_string())?;
+            let (approval, summary) =
+                approvals::propose(&state.pool, name, &payload, &now_str).await?;
+            let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
+            Ok(Outcome::Waiting { approval, summary })
+        }
         "send_mail" | "reply_mail" => {
             if !gmail_write_active(&state).await {
                 return Err(UNKNOWN_TOOL.to_string());

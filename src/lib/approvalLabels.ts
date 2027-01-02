@@ -25,6 +25,7 @@ export const APPROVAL_KIND_LABELS: Record<string, string> = {
   add_container_package: "Add container package",
   send_mail: "Send email",
   reply_mail: "Reply to email",
+  archive_mail: "Archive mail",
 };
 
 export function approvalKindLabel(kind: string): string {
@@ -42,3 +43,14 @@ export const sendsSomething = (kind: string): boolean => SENDING_KINDS.has(kind)
 const HIDDEN_FIELDS = new Set(["accountId", "threadId", "inReplyTo", "references"]);
 export const shownOnCard = (kind: string, field: string): boolean =>
   !(sendsSomething(kind) && HIDDEN_FIELDS.has(field));
+
+/** What the card lists, where the raw fields are ids the owner can't check. */
+export function cardFields(kind: string, fields: Record<string, unknown>): Record<string, unknown> {
+  if (kind !== "archive_mail" || !Array.isArray(fields.threads)) return fields;
+  return {
+    account: fields.account,
+    threads: fields.threads.map((thread: { from?: unknown; subject?: unknown }) =>
+      `${String(thread.from ?? "")}: ${String(thread.subject ?? "")}`,
+    ),
+  };
+}

@@ -26,6 +26,7 @@ import {
 } from "@/lib/commands";
 import { desktopReadout } from "@/lib/desktopModel";
 import { useModules } from "@/lib/modules";
+import { MailSortPanel } from "./MailSortPanel";
 import { ConnectionReadout, SettingsPanel, SettingsZone, Switch } from "../SettingsPanel";
 
 const MAX_BRIEF_TIMES = 4;
@@ -406,6 +407,7 @@ export function AssistantPanel() {
           />
         }
       />
+      {settings.gmailWrite ? <MailSortPanel /> : null}
       <SettingsZone
         title="May create calendar events"
         hint="Asks you each time. Calendar accounts must be reconnected once."

@@ -7,6 +7,8 @@ pub mod chat;
 pub mod engine;
 pub mod items;
 pub mod knowledge;
+pub mod mail_actions;
+pub mod mail_sort;
 pub mod notices;
 pub mod projects;
 pub mod pull_request;

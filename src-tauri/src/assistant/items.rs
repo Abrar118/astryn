@@ -853,6 +853,7 @@ mod tests {
             list_mail: false,
             rfc_message_id: None,
             body_text: Some("full email body".into()),
+            labels: String::new(),
         }
     }
 

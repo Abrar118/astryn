@@ -37,6 +37,7 @@ pub mod google_drive;
 pub mod google_tasks;
 pub mod jira;
 pub mod local_tasks;
+pub mod mail_sort;
 pub mod modules;
 pub mod news;
 pub mod phone;
