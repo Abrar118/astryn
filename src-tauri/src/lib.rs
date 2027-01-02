@@ -458,6 +458,8 @@ pub fn run() {
             commands::assistant::clear_knowledge_folder,
             commands::assistant::delete_assistant_memory,
             commands::assistant::list_assistant_reminders,
+            commands::assistant::list_done_assistant_reminders,
+            commands::assistant::reopen_assistant_reminder,
             commands::assistant::add_assistant_reminder,
             commands::assistant::complete_assistant_reminder,
             commands::assistant::delete_assistant_reminder,

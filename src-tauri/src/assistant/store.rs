@@ -314,6 +314,39 @@ pub async fn complete_reminder(pool: &SqlitePool, id: i64, now: &str) -> Result<
     Ok(res.rows_affected() == 1)
 }
 
+/// The latest completed reminders, newest first.
+pub async fn list_done_reminders(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<ReminderRow>, sqlx::Error> {
+    sqlx::query_as::<_, ReminderRow>(
+        "SELECT id, text, due_at, notified_at, done_at, created_at
+         FROM assistant_reminders
+         WHERE done_at IS NOT NULL
+         ORDER BY done_at DESC, id DESC
+         LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// Marks a completed reminder not done. One still ahead alerts again; one
+/// that has passed returns to the list without alerting at once.
+pub async fn reopen_reminder(pool: &SqlitePool, id: i64, now: &str) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "UPDATE assistant_reminders
+         SET done_at = NULL,
+             notified_at = CASE WHEN due_at > ?1 THEN NULL ELSE COALESCE(notified_at, ?1) END
+         WHERE id = ?2 AND done_at IS NOT NULL",
+    )
+    .bind(now)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() == 1)
+}
+
 pub async fn delete_reminder(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
     let res = sqlx::query("DELETE FROM assistant_reminders WHERE id = ?1")
         .bind(id)

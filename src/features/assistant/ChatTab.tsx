@@ -38,6 +38,7 @@ import {
   ActivitySteps,
   NO_ACTIVITY,
   addChatEvents,
+  approvalsByMessage,
   contextLine,
   ContextRing,
   noLookup,
@@ -47,6 +48,7 @@ import {
 } from "@/lib/chatActivity";
 import { formatDhakaTime } from "@/features/dashboard/assistantItems";
 import { ChannelBar } from "./ChannelBar";
+import { ChatApprovals } from "./ChatApprovals";
 
 const MAX_MESSAGE_CHARS = 8_000;
 const BOTTOM_THRESHOLD_PX = 24;
@@ -219,6 +221,7 @@ export function ChatTab({
       .catch(() => undefined);
   }, [channelsData, channelId, visible, qc]);
 
+  const approvalIds = useMemo(() => approvalsByMessage(history), [history]);
   const currentChannel = channels.find((c) => c.id === channelId);
   const draft = drafts[channelId] ?? "";
   const error = errors[channelId] ?? null;
@@ -485,6 +488,7 @@ export function ChatTab({
               {noLookup(msg) && (
                 <span className="text-[11px] text-muted-foreground">No lookup made</span>
               )}
+              {approvalIds.has(msg.id) && <ChatApprovals ids={approvalIds.get(msg.id)!} />}
             </div>
           );
         })}

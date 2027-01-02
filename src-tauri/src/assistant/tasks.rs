@@ -45,6 +45,7 @@ const MAX_PREVIEW_CHARS: usize = 80;
 const MAX_SOURCE_ID_CHARS: usize = 300;
 
 pub(crate) const REMINDER_NOT_FOUND_MSG: &str = "Reminder not found.";
+pub(crate) const REMINDER_NOT_DONE_MSG: &str = "That reminder is not marked done.";
 pub(crate) const DOCS_ALREADY_SYNCING_MSG: &str = "Documents are already syncing.";
 pub(crate) const NO_GOOGLE_LIST_MSG: &str = "No Google Tasks list found in Astryn's cache.";
 pub(crate) const UNKNOWN_DOC_SOURCE_MSG: &str = "Unknown document source.";
@@ -811,6 +812,18 @@ pub(crate) async fn approved_reminder(
         return Err(REMINDER_NOT_FOUND_MSG.to_string());
     }
     Ok(rem)
+}
+
+/// A completed reminder, for reopening it.
+pub(crate) async fn lookup_done_reminder(
+    pool: &SqlitePool,
+    id: i64,
+) -> Result<ReminderRow, String> {
+    let row = lookup_reminder(pool, id, false).await?;
+    if row.done_at.is_none() {
+        return Err(REMINDER_NOT_DONE_MSG.to_string());
+    }
+    Ok(row)
 }
 
 pub(crate) async fn lookup_reminder(
@@ -1606,6 +1619,14 @@ pub(crate) fn build_comment_summary(task: &CachedTask, body: &str, is_reply: boo
         approvals::clean_text(&task.identifier),
         approvals::clean_text(&task.title),
         text_preview(body)
+    )
+}
+
+pub(crate) fn build_new_reminder_summary(text: &str, due_at: &str) -> String {
+    format!(
+        "Set reminder \"{}\" (due {})",
+        approvals::clean_text(text),
+        format_reminder_when(due_at)
     )
 }
 

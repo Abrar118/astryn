@@ -607,9 +607,14 @@ pub fn summarize(kind: &str, args: &Value) -> Result<String, String> {
                 tasks::text_preview(&req.body)
             ))
         }
+        "set_reminder" => Ok(format!("Set reminder \"{}\"", req_str(obj, "text")?)),
         "complete_reminder" => {
             let id = tasks::validate_reminder_id(args)?;
             Ok(format!("Complete reminder #{id}"))
+        }
+        "reopen_reminder" => {
+            let id = tasks::validate_reminder_id(args)?;
+            Ok(format!("Reopen reminder #{id}"))
         }
         "delete_reminder" => {
             let id = tasks::validate_reminder_id(args)?;
@@ -868,7 +873,14 @@ fn validate_proposal(kind: &str, args: &Value, now: OffsetDateTime) -> Result<()
         tasks::validate_comment(args)?;
         return Ok(());
     }
-    if matches!(kind, "complete_reminder" | "delete_reminder") {
+    if kind == "set_reminder" {
+        tools::validate_reminder(args, now)?;
+        return Ok(());
+    }
+    if matches!(
+        kind,
+        "complete_reminder" | "reopen_reminder" | "delete_reminder"
+    ) {
         tasks::validate_reminder_id(args)?;
         return Ok(());
     }
@@ -1048,6 +1060,19 @@ pub async fn propose(
         let rem = tasks::lookup_reminder(pool, id, true).await?;
         let payload = tasks::reminder_payload(&rem);
         let summary = tasks::build_reminder_summary("Complete", &rem);
+        return store_pending(pool, kind, &payload, summary, now).await;
+    }
+    if kind == "set_reminder" {
+        let (text, due_utc) = tools::validate_reminder(args, now_dt)?;
+        let summary = tasks::build_new_reminder_summary(&text, &due_utc);
+        let payload = json!({ "text": text, "dueAt": due_utc });
+        return store_pending(pool, kind, &payload, summary, now).await;
+    }
+    if kind == "reopen_reminder" {
+        let id = tasks::validate_reminder_id(args)?;
+        let rem = tasks::lookup_done_reminder(pool, id).await?;
+        let payload = tasks::reminder_payload(&rem);
+        let summary = tasks::build_reminder_summary("Reopen", &rem);
         return store_pending(pool, kind, &payload, summary, now).await;
     }
     if kind == "delete_reminder" {
@@ -1667,6 +1692,51 @@ where
     ))
 }
 
+/// Adds an approved reminder. One whose time passed while it waited alerts at
+/// once: the owner approved that text and time.
+pub(crate) async fn run_set_reminder(
+    pool: &SqlitePool,
+    args: &Value,
+    llm_active: bool,
+    now: &str,
+) -> Result<String, String> {
+    if !llm_active {
+        return Err(MODULE_OFF_MSG.to_string());
+    }
+    let text = args.get("text").and_then(Value::as_str);
+    let due_at = args.get("dueAt").and_then(Value::as_str);
+    let (Some(text), Some(due_at)) = (text, due_at) else {
+        return Err("Invalid arguments.".to_string());
+    };
+    let id = store::add_reminder(pool, text, due_at, now)
+        .await
+        .map_err(|_| "Internal error.".to_string())?;
+    Ok(format!("Set reminder #{id}: \"{}\".", clean_text(text)))
+}
+
+pub(crate) async fn run_reopen_reminder(
+    pool: &SqlitePool,
+    args: &Value,
+    llm_active: bool,
+    now: &str,
+) -> Result<String, String> {
+    if !llm_active {
+        return Err(MODULE_OFF_MSG.to_string());
+    }
+    let rem = tasks::approved_reminder(pool, args, false).await?;
+    if !store::reopen_reminder(pool, rem.id, now)
+        .await
+        .map_err(|_| "Internal error.".to_string())?
+    {
+        return Err(tasks::REMINDER_NOT_DONE_MSG.to_string());
+    }
+    Ok(format!(
+        "Reopened reminder #{}: \"{}\".",
+        rem.id,
+        clean_text(&rem.text)
+    ))
+}
+
 pub(crate) async fn run_delete_reminder<F, Fut>(
     pool: &SqlitePool,
     args: &Value,
@@ -1707,6 +1777,7 @@ pub async fn approve(
     let pool_for_tasks = state.pool.clone();
     let pool_for_knowledge = state.pool.clone();
     let pool_for_skills = state.pool.clone();
+    let now_for_reminder = calendar::format_instant(now);
     let now_for_mem = calendar::format_instant(now);
     let calendar_write_on = engine::load_settings(&state.pool)
         .await
@@ -1748,7 +1819,7 @@ pub async fn approve(
                 _ => false,
             },
             "comment_on_linear_issue" => linear_on,
-            "complete_reminder" | "delete_reminder" => llm_on,
+            "set_reminder" | "complete_reminder" | "reopen_reminder" | "delete_reminder" => llm_on,
             _ => agent_tools::tools::find(&state, kind).is_some(),
         },
         |kind, value| async move {
@@ -2111,6 +2182,14 @@ pub async fn approve(
                 )
                 .await?;
                 let _ = app_for_emit.emit("agent-data-changed", ());
+                Ok(msg)
+            } else if kind == "set_reminder" || kind == "reopen_reminder" {
+                let msg = if kind == "set_reminder" {
+                    run_set_reminder(&pool_for_tasks, &value, llm_on, &now_for_reminder).await?
+                } else {
+                    run_reopen_reminder(&pool_for_tasks, &value, llm_on, &now_for_reminder).await?
+                };
+                let _ = app_for_run.emit("agent-data-changed", ());
                 Ok(msg)
             } else if kind == "delete_reminder" {
                 let app_for_emit = app_for_run.clone();
@@ -4681,6 +4760,94 @@ mod tests {
             .await
             .unwrap_err(),
             tasks::REMINDER_NOT_FOUND_MSG
+        );
+    }
+
+    #[tokio::test]
+    async fn setting_a_reminder_waits_and_adds_it_once_after_approval() {
+        let (_d, pool) = temp_pool().await;
+        let now = "2026-12-30T10:00:00Z";
+        let args = json!({ "text": " call Rafi ", "dueAt": "2026-12-30T17:00:00+06:00" });
+
+        let (id, summary) = propose(&pool, "set_reminder", &args, now).await.unwrap();
+
+        assert!(
+            summary.starts_with("Set reminder \"call Rafi\" (due "),
+            "{summary}"
+        );
+        assert!(store::list_reminders(&pool).await.unwrap().is_empty());
+        let row = store::get_approval(&pool, id).await.unwrap().unwrap();
+        let stored: Value = serde_json::from_str(&row.payload).unwrap();
+        assert_eq!(
+            stored,
+            json!({ "text": "call Rafi", "dueAt": "2026-12-30T11:00:00Z" })
+        );
+
+        run_set_reminder(&pool, &stored, true, now).await.unwrap();
+        let open = store::list_reminders(&pool).await.unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].text, "call Rafi");
+
+        let err = run_set_reminder(&pool, &stored, false, now)
+            .await
+            .unwrap_err();
+        assert_eq!(err, MODULE_OFF_MSG);
+        assert!(propose(
+            &pool,
+            "set_reminder",
+            &json!({ "text": "x", "dueAt": "2026-12-30T11:00:00Z", "more": 1 }),
+            now
+        )
+        .await
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn reopening_keeps_the_time_and_only_a_future_one_alerts_again() {
+        let (_d, pool) = temp_pool().await;
+        let now = "2026-12-30T10:00:00Z";
+        let later = store::add_reminder(&pool, "later", "2026-12-30T12:00:00Z", now)
+            .await
+            .unwrap();
+        let overdue = store::add_reminder(&pool, "overdue", "2026-12-30T09:00:00Z", now)
+            .await
+            .unwrap();
+        for id in [later, overdue] {
+            store::complete_reminder(&pool, id, now).await.unwrap();
+        }
+
+        for id in [later, overdue] {
+            let (approval, summary) = propose(&pool, "reopen_reminder", &json!({ "id": id }), now)
+                .await
+                .unwrap();
+            assert!(summary.starts_with("Reopen reminder #"), "{summary}");
+            let row = store::get_approval(&pool, approval).await.unwrap().unwrap();
+            let stored: Value = serde_json::from_str(&row.payload).unwrap();
+            run_reopen_reminder(&pool, &stored, true, now)
+                .await
+                .unwrap();
+            // Already open, so a second run changes nothing.
+            assert_eq!(
+                run_reopen_reminder(&pool, &stored, true, now).await,
+                Err(tasks::REMINDER_NOT_DONE_MSG.to_string())
+            );
+        }
+
+        let claimed = store::claim_due_reminders(&pool, now).await.unwrap();
+        assert!(claimed.is_empty(), "an overdue one must not alert at once");
+        let claimed = store::claim_due_reminders(&pool, "2026-12-30T12:00:00Z")
+            .await
+            .unwrap();
+        assert_eq!(claimed.iter().map(|r| r.id).collect::<Vec<_>>(), [later]);
+
+        assert_eq!(
+            propose(&pool, "reopen_reminder", &json!({ "id": overdue }), now).await,
+            Err(tasks::REMINDER_NOT_DONE_MSG.to_string())
+        );
+        store::delete_reminder(&pool, overdue).await.unwrap();
+        assert_eq!(
+            propose(&pool, "reopen_reminder", &json!({ "id": overdue }), now).await,
+            Err(tasks::REMINDER_NOT_FOUND_MSG.to_string())
         );
     }
 }

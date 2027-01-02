@@ -25,6 +25,7 @@ const commands = vi.hoisted(() => ({
   approveAssistantAction: vi.fn(),
   rejectAssistantAction: vi.fn(),
   listAssistantReminders: vi.fn(),
+  listDoneAssistantReminders: vi.fn(),
   addAssistantReminder: vi.fn(),
   completeAssistantReminder: vi.fn(),
   deleteAssistantReminder: vi.fn(),
@@ -151,6 +152,7 @@ beforeEach(() => {
   commands.markAssistantChannelRead.mockResolvedValue(undefined);
   commands.listAssistantApprovals.mockResolvedValue([makeApproval(1), makeApproval(2)]);
   commands.listAssistantReminders.mockResolvedValue([]);
+  commands.listDoneAssistantReminders.mockResolvedValue([]);
   commands.listAssistantSessions.mockResolvedValue([]);
 });
 

@@ -503,6 +503,8 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "clear_knowledge_folder"
         | "delete_assistant_memory"
         | "list_assistant_reminders"
+        | "list_done_assistant_reminders"
+        | "reopen_assistant_reminder"
         | "add_assistant_reminder"
         | "complete_assistant_reminder"
         | "delete_assistant_reminder"

@@ -1,15 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { gooeyToast } from "goey-toast";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ASSISTANT_KEYS, useReminders } from "@/lib/assistantQueries";
+import { ASSISTANT_KEYS, useDoneReminders, useReminders } from "@/lib/assistantQueries";
 import {
   addAssistantReminder,
   completeAssistantReminder,
   deleteAssistantReminder,
   errorText,
+  reopenAssistantReminder,
 } from "@/lib/commands";
 
 const MAX_REMINDER_CHARS = 300;
@@ -43,6 +45,8 @@ function formatDhakaDateTime(iso: string): string {
 export function RemindersTab() {
   const qc = useQueryClient();
   const { data: reminders = [], isLoading, isError } = useReminders();
+  const { data: done = [] } = useDoneReminders();
+  const [showDone, setShowDone] = useState(false);
   const [text, setText] = useState("");
   const [dueInput, setDueInput] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
@@ -187,6 +191,51 @@ export function RemindersTab() {
               );
             })}
           </ul>
+        )}
+
+        {done.length > 0 && (
+          <section className="flex flex-col gap-2 pt-1">
+            <button
+              type="button"
+              aria-expanded={showDone}
+              onClick={() => setShowDone((prev) => !prev)}
+              className="dash-control flex w-fit items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-medium text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
+            >
+              {showDone ? (
+                <ChevronDown className="size-3.5" aria-hidden />
+              ) : (
+                <ChevronRight className="size-3.5" aria-hidden />
+              )}
+              Done ({done.length})
+            </button>
+            {showDone && (
+              <ul aria-label="Done reminders" className="flex flex-col gap-1">
+                {done.map((r) => (
+                  <li key={r.id} className="flex items-center justify-between gap-2 px-2">
+                    <span className="min-w-0 break-words text-[13px] text-muted-foreground">
+                      {r.text}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      disabled={Boolean(busyIds[r.id])}
+                      aria-label={`Undo done: ${r.text}`}
+                      onClick={() =>
+                        void runRowAction(
+                          r.id,
+                          () => reopenAssistantReminder(r.id),
+                          "Couldn't reopen reminder",
+                        )
+                      }
+                    >
+                      Undo
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         )}
       </div>
 

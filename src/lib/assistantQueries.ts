@@ -13,6 +13,7 @@ import {
   listAssistantMemories,
   listAssistantProjects,
   listAssistantReminders,
+  listDoneAssistantReminders,
   listAssistantSessions,
   listAttention,
   modelServerStatus,
@@ -28,6 +29,8 @@ export const ASSISTANT_KEYS = {
   brief: ["assistant", "brief"] as const,
   approvals: ["assistant", "approvals"] as const,
   reminders: ["assistant", "reminders"] as const,
+  /** Under `reminders`, so refreshing that refreshes this too. */
+  doneReminders: ["assistant", "reminders", "done"] as const,
   memories: ["assistant", "memories"] as const,
   knowledge: ["assistant", "knowledge"] as const,
   projects: ["assistant", "projects"] as const,
@@ -136,6 +139,15 @@ export function useReminders() {
   return useQuery({
     queryKey: ASSISTANT_KEYS.reminders,
     queryFn: listAssistantReminders,
+    enabled,
+  });
+}
+
+export function useDoneReminders() {
+  const enabled = useAssistantDataEnabled();
+  return useQuery({
+    queryKey: ASSISTANT_KEYS.doneReminders,
+    queryFn: listDoneAssistantReminders,
     enabled,
   });
 }

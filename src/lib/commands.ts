@@ -1779,6 +1779,10 @@ export const chooseKnowledgeFolder = (): Promise<KnowledgeStatus | null> =>
   invoke("choose_knowledge_folder");
 export const clearKnowledgeFolder = (): Promise<void> => invoke("clear_knowledge_folder");
 export const listAssistantReminders = (): Promise<AssistantReminder[]> => invoke("list_assistant_reminders");
+export const listDoneAssistantReminders = (): Promise<AssistantReminder[]> =>
+  invoke("list_done_assistant_reminders");
+export const reopenAssistantReminder = (id: number): Promise<void> =>
+  invoke("reopen_assistant_reminder", { id });
 export const addAssistantReminder = (text: string, dueAt: string): Promise<AssistantReminder> =>
   invoke("add_assistant_reminder", { text, dueAt });
 export const completeAssistantReminder = (id: number): Promise<void> =>

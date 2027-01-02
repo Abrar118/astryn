@@ -8,6 +8,8 @@ const isActiveMock = vi.hoisted(() => vi.fn<(id: string) => boolean>());
 const commands = vi.hoisted(() => ({
   assistantStatus: vi.fn(),
   listAssistantReminders: vi.fn(),
+  listDoneAssistantReminders: vi.fn(),
+  reopenAssistantReminder: vi.fn(),
   addAssistantReminder: vi.fn(),
   completeAssistantReminder: vi.fn(),
   deleteAssistantReminder: vi.fn(),
@@ -49,6 +51,8 @@ beforeEach(() => {
     otherModel: null,
   });
   commands.listAssistantReminders.mockResolvedValue([]);
+  commands.listDoneAssistantReminders.mockResolvedValue([]);
+  commands.reopenAssistantReminder.mockResolvedValue(undefined);
   commands.addAssistantReminder.mockImplementation(async (text: string, dueAt: string) => ({
     id: 99,
     text,
@@ -125,5 +129,24 @@ describe("RemindersTab", () => {
     await waitFor(() => {
       expect(commands.deleteAssistantReminder).toHaveBeenCalledWith(2);
     });
+  });
+
+  it("lists completed reminders and undoes one with a press", async () => {
+    commands.listDoneAssistantReminders.mockResolvedValue([
+      {
+        id: 7,
+        text: "Pay the bill",
+        dueAt: "2026-12-30T10:00:00Z",
+        notifiedAt: null,
+        doneAt: "2026-12-30T11:00:00Z",
+        createdAt: "2026-12-30T09:00:00Z",
+      },
+    ]);
+    renderReminders();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Done (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo done: Pay the bill" }));
+
+    await waitFor(() => expect(commands.reopenAssistantReminder).toHaveBeenCalledWith(7));
   });
 });

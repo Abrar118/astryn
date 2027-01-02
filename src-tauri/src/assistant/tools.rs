@@ -26,6 +26,7 @@ use crate::modules::ModuleId;
 const MAX_ARGS_BYTES: usize = 64 * 1024;
 const MAX_RESULT_CHARS: usize = 24_000;
 const MAX_ATTENTION_ITEMS: usize = 50;
+const MAX_DONE_REMINDERS: i64 = 20;
 const MAX_REMINDER_CHARS: usize = 300;
 const MAX_REMINDER_DAYS: i64 = 365 * 2;
 pub(crate) const MAX_EVENT_TITLE_CHARS: usize = 200;
@@ -71,7 +72,7 @@ pub(crate) struct ValidatedCalendarEvent {
 
 pub enum Outcome {
     Result(String),
-    Waiting { summary: String },
+    Waiting { approval: i64, summary: String },
 }
 
 fn function_def(name: &str, description: &str, parameters: Value) -> Value {
@@ -326,17 +327,19 @@ pub fn definitions_with(
     ));
     out.push(function_def(
         "list_reminders",
-        "List pending (not yet completed) reminders, soonest first.",
+        "List pending reminders, soonest first. With includeCompleted, also the latest completed ones (they have doneAt).",
         json!({
             "type": "object",
-            "properties": {},
+            "properties": {
+                "includeCompleted": { "type": "boolean" }
+            },
             "required": [],
             "additionalProperties": false
         }),
     ));
     out.push(function_def(
         "set_reminder",
-        "Create a reminder for the owner. text is 1 to 300 characters. dueAt is an RFC 3339 timestamp with a timezone offset, in the future and at most 2 years ahead.",
+        "Propose a reminder for the owner. Requires the owner's approval. text is 1 to 300 characters. dueAt is an RFC 3339 timestamp with a timezone offset, in the future and at most 2 years ahead.",
         json!({
             "type": "object",
             "properties": {
@@ -353,6 +356,18 @@ pub fn definitions_with(
     out.push(function_def(
         "complete_reminder",
         "Propose marking a pending reminder as done. Use id from list_reminders. Requires the owner's approval.",
+        json!({
+            "type": "object",
+            "properties": {
+                "id": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["id"],
+            "additionalProperties": false
+        }),
+    ));
+    out.push(function_def(
+        "reopen_reminder",
+        "Propose marking a completed reminder as not done. Use id from list_reminders with includeCompleted. Requires the owner's approval.",
         json!({
             "type": "object",
             "properties": {
@@ -666,7 +681,10 @@ pub fn check_reminder(
     Ok((text.to_string(), calendar::format_instant(due)))
 }
 
-fn validate_reminder(args: &Value, now: OffsetDateTime) -> Result<(String, String), String> {
+pub(crate) fn validate_reminder(
+    args: &Value,
+    now: OffsetDateTime,
+) -> Result<(String, String), String> {
     let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
     for key in obj.keys() {
         if !matches!(key.as_str(), "text" | "dueAt") {
@@ -682,6 +700,18 @@ fn validate_reminder(args: &Value, now: OffsetDateTime) -> Result<(String, Strin
         .and_then(Value::as_str)
         .ok_or_else(|| INVALID_ARGS.to_string())?;
     check_reminder(text, due_raw, now)
+}
+
+fn parse_include_completed(args: &Value) -> Result<bool, String> {
+    let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
+    if obj.keys().any(|key| key != "includeCompleted") {
+        return Err(INVALID_ARGS.to_string());
+    }
+    match obj.get("includeCompleted") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(INVALID_ARGS.to_string()),
+    }
 }
 
 fn is_valid_email(s: &str) -> bool {
@@ -1283,10 +1313,10 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             if !state.module_active(module) {
                 return Err(approvals::MODULE_OFF_MSG.to_string());
             }
-            let (_approval_id, summary) =
+            let (approval, summary) =
                 approvals::propose(&state.pool, name, &args, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
         "find_tasks" => {
             if !task_tools_active(&state) {
@@ -1373,10 +1403,10 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
                 }
                 _ => return Err(INVALID_ARGS.to_string()),
             };
-            let (_approval_id, summary) =
+            let (approval, summary) =
                 approvals::store_pending(&state.pool, name, &payload, summary, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
         "edit_task" => {
             if !task_tools_active(&state) {
@@ -1421,10 +1451,10 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             };
             let (payload, summary) =
                 tasks::build_edit_payload_and_summary(&req, &cached, names.as_ref())?;
-            let (_approval_id, summary) =
+            let (approval, summary) =
                 approvals::store_pending(&state.pool, name, &payload, summary, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
         "delete_task_item" => {
             if !task_tools_active(&state) {
@@ -1436,10 +1466,10 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             if !state.module_active(module) {
                 return Err(approvals::MODULE_OFF_MSG.to_string());
             }
-            let (_approval_id, summary) =
+            let (approval, summary) =
                 approvals::propose(&state.pool, name, &args, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
         "comment_on_linear_issue" => {
             if !state.module_active(ModuleId::Linear) {
@@ -1476,7 +1506,7 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
                 payload.insert("replyTo".into(), json!(reply_to));
             }
             let summary = tasks::build_comment_summary(&cached, &req.body, req.reply_to.is_some());
-            let (_approval_id, summary) = approvals::store_pending(
+            let (approval, summary) = approvals::store_pending(
                 &state.pool,
                 name,
                 &Value::Object(payload),
@@ -1485,13 +1515,13 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             )
             .await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
-        "complete_reminder" | "delete_reminder" => {
-            let (_approval_id, summary) =
+        "set_reminder" | "complete_reminder" | "reopen_reminder" | "delete_reminder" => {
+            let (approval, summary) =
                 approvals::propose(&state.pool, name, &args, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
         "list_docs_sources" => {
             tasks::validate_empty_args(&args)?;
@@ -1553,13 +1583,16 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             Ok(Outcome::Result(cut_result(json)))
         }
         "list_reminders" => {
-            let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
-            if !obj.is_empty() {
-                return Err(INVALID_ARGS.to_string());
-            }
-            let rows = store::list_reminders(&state.pool)
+            let include_completed = parse_include_completed(&args)?;
+            let mut rows = store::list_reminders(&state.pool)
                 .await
                 .map_err(|_| "Internal error.".to_string())?;
+            if include_completed {
+                let done = store::list_done_reminders(&state.pool, MAX_DONE_REMINDERS)
+                    .await
+                    .map_err(|_| "Internal error.".to_string())?;
+                rows.extend(done);
+            }
             let json = serde_json::to_string(&rows).map_err(|_| "Internal error.".to_string())?;
             Ok(Outcome::Result(cut_result(json)))
         }
@@ -1572,19 +1605,19 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             Ok(Outcome::Result(cut_result(json)))
         }
         "start_coding_session" => {
-            let (_approval_id, summary) =
+            let (approval, summary) =
                 approvals::propose(&state.pool, name, &args, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
         "open_pull_request" => {
             let payload = pull_request::prepare_payload(&state.pool, &args).await?;
             let payload_val =
                 serde_json::to_value(&payload).map_err(|_| "Internal error.".to_string())?;
-            let (_approval_id, summary) =
+            let (approval, summary) =
                 approvals::propose(&state.pool, name, &payload_val, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
         "search_knowledge" => {
             let engine_arc = (*app.state::<Arc<crate::doc_search::engine::Engine>>()).clone();
@@ -1621,10 +1654,10 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             let payload = knowledge::prepare_save(&state.pool, &args, &now_str).await?;
             let payload_val =
                 serde_json::to_value(&payload).map_err(|_| "Internal error.".to_string())?;
-            let (_approval_id, summary) =
+            let (approval, summary) =
                 approvals::propose(&state.pool, name, &payload_val, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
         "use_skill" => {
             let obj = args.as_object().ok_or_else(|| INVALID_ARGS.to_string())?;
@@ -1647,29 +1680,20 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             let payload = skills::prepare_save(&state.pool, &args).await?;
             let payload_val =
                 serde_json::to_value(&payload).map_err(|_| "Internal error.".to_string())?;
-            let (_approval_id, summary) =
+            let (approval, summary) =
                 approvals::propose(&state.pool, name, &payload_val, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
         "search_chats" => {
             let json = search_chats_inner(&state.pool, &args).await?;
             Ok(Outcome::Result(cut_result(json)))
         }
-        "set_reminder" => {
-            let (text, due_utc) = validate_reminder(&args, now)?;
-            let id = store::add_reminder(&state.pool, &text, &due_utc, &now_str)
-                .await
-                .map_err(|_| "Internal error.".to_string())?;
-            Ok(Outcome::Result(cut_result(
-                json!({ "id": id, "text": text, "dueAt": due_utc }).to_string(),
-            )))
-        }
         "propose_memory" => {
-            let (_approval_id, summary) =
+            let (approval, summary) =
                 approvals::propose(&state.pool, name, &args, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
         "list_calendars" => {
             if !state.module_active(ModuleId::GoogleCalendar) {
@@ -1698,10 +1722,10 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             if !calendar_write {
                 return Err(UNKNOWN_TOOL.to_string());
             }
-            let (_approval_id, summary) =
+            let (approval, summary) =
                 approvals::propose(&state.pool, name, &args, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
         "list_jira_transitions" => {
             if !crate::commands::jira::jira_connected(&state).await {
@@ -1730,10 +1754,10 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
             if !crate::commands::jira::jira_connected(&state).await {
                 return Err(UNKNOWN_TOOL.to_string());
             }
-            let (_approval_id, summary) =
+            let (approval, summary) =
                 approvals::propose(&state.pool, name, &args, &now_str).await?;
             let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-            Ok(Outcome::Waiting { summary })
+            Ok(Outcome::Waiting { approval, summary })
         }
         _ => {
             let tool =
@@ -1744,10 +1768,10 @@ pub async fn call(app: &AppHandle, name: &str, arguments: &str) -> Result<Outcom
                     Ok(Outcome::Result(cut_result(text)))
                 }
                 Gate::Write => {
-                    let (_approval_id, summary) =
+                    let (approval, summary) =
                         approvals::propose(&state.pool, name, &args, &now_str).await?;
                     let _ = app.emit(approvals::APPROVALS_CHANGED_EVENT, ());
-                    Ok(Outcome::Waiting { summary })
+                    Ok(Outcome::Waiting { approval, summary })
                 }
             }
         }
@@ -2525,6 +2549,7 @@ mod tests {
         let none = tool_names(definitions(&s_none).await);
         assert!(none.contains(&"complete_reminder".to_string()));
         assert!(none.contains(&"delete_reminder".to_string()));
+        assert!(none.contains(&"reopen_reminder".to_string()));
         for name in [
             "find_tasks",
             "get_task",
@@ -2570,10 +2595,22 @@ mod tests {
                 | "delete_task_item"
                 | "comment_on_linear_issue"
                 | "complete_reminder"
+                | "reopen_reminder"
                 | "delete_reminder"
                 | "list_docs_sources"
                 | "sync_docs"
         )));
+    }
+
+    #[test]
+    fn include_completed_is_optional_and_strict() {
+        assert_eq!(parse_include_completed(&json!({})), Ok(false));
+        assert_eq!(
+            parse_include_completed(&json!({ "includeCompleted": true })),
+            Ok(true)
+        );
+        assert!(parse_include_completed(&json!({ "includeCompleted": "yes" })).is_err());
+        assert!(parse_include_completed(&json!({ "other": 1 })).is_err());
     }
 
     #[test]

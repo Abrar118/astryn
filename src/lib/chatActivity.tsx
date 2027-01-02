@@ -18,6 +18,8 @@ export type ToolStep = {
   /** null while the tool is running. */
   ok: boolean | null;
   result: string;
+  /** The approval this call is waiting on, kept with a saved answer. */
+  approval?: number;
 };
 
 export type ActivityStep = { kind: "thinking"; text: string } | ToolStep;
@@ -66,6 +68,26 @@ export function latestContext(
     }
   }
   return null;
+}
+
+/** Which approval cards go under which answer. An approval asked for again
+ * gets its card only under the newest answer. */
+export function approvalsByMessage(
+  messages: { id: number; activity?: ActivityStep[] | null }[],
+): Map<number, number[]> {
+  const seen = new Set<number>();
+  const out = new Map<number, number[]>();
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const ids: number[] = [];
+    for (const step of messages[i].activity ?? []) {
+      if (step.kind === "tool" && step.approval != null && !seen.has(step.approval)) {
+        seen.add(step.approval);
+        ids.push(step.approval);
+      }
+    }
+    if (ids.length > 0) out.set(messages[i].id, ids);
+  }
+  return out;
 }
 
 function shortCount(n: number): string {

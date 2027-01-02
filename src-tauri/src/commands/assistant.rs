@@ -23,7 +23,8 @@ use crate::doc_search::engine::Engine;
 use crate::google::calendar;
 
 pub(crate) const MAX_HISTORY_LIST: i64 = 100;
-pub(crate) const MAX_APPROVAL_LIST: i64 = 100;
+pub(crate) const MAX_DONE_REMINDERS: i64 = 20;
+const MAX_APPROVAL_LIST: i64 = 100;
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -548,6 +549,31 @@ pub async fn list_assistant_reminders(
     store::list_reminders(&state.pool)
         .await
         .map_err(|_| CmdError::Internal)
+}
+
+/// Latest completed reminders, for the Done list.
+#[tauri::command]
+pub async fn list_done_assistant_reminders(
+    state: State<'_, AppState>,
+) -> Result<Vec<store::ReminderRow>, CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    store::list_done_reminders(&state.pool, MAX_DONE_REMINDERS)
+        .await
+        .map_err(|_| CmdError::Internal)
+}
+
+/// The owner's own Undo, so it needs no approval card.
+#[tauri::command]
+pub async fn reopen_assistant_reminder(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<(), CmdError> {
+    state.require(crate::modules::ModuleId::Llm)?;
+    let now_str = calendar::format_instant(OffsetDateTime::now_utc());
+    store::reopen_reminder(&state.pool, id, &now_str)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(())
 }
 
 #[tauri::command]
