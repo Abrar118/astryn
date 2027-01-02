@@ -26,6 +26,7 @@ mod secrets;
 mod slack;
 mod teams;
 mod tray;
+mod web;
 
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -453,6 +454,8 @@ pub fn run() {
             commands::files::tools_status,
             commands::files::build_tools_image,
             commands::files::mermaid_rendered,
+            commands::files::get_web_tools,
+            commands::files::set_web_tools,
             commands::assistant::assistant_status,
             commands::assistant::get_remote_model,
             commands::assistant::set_remote_model_on,

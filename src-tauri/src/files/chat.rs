@@ -14,6 +14,7 @@ use crate::assistant::approvals;
 use crate::assistant::chat::{wrap_tool_result, ToolRunner};
 use crate::assistant::tools::{Outcome, UNKNOWN_TOOL};
 use crate::google::calendar;
+use crate::web;
 
 pub const MAX_ROUNDS: usize = 16;
 const SHARED_TOOLS: [&str; 4] = [
@@ -44,6 +45,8 @@ pub struct Scope {
     pub path: String,
     selection: Option<String>,
     notes: Vec<store::NoteRow>,
+    /// Web search and page reading, when the owner turned them on.
+    pub web: Option<web::Session>,
 }
 
 pub async fn scope(pool: &SqlitePool, part: &FilePart) -> Result<Scope, String> {
@@ -68,6 +71,7 @@ pub async fn scope(pool: &SqlitePool, part: &FilePart) -> Result<Scope, String> 
         path: part.path.clone(),
         selection,
         notes,
+        web: None,
     })
 }
 
@@ -422,6 +426,14 @@ async fn call(scope: &Scope, name: &str, arguments: &str) -> Result<String, Stri
             )
             .await
         }
+        "web_search" => match &scope.web {
+            Some(web) => web.search(arguments).await,
+            None => Err(UNKNOWN_TOOL.to_string()),
+        },
+        "read_web_page" => match &scope.web {
+            Some(web) => web.read(arguments).await,
+            None => Err(UNKNOWN_TOOL.to_string()),
+        },
         _ => Err(UNKNOWN_TOOL.to_string()),
     }
 }

@@ -637,7 +637,7 @@ pub fn command_owner(name: &str) -> Option<ModuleId> {
         | "list_file_edits" | "accept_file_edits" | "undo_file_edits" | "list_file_notes"
         | "add_file_note" | "set_file_note_done" | "delete_file_note" | "build_latex"
         | "read_file_image" | "preview_file" | "tools_status" | "build_tools_image"
-        | "mermaid_rendered" => Some(ModuleId::Files),
+        | "mermaid_rendered" | "get_web_tools" | "set_web_tools" => Some(ModuleId::Files),
         "list_google_drive_folders" => Some(ModuleId::GoogleDrive),
         "sync_google_chat"
         | "get_google_chat_catchup"

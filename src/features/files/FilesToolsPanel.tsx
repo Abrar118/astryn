@@ -1,9 +1,63 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { buildToolsImage, errorText, toolsStatus } from "@/lib/commands";
+import { buildToolsImage, errorText, getWebTools, setWebTools, toolsStatus } from "@/lib/commands";
 
 const KEY = ["files", "tools-status"] as const;
+
+const WEB_KEY = ["files", "web-tools"] as const;
+
+/** Web search and page reading for the assistant, off until turned on here. */
+function WebToolsRow() {
+  const qc = useQueryClient();
+  const web = useQuery({ queryKey: WEB_KEY, queryFn: getWebTools });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const change = async (on: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      qc.setQueryData(WEB_KEY, await setWebTools(on));
+    } catch (err) {
+      setError(errorText(err));
+      await qc.invalidateQueries({ queryKey: WEB_KEY });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-4 border-t border-border pt-3">
+      <h3 className="text-[13px] font-semibold text-foreground">Web search and page reading</h3>
+      <p className="mt-1 text-[13px] text-muted-foreground">
+        While working on a file, the assistant can search the web and read pages you typed or it found. Search words
+        leave this computer. Search runs in a Docker container that only this computer can reach.
+      </p>
+      {web.data?.on && web.data.search !== "running" && (
+        <p className="mt-1 text-[13px] text-muted-foreground">
+          Page reading is on. Search isn't running; check Docker, then turn this off and on.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-2 text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="mt-2"
+        disabled={busy || !web.data}
+        aria-pressed={Boolean(web.data?.on)}
+        onClick={() => void change(!web.data?.on)}
+      >
+        {busy ? "Working…" : web.data?.on ? "Turn off" : "Turn on"}
+      </Button>
+    </div>
+  );
+}
 
 /** The container behind Word files, slides, diagrams and previews. */
 export function FilesToolsPanel() {
@@ -55,6 +109,7 @@ export function FilesToolsPanel() {
           Check again
         </Button>
       </div>
+      <WebToolsRow />
     </section>
   );
 }

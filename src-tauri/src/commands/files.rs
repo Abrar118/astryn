@@ -10,6 +10,7 @@ use super::{AppState, CmdError};
 use crate::db::docs::DocNode;
 use crate::files::{container, edits, folder, jobs, latex, mermaid, store};
 use crate::google::calendar;
+use crate::web;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -303,4 +304,60 @@ pub async fn mermaid_rendered(
     state.require(crate::modules::ModuleId::Files)?;
     mermaid::answer(id, svg);
     Ok(())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebTools {
+    pub on: bool,
+    /// The search container: `missing`, `stopped` or `running`.
+    pub search: &'static str,
+}
+
+async fn web_tools(state: &AppState) -> Result<WebTools, CmdError> {
+    let search = tauri::async_runtime::spawn_blocking(web::search::status)
+        .await
+        .map_err(|_| CmdError::Internal)?;
+    Ok(WebTools {
+        on: web::is_on(&state.pool).await,
+        search,
+    })
+}
+
+#[tauri::command]
+pub async fn get_web_tools(state: State<'_, AppState>) -> Result<WebTools, CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    web_tools(&state).await
+}
+
+/// Turning web tools on starts the search container; off removes it.
+#[tauri::command]
+pub async fn set_web_tools(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    on: bool,
+) -> Result<WebTools, CmdError> {
+    state.require(crate::modules::ModuleId::Files)?;
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| CmdError::Internal)?
+        .join("searxng");
+    web::set_on(&state.pool, on)
+        .await
+        .map_err(CmdError::Files)?;
+    let started = tauri::async_runtime::spawn_blocking(move || {
+        if on {
+            web::search::start(&dir)
+        } else {
+            web::search::stop();
+            Ok(())
+        }
+    })
+    .await
+    .map_err(|_| CmdError::Internal)?;
+    // Reading a page works without Docker, so the setting stays on either way.
+    started.map_err(CmdError::Files)?;
+    web_tools(&state).await
 }

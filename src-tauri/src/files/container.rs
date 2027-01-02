@@ -31,7 +31,7 @@ pub const TIMEOUT_MSG: &str = "The job took more than 2 minutes, so it was stopp
 pub const BAD_PACKAGE_MSG: &str = "Give one Python package name and an exact version.";
 const RUN_MSG: &str = "Couldn't run Docker.";
 
-fn find_docker() -> Option<PathBuf> {
+pub(crate) fn find_docker() -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"]
         .iter()
         .map(PathBuf::from)
@@ -53,7 +53,7 @@ fn find_docker() -> Option<PathBuf> {
     dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
-fn docker_command(docker: &Path) -> Command {
+pub(crate) fn docker_command(docker: &Path) -> Command {
     let mut cmd = Command::new(docker);
     cmd.env_clear().stdin(Stdio::null());
     // What the Docker client needs to find its server and config.
@@ -108,7 +108,10 @@ fn random_hex() -> Result<String, String> {
 
 /// Runs `cmd` to its end, keeping its output in a file beside the job. `None`
 /// when it ran out of time.
-fn run_limited(mut cmd: Command, limit: Duration) -> Result<Option<(bool, String)>, String> {
+pub(crate) fn run_limited(
+    mut cmd: Command,
+    limit: Duration,
+) -> Result<Option<(bool, String)>, String> {
     let logs = TempDir::new("astryn-log")?;
     let log = logs.path().join("output");
     let file = fs::File::create(&log).map_err(|_| RUN_MSG.to_string())?;

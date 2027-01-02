@@ -121,6 +121,9 @@ Word files, slide decks and diagrams are made in a container that has no
 network. Install Docker or OrbStack, then press **Build** under **Settings → AI
 → File tools** once (it downloads a few hundred megabytes).
 
+Web search and page reading for file chats are off until you turn them on in
+the same panel.
+
 ### Local tasks
 
 - **A tracker that doesn't need Linear** — tasks live in SQLite as the source of truth, and can run alongside Linear or on their own.

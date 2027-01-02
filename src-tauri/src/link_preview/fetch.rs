@@ -113,7 +113,7 @@ async fn fetch_page_metadata(
 }
 
 /// Resolve the URL's host:port and return one validated public socket address.
-async fn resolve_public_addr(url: &reqwest::Url) -> Result<SocketAddr, PreviewError> {
+pub(crate) async fn resolve_public_addr(url: &reqwest::Url) -> Result<SocketAddr, PreviewError> {
     let host = url.host_str().ok_or(PreviewError::Unsupported)?.to_string();
     let port = url
         .port_or_known_default()
@@ -128,7 +128,10 @@ async fn resolve_public_addr(url: &reqwest::Url) -> Result<SocketAddr, PreviewEr
 
 /// Build a one-shot client that connects ONLY to the pre-validated address for
 /// this URL's host (DNS-rebinding defense) with redirects disabled.
-fn pinned_client(url: &reqwest::Url, addr: SocketAddr) -> Result<reqwest::Client, PreviewError> {
+pub(crate) fn pinned_client(
+    url: &reqwest::Url,
+    addr: SocketAddr,
+) -> Result<reqwest::Client, PreviewError> {
     let host = url.host_str().ok_or(PreviewError::Unsupported)?;
     reqwest::Client::builder()
         .no_proxy() // SSRF: never route through a system proxy that would re-resolve the host
@@ -141,7 +144,10 @@ fn pinned_client(url: &reqwest::Url, addr: SocketAddr) -> Result<reqwest::Client
 }
 
 /// Read a response body up to `cap` bytes, erroring if it exceeds the cap.
-async fn read_capped(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>, PreviewError> {
+pub(crate) async fn read_capped(
+    mut resp: reqwest::Response,
+    cap: usize,
+) -> Result<Vec<u8>, PreviewError> {
     if resp.content_length().is_some_and(|len| len > cap as u64) {
         return Err(PreviewError::TooLarge);
     }

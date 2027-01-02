@@ -2017,6 +2017,13 @@ export const buildToolsImage = (): Promise<void> => invoke("build_tools_image");
 export const mermaidRendered = (id: number, svg: string | null): Promise<void> =>
   invoke("mermaid_rendered", { id, svg });
 
+export interface WebTools {
+  on: boolean;
+  search: "missing" | "stopped" | "running";
+}
+export const getWebTools = (): Promise<WebTools> => invoke("get_web_tools");
+export const setWebTools = (on: boolean): Promise<WebTools> => invoke("set_web_tools", { on });
+
 /** The open file a chat message is about. */
 export interface FilePart {
   folderId: number;

@@ -24,6 +24,7 @@ use crate::commands::AppState;
 use crate::files::chat::{self as files, FilePart, ScopedRunner};
 use crate::google::calendar;
 use crate::modules::ModuleId;
+use crate::web;
 
 const MAX_USER_CHARS: usize = 8_000;
 const MAX_HISTORY_MESSAGES: usize = 30;
@@ -468,7 +469,8 @@ fn saved_args(name: &str, args: String) -> String {
 /// Classroom and the Linear inbox are promised to be read live and never
 /// stored, so their results show while answering but aren't kept with it.
 fn saved_result(name: &str, ok: bool, result: String) -> String {
-    const LIVE_ONLY: [&str; 7] = [
+    const LIVE_ONLY: [&str; 8] = [
+        "read_web_page",
         "read_file",
         "list_files",
         "list_classroom",
@@ -753,7 +755,12 @@ async fn send_about(
                 .require(ModuleId::Files)
                 .map_err(|_| approvals::MODULE_OFF_MSG.to_string())?;
             tool_defs = files::definitions(tool_defs);
-            Some(files::scope(&state.pool, part).await?)
+            let mut scope = files::scope(&state.pool, part).await?;
+            if web::is_on(&state.pool).await {
+                tool_defs.extend(web::definitions());
+                scope.web = Some(web_session(state, channel_id, &text).await?);
+            }
+            Some(scope)
         }
         None => None,
     };
@@ -812,6 +819,41 @@ async fn send_about(
         turn.answer(&client, context_max, on_event).await
     });
     trace::run("chat-response", session, asked, answering, saved).await
+}
+
+/// The addresses this chat may open: ones the owner typed in it and ones its
+/// earlier searches returned.
+async fn web_session(
+    state: &AppState,
+    channel_id: i64,
+    text: &str,
+) -> Result<web::Session, String> {
+    let history = store::prompt_history(
+        &state.pool,
+        channel_id,
+        MAX_HISTORY_MESSAGES as i64,
+        HISTORY_STEP as i64,
+    )
+    .await
+    .map_err(|_| "Internal error.".to_string())?;
+    let searched: Vec<String> = history
+        .iter()
+        .filter(|m| m.role == "assistant")
+        .filter_map(|m| m.activity.as_deref())
+        .filter_map(|a| serde_json::from_str::<Vec<Value>>(a).ok())
+        .flatten()
+        .filter(|s| s["kind"] == "tool" && s["name"] == "web_search" && s["ok"] == true)
+        .filter_map(|s| s["result"].as_str().map(str::to_string))
+        .collect();
+    let typed = history
+        .iter()
+        .filter(|m| m.role == "user")
+        .map(|m| m.content.as_str())
+        .chain([text]);
+    Ok(web::Session::new(
+        typed,
+        searched.iter().map(String::as_str),
+    ))
 }
 
 /// One message from the owner, waiting for its answer.
