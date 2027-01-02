@@ -15,12 +15,15 @@ use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use super::projects;
+#[cfg(unix)]
+use super::sessions_unix;
 use crate::google::calendar;
 use crate::local_docs;
 
 pub const MAX_PROMPT_CHARS: usize = 4_000;
 pub const SESSIONS_CHANGED_EVENT: &str = "assistant-sessions-changed";
-pub const NOT_WINDOWS_MSG: &str = "Only on Windows for now.";
+#[cfg(not(any(windows, unix)))]
+const UNSUPPORTED_MSG: &str = "Coding sessions don't work on this system.";
 pub const UNKNOWN_PROJECT_MSG: &str = "That project is no longer allowed.";
 const INVALID_ARGS_MSG: &str = "Invalid arguments.";
 const MAX_SESSIONS_LIST: i64 = 50;
@@ -148,12 +151,10 @@ pub trait SessionLauncher: Send + Sync {
 #[derive(Debug, Default)]
 pub struct SystemLauncher;
 
-#[cfg(windows)]
 struct RealProcess {
     child: std::process::Child,
 }
 
-#[cfg(windows)]
 impl StartedProcess for RealProcess {
     fn pid(&self) -> Option<u32> {
         Some(self.child.id())
@@ -174,10 +175,18 @@ impl SessionLauncher for SystemLauncher {
         project_dir: &Path,
         prompt: &str,
     ) -> Result<Box<dyn StartedProcess>, String> {
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            launch_mac(tool, project_dir, prompt)
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            launch_linux(tool, project_dir, prompt)
+        }
+        #[cfg(not(any(windows, unix)))]
         {
             let _ = (tool, project_dir, prompt);
-            Err(NOT_WINDOWS_MSG.to_string())
+            Err(UNSUPPORTED_MSG.to_string())
         }
         #[cfg(windows)]
         {
@@ -225,6 +234,102 @@ impl SessionLauncher for SystemLauncher {
             Ok(Box::new(RealProcess { child }))
         }
     }
+}
+
+/// The tool's program on Mac or Linux, never one from the project folder.
+#[cfg(unix)]
+fn unix_program(tool: CodingTool, project_dir: &Path) -> Result<PathBuf, String> {
+    let cwd = std::env::current_dir().ok();
+    let name = sessions_unix::program_name(tool);
+    resolve_binary(
+        name,
+        project_dir,
+        cwd.as_deref(),
+        std::env::var_os("PATH").as_deref(),
+        &sessions_unix::candidate_dirs(std::env::var_os("HOME")),
+        |p| p.is_file(),
+    )
+    .ok_or_else(|| format!("Could not find {name}. Install it first."))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn launch_linux(
+    tool: CodingTool,
+    project_dir: &Path,
+    prompt: &str,
+) -> Result<Box<dyn StartedProcess>, String> {
+    let program = unix_program(tool, project_dir)?;
+    let (terminal, flags) = sessions_unix::LINUX_TERMINALS
+        .iter()
+        .find_map(|(name, flags)| find_binary(name, project_dir).map(|path| (path, *flags)))
+        .ok_or_else(|| "Could not find a terminal app.".to_string())?;
+    let child = std::process::Command::new(terminal)
+        .args(sessions_unix::terminal_args(
+            flags,
+            &program,
+            &tool.args(prompt),
+        ))
+        .current_dir(project_dir)
+        .env_clear()
+        .envs(child_env(std::env::vars_os()))
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|_| "Could not start the coding session.".to_string())?;
+    Ok(Box::new(RealProcess { child }))
+}
+
+#[cfg(target_os = "macos")]
+struct MacProcess {
+    dir: PathBuf,
+}
+
+#[cfg(target_os = "macos")]
+impl StartedProcess for MacProcess {
+    fn pid(&self) -> Option<u32> {
+        None
+    }
+
+    fn wait(self: Box<Self>) -> Result<Option<i32>, String> {
+        Ok(sessions_unix::wait_for_mac(
+            &self.dir,
+            Duration::from_secs(1),
+        ))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn launch_mac(
+    tool: CodingTool,
+    project_dir: &Path,
+    prompt: &str,
+) -> Result<Box<dyn StartedProcess>, String> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let failed = |_| "Could not start the coding session.".to_string();
+    let program = unix_program(tool, project_dir)?;
+    let mut random = [0u8; 8];
+    getrandom::fill(&mut random).map_err(|_| "Could not start the coding session.".to_string())?;
+    let dir = std::env::temp_dir().join(format!(
+        "astryn-session-{:016x}",
+        u64::from_le_bytes(random)
+    ));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(failed)?;
+    let script = sessions_unix::write_mac_session(&dir, &program, project_dir, &tool.args(prompt))
+        .map_err(failed)?;
+    let opened = std::process::Command::new("/usr/bin/open")
+        .args(["-a", "Terminal"])
+        .arg(&script)
+        .env_clear()
+        .envs(child_env(std::env::vars_os()))
+        .status();
+    if !opened.is_ok_and(|s| s.success()) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err("Could not open Terminal.".to_string());
+    }
+    Ok(Box::new(MacProcess { dir }))
 }
 
 /// Prompt must be 1 to 4,000 characters, contain no control characters except
@@ -1502,15 +1607,5 @@ mod tests {
             |p| p == planted_p.as_path() || p == planted_c.as_path(),
         );
         assert_eq!(found, None);
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn system_launcher_reports_only_on_windows() {
-        // The started process has no `Debug`, so `unwrap_err` does not compile.
-        let err = SystemLauncher
-            .launch(CodingTool::Claude, Path::new("/tmp"), "hi")
-            .err();
-        assert_eq!(err.as_deref(), Some(NOT_WINDOWS_MSG));
     }
 }

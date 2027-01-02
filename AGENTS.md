@@ -174,6 +174,10 @@ must remain stable belong in `public/`; reuse `public/icons/` and the existing
   plus `child_env` (stripping `ASTRYN_*`), `CREATE_NO_WINDOW` on Windows for
   non-interactive commands, `GIT_TERMINAL_PROMPT=0`, 2-minute timeout, and
   64 KB output caps on pull-request commands with kill on timeout or overflow.
+- One exception to "never a shell": Mac coding sessions. Terminal only opens a
+  script file, so `assistant/sessions_unix.rs` writes one whose text is fixed
+  (`MAC_SCRIPT`) and that reads the program, folder and prompt from files beside
+  it. Never put input into the script's text.
 - Coding sessions pass exact interactive args with no permission-skip flags,
   validate prompts (1–4,000 chars, no leading `-`, no control chars except
   line breaks), refuse `.cmd`/`.bat`-only installs, and never trust stored PIDs

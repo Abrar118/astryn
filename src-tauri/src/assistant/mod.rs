@@ -15,6 +15,7 @@ pub mod router;
 pub mod schedule;
 pub mod server;
 pub mod sessions;
+pub mod sessions_unix;
 pub mod skills;
 pub mod store;
 pub mod tasks;
